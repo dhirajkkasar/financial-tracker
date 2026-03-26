@@ -7,7 +7,10 @@ FIXTURES = Path(__file__).parent.parent / "fixtures"
 
 
 def test_epf_parser_real_pdf():
-    result = EPFPDFParser().parse((FIXTURES / "XXXXX42843124175456116_2025.pdf").read_bytes())
+    path = FIXTURES / "epf1.pdf"
+    if not path.exists():
+        pytest.skip("EPF passbook PDF fixture not available — place your real EPF PDF here to run this smoke test")
+    result = EPFPDFParser().parse(path.read_bytes())
     assert len(result.member_id) == 22
     assert result.establishment_name == "ACME TEST (INDIA) PRIVATE LIMITED"
     assert result.print_date is not None

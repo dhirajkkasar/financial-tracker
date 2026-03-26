@@ -46,25 +46,25 @@ def seed(db):
     })
 
     # ── Employment Details ────────────────────────────────────────────────────
-    _upsert(db, ImportantDataCategory.EMPLOYER, "Employment Details", {
+    _upsert(db, ImportantDataCategory.IDENTITY, "Employment Details", {
         "Employee ID": "EMP000000",
         "Work Email": "john.doe@example.com",
         "UAN": "100000000000",
         "EPF No.": "AAAAA00000000000000000",
         "PRAN (NPS)": "110000000000",
-    })
+    }, notes="Employment Details")
 
     # ── Home Utilities ────────────────────────────────────────────────────────
-    _upsert(db, ImportantDataCategory.UTILITY, "Home Utilities", {
+    _upsert(db, ImportantDataCategory.OTHER, "Home Utilities", {
         "Electricity Account No.": "000000000000",
         "Property Tax ID": "A/A/00/00000000",
         "Cable TV Account No.": "0000000000",
         "Cable TV Provider": "Cable Provider Name",
         "OTT Mobile No.": "9000000000",
-    })
+    }, notes="Home Utilities Details")
 
     # ── Property Details ──────────────────────────────────────────────────────
-    _upsert(db, ImportantDataCategory.PROPERTY, "Sample Residential Property", {
+    _upsert(db, ImportantDataCategory.OTHER, "Sample Residential Property", {
         "Address": "Flat No. 101, Sample Society, City - 400001",
         "Date Acquired": "01/01/2020",
         "Index 2 No.": "00000/2020",
@@ -72,15 +72,15 @@ def seed(db):
         "Home Loan (000000001)": "₹50,00,000 — Closed",
         "Top-up Loan (000000002)": "₹10,00,000 — Open | EMI ₹15,000",
         "Loan Bank": "Sample Bank",
-    })
+    }, notes="Property Details")
 
-    _upsert(db, ImportantDataCategory.PROPERTY, "Sample Commercial Property", {
+    _upsert(db, ImportantDataCategory.OTHER, "Sample Commercial Property", {
         "Address": "Office No. 201, Sample Plaza, City - 400002",
         "Date Acquired": "01/01/2024",
         "Index 2 No.": "00000/2024",
         "Owner": "John Doe HUF",
         "Loan": "None",
-    })
+    }, notes="Property Details")
 
     # ── Bank Accounts ─────────────────────────────────────────────────────────
     _upsert(db, ImportantDataCategory.BANK, "HDFC", {

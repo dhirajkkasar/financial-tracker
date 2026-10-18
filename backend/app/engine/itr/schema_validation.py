@@ -126,18 +126,30 @@ def _check_cg_112a_tie(body: dict, report: ValidationReport) -> None:
 
 
 def _check_cfl_bfla_tie(body: dict, report: ValidationReport) -> None:
-    """Rules 234/235: brought-forward losses in CFL must tie to Schedule BFLA."""
+    """Rules 234/235: the b/f loss set off in CFL must tie to Schedule BFLA.
+
+    ``ScheduleCFL.AdjTotBFLossInBFLA`` is the adjusted brought-forward loss that
+    Schedule BFLA actually sets off; ``ScheduleBFLA.TotalBFLossSetOff`` totals the
+    same figure. (The opening pool, ``TotalOfBFLossesEarlierYrs``, is compared
+    only when the adjusted node is absent.)
+    """
     cfl = body.get("ScheduleCFL")
     if not isinstance(cfl, dict):
         return
-    cfl_bf = _sum_losses(cfl.get("TotalOfBFLossesEarlierYrs"))
+    adjusted = cfl.get("AdjTotBFLossInBFLA")
+    cfl_bf = _sum_losses(adjusted) if isinstance(adjusted, dict) else _sum_losses(
+        cfl.get("TotalOfBFLossesEarlierYrs")
+    )
     bfla = body.get("ScheduleBFLA")
-    bfla_setoff = _sum_losses(bfla.get("TotalBFLossSetOff")) if isinstance(bfla, dict) else 0
+    bfla_setoff = (
+        _num(bfla, "TotalBFLossSetOff", "TotBFLossSetoff")
+        if isinstance(bfla, dict) else 0.0
+    )
     if cfl_bf != bfla_setoff:
         report.add(
-            "ScheduleCFL.TotalOfBFLossesEarlierYrs",
-            f"brought-forward losses {cfl_bf:g} do not tie to Schedule BFLA set-off "
-            f"{bfla_setoff:g} (rules 234/235)",
+            "ScheduleCFL.AdjTotBFLossInBFLA",
+            f"brought-forward loss set off {cfl_bf:g} does not tie to Schedule BFLA "
+            f"set-off {bfla_setoff:g} (rules 234/235)",
         )
 
 

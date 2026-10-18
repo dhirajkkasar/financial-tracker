@@ -176,7 +176,7 @@ def _rich_draft(**overrides):
         schedule_112a=asdict(schedule),
         setoff={"stcl_on_stcg": 0.0, "stcl_on_ltcg": 0.0, "ltcl_on_ltcg": 0.0,
                 "cf_stcl_used": 0.0, "cf_ltcl_used": 0.0},
-        carryforward={"brought_forward": {"stcl": 0.0, "ltcl": 0.0},
+        carryforward={"brought_forward": [],
                       "created_this_year": {"stcl": 0.0, "ltcl": 0.0}},
     )
     base.update(overrides)
@@ -262,13 +262,38 @@ def test_part_b_ti_current_year_loss_reduces_gross_total_income():
 
 def test_schedule_cfl_reports_carried_forward_losses():
     draft, _ = _rich_draft(
-        carryforward={"brought_forward": {"stcl": 5_000.0, "ltcl": 0.0},
-                      "created_this_year": {"stcl": 20_000.0, "ltcl": 7_000.0}},
+        carryforward={
+            "brought_forward": [{
+                "loss_type": "STCL", "ay_label": "2025-26", "amount": 5_000.0,
+                "remaining": 5_000.0, "filing_date": "2025-07-31",
+            }],
+            "created_this_year": {"stcl": 20_000.0, "ltcl": 7_000.0},
+        },
     )
     cfl = _build(draft=draft)["ITR"]["ITR2"]["ScheduleCFL"]
-    assert cfl["TotalLossCFSummary"]["LossSummaryDetail"]["TotalSTCGPTILossCF"] == 20_000
+    # Carried forward = opening pool (5,000) - set off (0) + created (20,000).
+    assert cfl["TotalLossCFSummary"]["LossSummaryDetail"]["TotalSTCGPTILossCF"] == 25_000
     assert cfl["TotalLossCFSummary"]["LossSummaryDetail"]["TotalLTCGPTILossCF"] == 7_000
     assert cfl["TotalOfBFLossesEarlierYrs"]["LossSummaryDetail"]["TotalSTCGPTILossCF"] == 5_000
+    # The prior-year STCL is placed under its own block, with its filing date.
+    blk = cfl["LossCFFromPrevYrToAY"]["CarryFwdLossDetail"]
+    assert blk["TotalSTCGPTILossCF"] == 5_000
+    assert blk["DateOfFiling"] == "2025-07-31"
+
+
+def test_schedule_bfla_records_brought_forward_setoff():
+    draft, _ = _rich_draft(
+        cyl={"stcg_111a": 120_000.0, "stcg_slab": 0.0,
+             "ltcg_112a": 50_000.0, "ltcg_other_12_5": 0.0},
+        setoff={"stcl_on_stcg": 0.0, "stcl_on_ltcg": 0.0, "ltcl_on_ltcg": 0.0,
+                "cf_stcl_used": 20_000.0, "cf_ltcl_used": 0.0},
+    )
+    bfla = _build(draft=draft)["ITR"]["ITR2"]["ScheduleBFLA"]
+    stcg = bfla["STCG20Per"]["IncBFLA"]
+    assert stcg["IncOfCurYrUndHeadFromCYLA"] == 120_000
+    assert stcg["BFlossPrevYrUndSameHeadSetoff"] == 20_000
+    assert stcg["IncOfCurYrAfterSetOffBFLosses"] == 100_000
+    assert bfla["TotalBFLossSetOff"]["TotBFLossSetoff"] == 20_000
 
 
 def test_full_cg_document_is_schema_valid():

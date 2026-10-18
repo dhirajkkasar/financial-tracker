@@ -214,20 +214,23 @@ def compare_regimes(
     *,
     config_dir: Path = DEFAULT_CONFIG_DIR,
     chapter_via_inr: float = 0.0,
+    ftc_inr: float = 0.0,
 ) -> dict:
     """Both regimes' liability for the same facts, and which is cheaper.
 
     Chapter VI-A deductions are passed to *both* computations and only land in the
     old-regime one, so the comparison reflects the real trade-off (the old regime's
-    higher slabs versus its deductions).
+    higher slabs versus its deductions). ``ftc_inr`` is the foreign tax credit
+    already worked out for the return; it is offered to both regimes and each caps
+    it at its own liability, so the chosen regime's side ties to the filed figure.
     """
     new = compute_return_tax(
         buckets, fy_label, regime="new", config_dir=config_dir,
-        chapter_via_inr=chapter_via_inr,
+        chapter_via_inr=chapter_via_inr, ftc_inr=ftc_inr,
     )
     old = compute_return_tax(
         buckets, fy_label, regime="old", config_dir=config_dir,
-        chapter_via_inr=chapter_via_inr,
+        chapter_via_inr=chapter_via_inr, ftc_inr=ftc_inr,
     )
     better = "old" if old.total_tax_inr < new.total_tax_inr else "new"
     return {

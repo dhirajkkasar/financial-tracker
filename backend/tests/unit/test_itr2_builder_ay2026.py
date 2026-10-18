@@ -300,3 +300,30 @@ def test_full_cg_document_is_schema_valid():
     draft, _ = _rich_draft()
     _assert_schema_valid(_build(draft=draft))
 
+
+# ── Schedule FA ───────────────────────────────────────────────────────────────
+
+def test_foreign_assets_populate_schedule_fa_and_the_flag():
+    draft, _ = _rich_draft(foreign_assets=[{
+        "country": "UNITED STATES OF AMERICA", "entity": "Acme Inc",
+        "address": "1 Example St", "zip_code": "19801",
+        "acquire_date": "2023-05-10",
+        "initial": 100_000.0, "peak": 150_000.0, "closing": 140_000.0,
+        "gross_paid": 0.0, "gross_proceeds": 0.0,
+    }])
+    doc = _build(draft=draft)
+    body = doc["ITR"]["ITR2"]
+    row = body["ScheduleFA"]["DtlsForeignEquityDebtInterest"][0]
+    assert row["CountryCodeExcludingIndia"] == "1"
+    assert row["ClosingBalance"] == 140_000
+    assert body["PartB_TTI"]["AssetOutIndiaFlag"] == "YES"
+    _assert_schema_valid(doc)
+
+
+def test_no_foreign_assets_omits_schedule_fa_and_clears_the_flag():
+    doc = _build()
+    body = doc["ITR"]["ITR2"]
+    assert "ScheduleFA" not in body
+    assert body["PartB_TTI"]["AssetOutIndiaFlag"] == "NO"
+    _assert_schema_valid(doc)
+

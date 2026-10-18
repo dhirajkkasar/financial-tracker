@@ -36,6 +36,14 @@ def _upload_form16(client, return_id):
 def _update_input(client, return_id):
     resp = client.put(f"/itr/returns/{return_id}/input", json={
         "other_income": {"savings_interest": golden.SAVINGS_INTEREST},
+        "foreign": {"fa_asset_overrides": [{
+            "country": golden.FA_COUNTRY, "entity": golden.FA_ENTITY,
+            "address": golden.FA_ADDRESS, "zip_code": golden.FA_ZIP,
+            "acquire_date": golden.FA_ACQUIRE_DATE,
+            "initial": golden.FA_INITIAL, "peak": golden.FA_PEAK,
+            "closing": golden.FA_CLOSING, "gross_paid": golden.FA_GROSS_PAID,
+            "gross_proceeds": golden.FA_GROSS_PROCEEDS,
+        }]},
         "address": {
             "line1": "1 Example Road", "city": "Pune", "state_code": "27",
             "pin": 411002, "mobile": "9876543210", "email": "taxpayer@example.com",
@@ -85,6 +93,9 @@ def test_form16_and_portfolio_assemble_to_the_hand_derived_draft(client, db):
     assert draft["tax"]["total_tax_inr"] == pytest.approx(golden.TOTAL_TAX)
 
     assert draft["schedule_112a"]["balance"] == golden.LTCG_112A
+
+    assert len(draft["foreign_assets"]) == 1
+    assert draft["foreign_assets"][0]["entity"] == golden.FA_ENTITY
 
 
 def test_generated_json_is_schema_valid_and_carries_the_hand_derived_figures(client, db):
@@ -154,6 +165,17 @@ def test_generated_json_is_schema_valid_and_carries_the_hand_derived_figures(cli
     assert si["21"]["SplRateInc"] == golden.LTCG_OTHER              # other LTCG @ 12.5%
     assert body["ScheduleSI"]["TotSplRateIncTax"] == golden.SPECIAL_TAX
 
+    # ── Schedule FA (foreign holding; calendar-year balances) ─────────────────
+    fa_row = body["ScheduleFA"]["DtlsForeignEquityDebtInterest"][0]
+    assert fa_row["CountryName"] == golden.FA_COUNTRY
+    assert fa_row["CountryCodeExcludingIndia"] == "1"
+    assert fa_row["NameOfEntity"] == golden.FA_ENTITY
+    assert fa_row["InterestAcquiringDate"] == golden.FA_ACQUIRE_DATE
+    assert fa_row["InitialValOfInvstmnt"] == golden.FA_INITIAL
+    assert fa_row["PeakBalanceDuringPeriod"] == golden.FA_PEAK
+    assert fa_row["ClosingBalance"] == golden.FA_CLOSING
+    assert fa_row["TotGrossProceeds"] == golden.FA_GROSS_PROCEEDS
+
     # ── Part B-TI / Part B-TTI ────────────────────────────────────────────────
     ti = body["PartB-TI"]
     assert ti["Salaries"] == golden.TAXABLE_SALARY
@@ -165,7 +187,7 @@ def test_generated_json_is_schema_valid_and_carries_the_hand_derived_figures(cli
     assert ti["LossesOfCurrentYearCarriedFwd"] == 0
 
     tti = body["PartB_TTI"]
-    assert tti["AssetOutIndiaFlag"] == "NO"  # no foreign-asset declaration this year
+    assert tti["AssetOutIndiaFlag"] == "YES"  # the Apple holding is disclosed
     tax_liability = tti["ComputationOfTaxLiability"]
     assert tax_liability["TaxPayableOnTI"]["TaxAtNormalRatesOnAggrInc"] == golden.NORMAL_TAX
     assert tax_liability["TaxPayableOnTI"]["TaxAtSpecialRates"] == golden.SPECIAL_TAX

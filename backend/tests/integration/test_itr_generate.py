@@ -112,3 +112,31 @@ def test_download_before_generate_is_404(client, db):
     m = make_member(db, pan="ABCPE1234F")
     r = _prepared(client, m.id)
     assert client.get(f"/itr/returns/{r['id']}/json").status_code == 404
+
+
+def test_foreign_asset_generates_a_schedule_fa(client, db):
+    r = _assembled(client, db)
+    client.put(f"/itr/returns/{r['id']}/input", json={"foreign": {"fa_asset_overrides": [{
+        "country": "UNITED STATES OF AMERICA", "entity": "Acme Inc",
+        "initial": 100_000.0, "peak": 150_000.0, "closing": 140_000.0,
+    }]}})
+    assert client.post(f"/itr/returns/{r['id']}/assemble").status_code == 200
+    assert client.post(f"/itr/returns/{r['id']}/generate").status_code == 200
+
+    document = client.get(f"/itr/returns/{r['id']}/json").json()["ITR"]["ITR2"]
+    row = document["ScheduleFA"]["DtlsForeignEquityDebtInterest"][0]
+    assert row["CountryCodeExcludingIndia"] == "1"
+    assert row["ClosingBalance"] == 140_000
+    assert document["PartB_TTI"]["AssetOutIndiaFlag"] == "YES"
+
+
+def test_unsupported_foreign_country_is_422(client, db):
+    r = _assembled(client, db)
+    client.put(f"/itr/returns/{r['id']}/input", json={"foreign": {"fa_asset_overrides": [{
+        "country": "ATLANTIS", "entity": "Acme Inc", "closing": 1.0,
+    }]}})
+    assert client.post(f"/itr/returns/{r['id']}/assemble").status_code == 200
+
+    resp = client.post(f"/itr/returns/{r['id']}/generate")
+    assert resp.status_code == 422
+    assert "ATLANTIS" in resp.json()["error"]["message"]

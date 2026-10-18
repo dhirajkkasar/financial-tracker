@@ -56,6 +56,8 @@ class ItrDraftResponse(BaseModel):
     schedule_112a: dict
     setoff: dict
     carryforward: dict
+    cyl: dict = {}
+    foreign_assets: list = []
     warnings: list[str]
 
 

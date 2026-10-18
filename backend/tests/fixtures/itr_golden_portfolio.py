@@ -6,7 +6,7 @@ One member, one year, every income kind the first milestone must handle:
 * an FD whose FY interest the portfolio supplies (Rs 40,000, SIMPLE compounding)
 * savings interest declared in the input document (Rs 10,000)
 * listed Indian equity: STCG u/s 111A (Rs 15,000) + LTCG u/s 112A (Rs 2,00,000)
-* a US-stock LTCG charged at 12.5% (Rs 50,000)
+* a US-stock LTCG charged at 12.5% (Rs 50,000), disclosed in Schedule FA
 
 Every figure is hand-derived from the inputs below, so the end-to-end test fails
 loudly if any stage (portfolio -> draft -> builder) drifts. The module is pure
@@ -55,6 +55,18 @@ LTCG_112A_SALE_VALUE = 250_000.0
 LTCG_112A_COST = 50_000.0
 # Apple — held > 24 months, not 112A-eligible => other LTCG @ 12.5%.
 LTCG_OTHER = 50_000.0           # 100u, -100,000 -> +150,000
+
+# ── Schedule FA (foreign holding; calendar year 2025, disclosure only) ─────────
+FA_COUNTRY = "UNITED STATES OF AMERICA"
+FA_ENTITY = "Apple Inc"
+FA_ADDRESS = "1 Infinite Loop, Cupertino"
+FA_ZIP = "95014"
+FA_ACQUIRE_DATE = "2022-01-15"
+FA_INITIAL = 100_000.0          # 100u @ 1,000 at acquisition
+FA_PEAK = 150_000.0             # 100u @ 1,500 at sale
+FA_CLOSING = 0.0                # sold before 31-Dec-2025
+FA_GROSS_PAID = 0.0
+FA_GROSS_PROCEEDS = 150_000.0   # 100u @ 1,500
 
 LTCG_TOTAL = LTCG_112A + LTCG_OTHER                               # 250,000
 CG_GROSS = STCG_111A + LTCG_TOTAL                                 # 265,000

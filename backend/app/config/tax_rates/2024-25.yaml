@@ -132,3 +132,33 @@ income_tax:
     ltcg_112a_rate_pct: 12.5
     ltcg_other_rate_pct: 12.5
     ltcg_112a_exemption_inr: 125000
+  # Old regime — see 2025-26.yaml for the full note (unchanged across these FYs).
+  old_regime:
+    slabs:
+      - up_to_inr: 250000
+        rate_pct: 0
+      - up_to_inr: 500000
+        rate_pct: 5
+      - up_to_inr: 1000000
+        rate_pct: 20
+      - up_to_inr: null
+        rate_pct: 30
+    surcharge:
+      - income_above_inr: 5000000
+        rate_pct: 10
+        cap_pct_for_capital_gains: 15
+      - income_above_inr: 10000000
+        rate_pct: 15
+        cap_pct_for_capital_gains: 15
+      - income_above_inr: 20000000
+        rate_pct: 25
+        cap_pct_for_capital_gains: 15
+      - income_above_inr: 50000000
+        rate_pct: 37
+        cap_pct_for_capital_gains: 15
+    cess_pct: 4
+    rebate_87a:
+      # OLD-regime 87A: total income <= Rs 5L; rebate applies to the whole tax
+      # (including special-rate gains) and has no marginal relief.
+      income_threshold_inr: 500000
+      max_rebate_inr: 12500

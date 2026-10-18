@@ -16,3 +16,17 @@ Single household portfolio context. Implementation details live in code/ADRs, ne
 - **Monthly USD/INR rate**: user-supplied conversion rate per calendar month (`YYYY-MM → rate`), same convention as Fidelity imports. Missing month blocks preview; broker `FXRateToBase` column is ignored.
 - **Cost basis (BUY)**: `(|Proceeds| + |Commission| + |Taxes|) × monthly rate`, outflow (negative). **Net proceeds (SELL)**: `(|Proceeds| − |Commission| − |Taxes|) × monthly rate`, inflow (positive).
 - **Out of scope (v1)**: dividends, withholding tax, options, RSU/ESPP grants, non-USD `CurrencyPrimary`, non-`STK` asset classes. Non-trade rows are skipped with a warning.
+
+## ITR preparation
+
+Local, offline preparation of the annual return; the generated JSON is imported with the official **Common Offline Utility**, never uploaded from this app (the portal rejects third-party JSON — see *Software Provider ID*).
+
+- **Return Draft**: the per-(PAN, AY) aggregation the builder consumes — income buckets, loss set-off, carry-forward, foreign rows, tax, warnings. The API's `assemble` step.
+- **Assessment Year (AY)**: the year the return is filed *for*; FY + 1 (FY `2025-26` → AY `2026-27`). Tax rules are FY-keyed, JSON schemas are AY-keyed.
+- **Form 16 Summary**: the deterministic parse of one employer's Form 16 PDF (salary, exemptions, TDS, declared Chapter VI-A). A PAN may have zero (no salary) to many.
+- **Regime**: the two income-tax systems — *new* (`s.115BAC`, the default, no Chapter VI-A) and *old* (slabs + Chapter VI-A). The draft compares both and names the cheaper.
+- **Chapter VI-A**: the deductions (80C/80D/…) claimed in the input document; honoured under the **old regime only**, and clamped to the income they are deducted from.
+- **Carry-forward loss**: an unabsorbed capital loss, tracked per year and set off in later years (8 years), Intra-head before inter-head, STCL before LTCL.
+- **Schedule FA window**: foreign-asset disclosure uses the **calendar year** (1 Jan–31 Dec), while income schedules use the FY.
+- **Rule 115 / TTBR**: foreign income converted at the SBI Telegraphic Transfer Buying Rate of the month **preceding** the transfer (gains) or the event month otherwise.
+- **Software Provider ID**: the registered-vendor stamp the portal requires for direct JSON upload. This app has none, by design — hence the offline-utility handoff.

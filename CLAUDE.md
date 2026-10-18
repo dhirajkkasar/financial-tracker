@@ -247,6 +247,37 @@ Adding a new asset type: create a 3-line leaf class in `services/returns/strateg
   - Auto-import in `services/tax/strategies/__init__.py` populates registry on startup
   - Skipped types (no capital gains): `EPF`, `PPF`, `NPS`, `SGB`, `RSU`
 
+### ITR Preparation (`api/itr.py`, `engine/itr/`)
+A local, **offline** ITR builder: it produces the AY-specific JSON that the official
+**Common Offline Utility** imports. It never talks to the tax portal — the portal
+rejects third-party JSON ("Invalid Software Provider ID"), so the download is the
+handoff point.
+
+- **One draft per (member, AY).** `POST /api/itr/returns {member_id, fy}` is idempotent;
+  each year's input + generated JSON is persisted per PAN.
+- **Flow:** prepare → attach Form 16 PDF (parsed by `pdfplumber`, never uploaded) →
+  edit the input document → `assemble` (returns the draft) → `generate` → download.
+- **Builders are schema-driven:** `builders/common.py` derives a *minimal skeleton* from
+  the bundled official schema (every required branch zeroed) and overlays real values, so
+  a schema revision shows up as a 0 to fill in, not a validation failure. Each builder is
+  validated against the real schema in tests.
+- **Bundled schemas** (`config/itr_schemas/AY{YYYY-YY}/`) are AY-keyed; only AY 2026-27 is
+  bundled (ITR-1 V1.1 + ITR-2 V1.2). A missing schema is a 422, never a guessed document.
+- **Form selection** is `form_selector.py`: ITR-1 for salary/other-income-only returns,
+  ITR-2 once there are capital gains, foreign assets/income, surcharge, FTC or
+  carry-forward losses. The ITR-1 builder re-checks this and refuses facts it has no cell
+  for.
+- **Two regimes, one comparison.** `tax_compute.compute_return_tax(..., regime=)` and
+  `compare_regimes(...)` compute both sides from the same buckets; the draft exposes
+  `regime_comparison` (`new`/`old`/`better`/`saving_inr`). Chapter VI-A claims (from the
+  Form 16 input document) apply to the **old regime only**; each regime caps the offered
+  foreign tax credit at its own liability.
+- **Explicit non-goals:** 234A/B/C interest and 234F fees stay 0 (the utility recomputes
+  them); per-section Chapter VI-A caps are not modelled (a partially-allowable claim is
+  refused, not silently trimmed).
+- **Frontend:** `/itr` page (PAN masked, FY select, Form 16 upload, regime comparison,
+  validate + generate + download).
+
 ### Price Fetchers (`services/price_feed.py`)
 Self-registering via `@register_fetcher` decorator. `staleness_threshold` is a `ClassVar` on each fetcher — no per-type hardcoding in the service.
 
@@ -307,6 +338,9 @@ services/
   corp_actions_service.py   → fetches NSE corp actions (bonus, split, dividend) and applies transactions
   important_data_service.py → key-value store for bank accounts, MF folios, identity docs, insurance
   epf_auto_contrib_service.py → backfills missing EPF monthly CONTRIBUTION rows on startup
+  itr_service.py            → ITR returns: prepare/list/get, Form 16 parse+attach, input PUT
+  itr_assembler.py          → ReturnDraft: buckets + set-off + carry-forward + foreign + tax
+  itr_json_service.py       → build document via the AY builder → validate → persist output
   snapshot_service.py
   deposits_service.py
 
@@ -333,6 +367,16 @@ engine/
   lot_helper.py       → LotHelper class + _Lot/_Sell dataclasses + LOT_TYPES/SELL_TYPES constants
                         Import _Lot/_Sell/LOT_TYPES/SELL_TYPES from here (NOT from market_based.py) — circular import otherwise
   tax_engine.py       → TaxRatePolicy + TaxRate dataclass; reads config/tax_rates/{FY}.yaml
+  income_tax.py       → slab engine: load_income_tax_config(fy, dir, regime=), compute_slab_tax,
+                        compute_rebate_87a, surcharge; reads income_tax.{,old_regime} YAML blocks
+  itr/                → ITR preparation engine (pure, no DB — see "ITR Preparation" below)
+    tax_compute.py    → whole-return tax for new + old regimes; compare_regimes()
+    form_selector.py  → ITR-1 vs ITR-2 + reasons
+    schedule_*.py     → 112A, CFL, BFLA, FA, FSI/TR1 (official schema shapes)
+    fx.py             → Rule 115 / SBI TTBR conversion (app/config/fx/sbi_ttbr.yaml)
+    schema_loader.py  → locate + cache the bundled official JSON schemas
+    schema_validation.py → structural (jsonschema) + semantic tie-out audit
+    builders/         → itr1_ay2026.py, itr2_ay2025.py, itr2_ay2026.py (+ common.py skeleton/overlays)
   mf_classifier.py    → ISchemeClassifier protocol + DefaultSchemeClassifier
   mf_scheme_lookup.py → lazy-loaded ISIN → (scheme_code, category) lookup from config/mf_scheme_codes/mf_schemes.csv
   returns.py          → Pure XIRR/CAGR functions
@@ -350,7 +394,12 @@ schemas/
 config/
   tax_rates/
     2024-25.yaml      → per-asset-type STCG/LTCG rates and flags
+                        + income_tax.{,old_regime} slab/rebate/cess blocks
     2025-26.yaml      → add new FY = drop file here, zero code changes
+  itr_schemas/
+    AY2026-27/        → official ITD JSON schemas, pinned (ITR-1 V1.1, ITR-2 V1.2)
+  fx/
+    sbi_ttbr.yaml     → monthly SBI TTBR (Rule 115); empty table = FX overrides refused
 ```
 
 ---

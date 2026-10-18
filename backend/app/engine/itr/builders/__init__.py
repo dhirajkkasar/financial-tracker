@@ -2,6 +2,7 @@
 
 Importing this package registers the available builders.
 """
+from app.engine.itr.builders import itr1_ay2026  # noqa: F401  (registration side-effect)
 from app.engine.itr.builders import itr2_ay2025  # noqa: F401  (registration side-effect)
 from app.engine.itr.builders import itr2_ay2026  # noqa: F401  (registration side-effect)
 from app.engine.itr.builders.base import (

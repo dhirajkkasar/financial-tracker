@@ -342,3 +342,71 @@ def test_the_comparison_offers_the_foreign_credit_to_both_regimes():
     # The credit the return actually claimed is reflected on the chosen side.
     assert d.regime_comparison["new"]["ftc_inr"] == d.tax["ftc_inr"]
     assert d.tax["ftc_inr"] > 0
+
+
+# ── Chapter VI-A ──────────────────────────────────────────────────────────────
+
+def _no_gains():
+    return {
+        "stcg": {"assets": []}, "ltcg": {"assets": []}, "interest": {"assets": []},
+        "carryforward_balances": {"stcl": [], "ltcl": []},
+    }
+
+
+def test_a_form16_chapter_via_claim_reduces_the_old_regime_income():
+    d = assemble_draft(
+        _input(
+            regime="old",
+            salary=[Form16SummaryIn(
+                total_taxable_income=1_200_000.0,
+                chapter_via={"Section80C": 150_000.0},
+            )],
+        ),
+        _no_gains(),
+    )
+    assert d.tax["chapter_via_inr"] == 150_000
+    assert d.tax["normal_income"] == 1_210_000 - 150_000
+
+
+def test_the_new_regime_forgoes_the_chapter_via_claim():
+    d = assemble_draft(
+        _input(salary=[Form16SummaryIn(
+            total_taxable_income=1_200_000.0,
+            chapter_via={"Section80C": 150_000.0},
+        )]),
+        _no_gains(),
+    )
+    assert d.tax["regime"] == "new"
+    assert d.tax["chapter_via_inr"] == 0.0
+    assert d.tax["normal_income"] == 1_210_000
+
+
+def test_forgoing_a_chapter_via_claim_that_would_have_paid_off_is_flagged():
+    # Rs 3L of salary plus Rs 1.5L of 111A gain: total income stays within the old
+    # Rs 5L rebate limit, so the old regime offsets part of the special-rate tax
+    # *and* honours the 80C claim. A taxpayer who left the regime on "new" should
+    # be told the choice costs them money.
+    summary = {
+        **_no_gains(),
+        "stcg": {"assets": [{"gain": 150_000.0, "is_slab": False}]},
+    }
+    d = assemble_draft(
+        _input(salary=[Form16SummaryIn(
+            total_taxable_income=300_000.0, chapter_via={"Section80C": 200_000.0},
+        )]),
+        summary,
+    )
+    assert d.regime_comparison["better"] == "old"
+    assert d.regime_comparison["old"]["chapter_via_inr"] == 200_000
+    assert any("Chapter VI-A" in w for w in d.warnings)
+
+
+def test_no_warning_when_the_new_regime_still_wins():
+    d = assemble_draft(
+        _input(salary=[Form16SummaryIn(
+            total_taxable_income=3_000_000.0, chapter_via={"Section80C": 150_000.0},
+        )]),
+        _no_gains(),
+    )
+    assert d.regime_comparison["better"] == "new"
+    assert not any("Chapter VI-A" in w for w in d.warnings)

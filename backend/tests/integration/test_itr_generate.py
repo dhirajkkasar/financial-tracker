@@ -184,3 +184,62 @@ def test_foreign_amount_in_usd_without_a_rate_is_422(client, db, tmp_path, monke
     resp = client.post(f"/itr/returns/{r['id']}/assemble")
     assert resp.status_code == 422
     assert "TT Buy" in resp.json()["error"]["message"]
+
+
+# ── ITR-1 (the plain-salary case) ─────────────────────────────────────────────
+
+def test_a_salary_only_return_generates_a_valid_itr1(client, db):
+    """The common case: a plain salary return must produce a fileable ITR-1."""
+    m = make_member(db, pan="ABCPE1234F", name="Test Taxpayer")
+    r = _prepared(client, m.id)
+    client.put(f"/itr/returns/{r['id']}/input", json={
+        "dob": "1985-04-12",
+        "address": {"line1": "1 Test Road", "line2": "Indiranagar",
+                    "city": "Bengaluru", "state_code": "29",
+                    "mobile": "9876543210", "email": "a@b.co"},
+        "salary": [{"employer_name": "Acme Ltd", "gross_salary": 2_000_000.0,
+                    "standard_deduction": 75_000.0, "tds": 250_000.0}],
+        "other_income": {"savings_interest": 10_000.0},
+    })
+
+    draft = client.post(f"/itr/returns/{r['id']}/assemble").json()
+    assert draft["form"] == "ITR1"
+    assert draft["regime_comparison"]["better"] in {"new", "old"}
+
+    resp = client.post(f"/itr/returns/{r['id']}/generate")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["form_type"] == "ITR1"
+    assert resp.json()["schema_version"] == "V1.1"
+
+    body = client.get(f"/itr/returns/{r['id']}/json").json()["ITR"]["ITR1"]
+    assert body["Form_ITR1"]["FormName"] == "ITR-1"
+    assert body["ITR1_IncomeDeductions"]["IncomeFromSal"] == 1_925_000
+    assert body["Verification"]["Place"] == "Bengaluru"
+
+    report = client.get(f"/itr/returns/{r['id']}/validation").json()
+    assert report["ok"] is True
+    assert report["form"] == "ITR-1"
+
+
+# ── Chapter VI-A (old regime) ─────────────────────────────────────────────────
+
+def test_old_regime_chapter_via_reaches_schedule_via(client, db):
+    r = _assembled(client, db)          # the short-term gain routes this to ITR-2
+    client.put(f"/itr/returns/{r['id']}/input", json={
+        "regime": "old",
+        "salary": [{"gross_salary": 2_000_000.0, "standard_deduction": 50_000.0,
+                    "chapter_via": {"Section80C": 150_000.0, "Section80D": 25_000.0}}],
+    })
+    assert client.post(f"/itr/returns/{r['id']}/assemble").status_code == 200
+    resp = client.post(f"/itr/returns/{r['id']}/generate")
+    assert resp.status_code == 200, resp.text
+
+    body = client.get(f"/itr/returns/{r['id']}/json").json()["ITR"]["ITR2"]
+    via = body["ScheduleVIA"]
+    assert via["UsrDeductUndChapVIA"]["Section80C"] == 150_000
+    assert via["UsrDeductUndChapVIA"]["Section80D"] == 25_000
+    assert via["DeductUndChapVIA"]["TotalChapVIADeductions"] == 175_000
+
+    ti = body["PartB-TI"]
+    assert ti["DeductionsUnderScheduleVIA"] == 175_000
+    assert ti["TotalIncome"] == ti["GrossTotalIncome"] - 175_000

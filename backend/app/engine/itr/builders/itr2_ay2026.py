@@ -13,11 +13,18 @@ schema file is added under ``app/config/itr_schemas/AY<ay>/``.
 from __future__ import annotations
 
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional
 
 from app.engine.itr.builders.base import ItrBuilder, register_builder
-from app.engine.itr.builders.common import build_skeleton, deref, template
+from app.engine.itr.builders.common import (
+    build_skeleton,
+    deref,
+    mobile as _mobile_digits,
+    rupees,
+    safe_pan as _safe_pan_value,
+    state_code as _state_code_value,
+    template,
+)
 from app.engine.itr.schema_loader import load_itr_schema
 from app.schemas.itr_models import ReturnInput
 from app.services.itr_assembler import ReturnDraft
@@ -27,7 +34,7 @@ FORM_KEY = "ITR2"
 
 def _r(x: float) -> int:
     """Round to the nearest rupee, half-up (the Common Offline Utility's convention)."""
-    return int(Decimal(str(x or 0)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    return rupees(x)
 
 
 def _foreign_tax_relief(draft: ReturnDraft, tax: dict) -> tuple[int, int, int]:
@@ -76,6 +83,7 @@ class Itr2Builder(ItrBuilder):
         "ScheduleCGFor23",
         "Schedule112A",
         "ScheduleSI",
+        "ScheduleVIA",
         "ScheduleCFL",
     )
 
@@ -100,6 +108,7 @@ class Itr2Builder(ItrBuilder):
         self._schedule_cg(body, draft)
         self._schedule_112a(body, draft)
         self._schedule_si(body, draft)
+        self._schedule_via(body, draft, input_doc)
         self._part_b_ti(body, draft, input_doc)
         self._part_b_tti(body, draft, input_doc)
         self._schedule_cfl(body, draft)
@@ -116,20 +125,15 @@ class Itr2Builder(ItrBuilder):
 
     @staticmethod
     def _safe_pan(pan: str) -> str:
-        pan = (pan or "").strip().upper()
-        return pan if len(pan) == 10 else "AAAAA0000A"
+        return _safe_pan_value(pan)
 
     @staticmethod
     def _state_code(code: str) -> str:
-        code = (code or "").strip()
-        if code.isdigit() and 1 <= int(code) <= 37:
-            return f"{int(code):02d}"
-        return "99"
+        return _state_code_value(code)
 
     @staticmethod
     def _mobile(mobile: Optional[str]) -> int:
-        digits = "".join(ch for ch in (mobile or "") if ch.isdigit())
-        return int(digits[-10:]) if len(digits) >= 5 else 9999999999
+        return _mobile_digits(mobile)
 
     # ── metadata ──────────────────────────────────────────────────────────────
 
@@ -479,6 +483,9 @@ class Itr2Builder(ItrBuilder):
         total_ti = salary + cg_total + os_total
         balance_after_setoff = total_ti - applied_current
         gross_total_income = balance_after_setoff - applied_brought
+        # Chapter VI-A is nil under the new regime (s.115BAC) and the engine reports
+        # 0 there, so the form and the tax computation always agree.
+        deductions = _r(tax.get("chapter_via_inr", 0.0))
 
         ti = body["PartB-TI"]
         ti["Salaries"] = salary
@@ -501,11 +508,11 @@ class Itr2Builder(ItrBuilder):
         ti["BroughtFwdLossesSetoff"] = applied_brought
         ti["GrossTotalIncome"] = gross_total_income
         ti["IncChargeTaxSplRate111A112"] = stcg_111a + ltcg_112a_taxable
-        ti["DeductionsUnderScheduleVIA"] = 0
-        ti["TotalIncome"] = gross_total_income
+        ti["DeductionsUnderScheduleVIA"] = deductions
+        ti["TotalIncome"] = gross_total_income - deductions
         ti["IncChargeableTaxSplRates"] = stcg_111a + ltcg_112a_taxable + ltcg_other
         ti["NetAgricultureIncomeOrOtherIncomeForRate"] = 0
-        ti["AggregateIncome"] = gross_total_income
+        ti["AggregateIncome"] = gross_total_income - deductions
         ti["LossesOfCurrentYearCarriedFwd"] = carried_fwd
         ti["DeemedIncomeUs115JC"] = 0
 
@@ -557,6 +564,34 @@ class Itr2Builder(ItrBuilder):
         taxes_paid = _r(sum(f.tds for f in inp.salary))
         tti["TaxPaid"]["BalTaxPayable"] = max(0, total - taxes_paid)
         tti["Refund"]["RefundDue"] = max(0, taxes_paid - total)
+
+    # ── Schedule VIA — Chapter VI-A deductions (old regime only) ──────────────
+
+    def _schedule_via(self, body: dict, draft: ReturnDraft, inp: ReturnInput) -> None:
+        from app.engine.itr.builders.common import (
+            chapter_via_blocks,
+            chapter_via_declared,
+        )
+
+        applied = _r((draft.tax or {}).get("chapter_via_inr", 0.0))
+        declared = chapter_via_declared(inp.salary)
+        if not applied or not declared:
+            # s.115BAC forgoes Chapter VI-A, so a claim under the new regime is not
+            # a claim: the schedule is omitted rather than emitted as all zeros.
+            body.pop("ScheduleVIA", None)
+            return
+        usr, allowed = chapter_via_blocks(
+            self._schema,
+            self._schema["definitions"]["UsrDeductUndChapVIA"],
+            self._schema["definitions"]["DeductUndChapVIA"],
+            declared,
+            applied,
+            form="ITR-2",
+        )
+        body["ScheduleVIA"] = {
+            "UsrDeductUndChapVIA": usr,
+            "DeductUndChapVIA": allowed,
+        }
 
     # ── Schedule CFL / BFLA ───────────────────────────────────────────────────
 

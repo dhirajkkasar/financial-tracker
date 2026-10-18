@@ -377,3 +377,58 @@ def test_no_foreign_income_omits_fsi_tr1_and_the_relief_cell():
     assert "TaxRelief" not in body["PartB_TTI"]["ComputationOfTaxLiability"]
     _assert_schema_valid(doc)
 
+
+
+# ── Schedule VIA — Chapter VI-A (old regime only) ─────────────────────────────
+
+def _via_draft(deduction=150_000.0):
+    return _draft(
+        buckets={"salary": 1_000_000.0, "other_interest": 10_000.0, "dividends": 5_000.0},
+        tax={"chapter_via_inr": deduction, "regime": "old"},
+    )
+
+
+def _via_input(**sections):
+    return _input(salary=[Form16SummaryIn(
+        gross_salary=2_000_000.0, standard_deduction=75_000.0,
+        chapter_via=sections or {"Section80C": 100_000.0, "Section80D": 50_000.0},
+    )])
+
+
+def test_a_new_regime_return_omits_schedule_via():
+    body = _build()["ITR"]["ITR2"]
+    assert "ScheduleVIA" not in body
+    assert body["PartB-TI"]["DeductionsUnderScheduleVIA"] == 0
+    assert body["PartB-TI"]["TotalIncome"] == body["PartB-TI"]["GrossTotalIncome"]
+
+
+def test_old_regime_deductions_reach_schedule_via_and_reduce_total_income():
+    doc = _build(_via_input(), _via_draft())
+    _assert_schema_valid(doc)
+    body = doc["ITR"]["ITR2"]
+    via = body["ScheduleVIA"]
+    assert via["UsrDeductUndChapVIA"]["Section80C"] == 100_000
+    assert via["UsrDeductUndChapVIA"]["Section80D"] == 50_000
+    assert via["UsrDeductUndChapVIA"]["TotalChapVIADeductions"] == 150_000
+    # The allowed block carries the same figures (no per-section cap modelling).
+    assert via["DeductUndChapVIA"]["Section80G"] == 0
+    assert via["DeductUndChapVIA"]["TotalChapVIADeductions"] == 150_000
+
+    ti = body["PartB-TI"]
+    assert ti["DeductionsUnderScheduleVIA"] == 150_000
+    assert ti["TotalIncome"] == ti["GrossTotalIncome"] - 150_000
+    assert ti["AggregateIncome"] == ti["TotalIncome"]
+
+
+def test_an_unknown_chapter_via_section_is_refused():
+    inp = _via_input(Section80ZZZ=1_000.0)
+    with pytest.raises(ValueError, match="Section80ZZZ"):
+        _build(inp, _via_draft(1_000.0))
+
+
+def test_a_claim_beyond_the_applied_deduction_is_refused():
+    # The engine clamps a claim at the income it comes from; if that ever bites,
+    # the form must not quietly report a smaller deduction than the taxpayer made.
+    inp = _via_input(Section80C=150_000.0)
+    with pytest.raises(ValueError, match="allowable"):
+        _build(inp, _via_draft(100_000.0))

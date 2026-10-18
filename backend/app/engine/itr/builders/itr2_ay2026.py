@@ -30,6 +30,33 @@ def _r(x: float) -> int:
     return int(Decimal(str(x or 0)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
+def _foreign_tax_relief(draft: ReturnDraft, tax: dict) -> tuple[int, int, int]:
+    """(total, under s.90/90A, under s.91) of the foreign tax credit claimed.
+
+    The total is the credit the tax computation actually allowed (so it ties to
+    NetTaxLiability); the s.90/s.91 split comes from the rows. The ITR has a single
+    s.90 cell, so a s.90A credit lands there too; only s.91 is separated.
+    """
+    from app.engine.itr.schedule_fsi import ForeignIncomeRow, relief_for
+
+    sec90 = sec91 = 0.0
+    for r in (draft.foreign_income or []):
+        amount = relief_for(ForeignIncomeRow(**r))
+        if r.get("relief_section") == "91":
+            sec91 += amount
+        else:
+            sec90 += amount
+    allowed = _r((tax or {}).get("ftc_inr", sec90 + sec91) or 0.0)
+    row_total = sec90 + sec91
+    if not allowed:
+        return 0, 0, 0
+    if row_total <= 0:
+        return allowed, allowed, 0
+    relief_90 = _r(sec90 * allowed / row_total)
+    relief_91 = allowed - relief_90            # the remainder, so the total is exact
+    return allowed, relief_90, relief_91
+
+
 class Itr2Builder(ItrBuilder):
     form = "ITR-2"
     schema_ver = "Ver1.0"      # literal in the schema ("Ver1.0"), despite the V1.2 file name
@@ -78,6 +105,7 @@ class Itr2Builder(ItrBuilder):
         self._schedule_cfl(body, draft)
         self._schedule_bfla(body, draft)
         self._schedule_fa(body, draft)
+        self._schedule_fsi(body, draft)
         self._verification(body, input_doc)
         return doc
 
@@ -212,7 +240,9 @@ class Itr2Builder(ItrBuilder):
         buckets = draft.buckets or {}
         oi = inp.other_income
         total_interest = buckets.get("other_interest", 0.0)
-        dividends = buckets.get("dividends", 0.0)
+        # Dividends include foreign ones: they are taxed the same way and reported
+        # here as part of total dividend income (Schedule FSI adds the country split).
+        dividends = buckets.get("dividends", 0.0) + buckets.get("foreign_dividends", 0.0)
         # Split the assembled interest total across the OS lines; whatever the
         # user did not itemise (portfolio FD/RD interest) lands in term deposits.
         fd_interest = max(
@@ -428,7 +458,7 @@ class Itr2Builder(ItrBuilder):
 
         salary = _r(b.get("salary", 0.0))
         interest = _r(b.get("other_interest", 0.0))
-        dividends = _r(b.get("dividends", 0.0))
+        dividends = _r(b.get("dividends", 0.0) + b.get("foreign_dividends", 0.0))
         stcg_111a = _r(g.get("stcg_111a", 0.0))
         stcg_slab = _r(g.get("stcg_slab", 0.0))
         ltcg_112a = _r((draft.schedule_112a or {}).get("balance", 0))
@@ -493,6 +523,8 @@ class Itr2Builder(ItrBuilder):
         surcharge = _r(tax.get("surcharge_inr", 0.0))
         cess = _r(tax.get("cess_inr", 0.0))
         total = _r(tax.get("total_tax_inr", 0.0))
+        relief, relief_90, relief_91 = _foreign_tax_relief(draft, tax)
+        gross = total + relief            # liability before the s.90/91 credit
 
         tti = body["PartB_TTI"]
         tti["Surcharge"] = surcharge
@@ -511,11 +543,16 @@ class Itr2Builder(ItrBuilder):
         ctl["TotalSurcharge"] = surcharge
         ctl["EducationCess"] = cess
         ctl["GrossTaxLiability"] = normal + special - rebate + surcharge
-        ctl["GrossTaxPayable"] = total
+        ctl["GrossTaxPayable"] = gross
         ctl["CreditUS115JD"] = 0
-        ctl["TaxPayAfterCreditUs115JD"] = total
+        ctl["TaxPayAfterCreditUs115JD"] = gross
         ctl["NetTaxLiability"] = total
         ctl["AggregateTaxInterestLiability"] = total
+        if relief:
+            ctl["TaxRelief"] = {
+                "Section89": 0, "Section90": relief_90, "Section91": relief_91,
+                "TotTaxRelief": relief,
+            }
 
         taxes_paid = _r(sum(f.tds for f in inp.salary))
         tti["TaxPaid"]["BalTaxPayable"] = max(0, total - taxes_paid)
@@ -574,6 +611,24 @@ class Itr2Builder(ItrBuilder):
             body.pop("ScheduleFA", None)   # optional; omit rather than emit empty rows
         else:
             body["ScheduleFA"] = node
+
+    # ── Schedule FSI / TR1 ────────────────────────────────────────────────────
+
+    def _schedule_fsi(self, body: dict, draft: ReturnDraft) -> None:
+        from app.engine.itr.schedule_fsi import ForeignIncomeRow, build_schedule_fsi, build_schedule_tr1
+
+        rows = [ForeignIncomeRow(**r) for r in (draft.foreign_income or [])]
+        fsi = build_schedule_fsi(rows, ay_label=self.ay_label)
+        tr1 = build_schedule_tr1(rows, ay_label=self.ay_label)
+        if fsi is None:
+            body.pop("ScheduleFSI", None)
+            body.pop("ScheduleTR1", None)
+        else:
+            body["ScheduleFSI"] = fsi
+            if tr1 is None:
+                body.pop("ScheduleTR1", None)
+            else:
+                body["ScheduleTR1"] = tr1
 
     # ── Verification ──────────────────────────────────────────────────────────
 

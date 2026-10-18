@@ -63,8 +63,13 @@ class OtherIncomeIn(BaseModel):
 
 
 class ForeignIncomeIn(BaseModel):
+    # Schedule FSI/TR1 are country-wise; this app targets one jurisdiction at a
+    # time (the country the US-broker holdings sit in, by default).
+    country: str = "UNITED STATES OF AMERICA"
+    tin: str = ""                       # foreign tax identification number
     dividends: float = 0.0
-    tax_paid_abroad: float = 0.0
+    tax_paid_abroad: float = 0.0        # tax withheld/paid in the foreign country
+    relief_section: Literal["90", "90A", "91"] = "90"
     fa_asset_overrides: list[dict] = Field(default_factory=list)
 
 

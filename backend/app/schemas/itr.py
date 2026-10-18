@@ -58,6 +58,7 @@ class ItrDraftResponse(BaseModel):
     carryforward: dict
     cyl: dict = {}
     foreign_assets: list = []
+    foreign_income: list = []
     warnings: list[str]
 
 

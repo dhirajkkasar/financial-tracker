@@ -140,3 +140,47 @@ def test_unsupported_foreign_country_is_422(client, db):
     resp = client.post(f"/itr/returns/{r['id']}/generate")
     assert resp.status_code == 422
     assert "ATLANTIS" in resp.json()["error"]["message"]
+
+
+def test_foreign_dividends_generate_fsi_tr1_and_the_credit(client, db):
+    r = _assembled(client, db)
+    # Enough other income that the foreign dividends actually attract Indian tax
+    # (with no tax charged on them there is nothing for the credit to relieve).
+    client.put(f"/itr/returns/{r['id']}/input", json={
+        "other_income": {"savings_interest": 1_200_000.0},
+        "foreign": {
+            "country": "UNITED STATES OF AMERICA", "tin": "123-45-6789",
+            "dividends": 100_000.0, "tax_paid_abroad": 15_000.0,
+        },
+    })
+    assert client.post(f"/itr/returns/{r['id']}/assemble").status_code == 200
+    assert client.post(f"/itr/returns/{r['id']}/generate").status_code == 200
+
+    body = client.get(f"/itr/returns/{r['id']}/json").json()["ITR"]["ITR2"]
+    # Foreign dividends are part of Schedule OS dividends *and* Schedule FSI.
+    assert body["ScheduleOS"]["IncOthThanOwnRaceHorse"]["DividendGross"] == 100_000
+    fsi_row = body["ScheduleFSI"]["ScheduleFSIDtls"][0]
+    assert fsi_row["IncOthSrc"]["IncFrmOutsideInd"] == 100_000
+
+    # The credit is one figure in three places: FSI, TR1 and Part B-TTI.
+    credit = body["ScheduleTR1"]["TotalTaxReliefOutsideIndia"]
+    assert credit == fsi_row["IncOthSrc"]["TaxReliefinInd"]
+    assert credit == body["PartB_TTI"]["ComputationOfTaxLiability"]["TaxRelief"]["TotTaxRelief"]
+    assert 0 < credit < 15_000        # capped by the Indian tax on the dividends
+
+
+def test_foreign_amount_in_usd_without_a_rate_is_422(client, db, tmp_path, monkeypatch):
+    import app.engine.itr.fx as fx
+
+    empty = tmp_path / "sbi_ttbr.yaml"
+    empty.write_text("rates: {}\n")
+    monkeypatch.setattr(fx, "DEFAULT_FX_PATH", empty)
+
+    r = _assembled(client, db)
+    client.put(f"/itr/returns/{r['id']}/input", json={"foreign": {"fa_asset_overrides": [{
+        "country": "UNITED STATES OF AMERICA", "entity": "Acme Inc",
+        "currency": "USD", "closing": 1_000.0,
+    }]}})
+    resp = client.post(f"/itr/returns/{r['id']}/assemble")
+    assert resp.status_code == 422
+    assert "TT Buy" in resp.json()["error"]["message"]

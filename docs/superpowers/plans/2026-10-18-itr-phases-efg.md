@@ -400,6 +400,23 @@ def test_no_rows_returns_none():
   - `_record_carryforward` (tax summary path) now uses idempotent `set_amount`, so
     assemble + generate never double a loss (Review Focus #1).
   - Foreign opening-balance seeding moved to **F2** (needs the FA data model).
+- **Phase F — complete.** F1 `b5ce00e`, F2 `3b68504`, F3, F4 (see the per-task commits).
+  Deviations from the steps above:
+  - F1's `build_schedule_fa` took `calendar_year` only; the overrides belong to the
+    assembler, which owns the fallbacks, so the parameter was dropped.
+  - F2 derives FA rows from `fa_asset_overrides` (the portfolio has no rupee balances
+    for a foreign holding) and instead **warns** about foreign activity with no
+    override — fabricating balances would be worse than asking.
+  - F2 sets `AssetOutIndiaFlag` from the presence of FA rows (not from foreign
+    dividends), which is what rule 746 actually requires; dividends alone used to
+    set `YES` with no `ScheduleFA`, breaking 746.
+  - F3 caps the credit by the Indian tax on the foreign income *and* by the
+    whole-liability cap, so Schedule FSI, Schedule TR1 and `TaxRelief` always agree;
+    Schedule TR1 is omitted when no credit is claimed. The schedule builders own the
+    allowance henceforward.
+  - F4 ships `sbi_ttbr.yaml` **empty** (no bundlable official rate) and refuses to
+    guess: a missing month raises and surfaces as a 422 unless the entry pins
+    `fx_rate`. `ForeignIncomeIn` gained `country`/`tin`/`relief_section` for FSI/TR1.
 
 ## Self-Review notes
 

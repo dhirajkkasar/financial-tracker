@@ -83,6 +83,9 @@ class ItrJsonService:
             uow.itr_returns.save_output(
                 return_id, json.dumps(doc, indent=2), schema_version=version
             )
+        # A generated return is the authoritative record of the year's losses:
+        # write them back so next year can bring them forward. Idempotent.
+        self._itr.write_back_carryforwards(return_id)
         return GenerateResult(
             document=doc, report=report, schema_version=version, form=form
         )

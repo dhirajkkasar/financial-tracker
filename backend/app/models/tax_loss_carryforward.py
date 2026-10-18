@@ -1,5 +1,6 @@
 """Tax loss carry-forward — tracks unabsorbed STCL/LTCL across financial years."""
 from datetime import datetime
+from typing import Optional
 from sqlalchemy import String, Integer, Float, ForeignKey, Enum as SAEnum, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from app.database import Base
@@ -24,5 +25,8 @@ class TaxLossCarryForward(Base):
     amount_inr: Mapped[float] = mapped_column(Float, nullable=False)
     remaining_inr: Mapped[float] = mapped_column(Float, nullable=False)
     expires_fy_label: Mapped[str] = mapped_column(String(10), nullable=False)
+    # Date the loss return was filed (YYYY-MM-DD). Required by the ITR ScheduleCFL
+    # prior-year blocks; recorded when the ITR generator writes the loss back.
+    date_of_filing: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
     created_at: Mapped[datetime] = mapped_column(default=datetime.utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(default=datetime.utcnow, nullable=False)

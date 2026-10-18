@@ -388,6 +388,19 @@ def test_no_rows_returns_none():
 
 ---
 
+## Execution log
+
+- **Phase E — complete.** E1 `ae1989d`, E2 `a02c147`, E3 `3485c8e`, E4 `aea2e79`, E5 `958874b`.
+  Deviations from the steps above:
+  - E3 (not E4) also fixed `_apply_setoff`'s `new_cf` to current-year-only and changed
+    `carryforward.brought_forward` to the per-AY list, because the CFL builder needs it.
+  - E3 corrected the CFL↔BFLA tie cell: `ScheduleCFL.AdjTotBFLossInBFLA` ↔
+    `ScheduleBFLA.TotalBFLossSetOff.TotBFLossSetoff` (the old
+    `TotalOfBFLossesEarlierYrs` comparison was structurally always 0 on the BFLA side).
+  - `_record_carryforward` (tax summary path) now uses idempotent `set_amount`, so
+    assemble + generate never double a loss (Review Focus #1).
+  - Foreign opening-balance seeding moved to **F2** (needs the FA data model).
+
 ## Self-Review notes
 
 - **Spec coverage:** §8 (CFL/BFLA/FA/FSI shapes) → E2/E3/F1/F3; §9 (write-back, seed) → E4; §12 (E/F/G deliveries) → all; §13 risk #2 (Rule 115) → F4, #3 (FA completeness) → F1/F2, #5 (Act 2025 boundary) → unchanged, documented in G5.

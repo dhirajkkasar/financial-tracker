@@ -72,6 +72,9 @@ class ItrJsonService:
                 f"cannot be generated offline. Add the official schema under "
                 f"app/config/itr_schemas/AY{record.ay_label}/. ({exc})"
             ) from exc
+        except ValueError as exc:
+            # e.g. an unsupported Schedule FA country code — a fixable input error.
+            raise ValidationError(f"Cannot generate {form}: {exc}") from exc
         return document, form, record.ay_label
 
     # ── public operations ─────────────────────────────────────────────────────

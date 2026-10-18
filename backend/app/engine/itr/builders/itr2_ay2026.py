@@ -77,6 +77,7 @@ class Itr2Builder(ItrBuilder):
         self._part_b_tti(body, draft, input_doc)
         self._schedule_cfl(body, draft)
         self._schedule_bfla(body, draft)
+        self._schedule_fa(body, draft)
         self._verification(body, input_doc)
         return doc
 
@@ -497,9 +498,7 @@ class Itr2Builder(ItrBuilder):
         tti["Surcharge"] = surcharge
         tti["HealthEduCess"] = cess
         tti["TotalTaxPayablDeemedTotInc"] = total
-        tti["AssetOutIndiaFlag"] = (
-            "YES" if (inp.foreign.fa_asset_overrides or inp.foreign.dividends) else "NO"
-        )
+        tti["AssetOutIndiaFlag"] = "YES" if draft.foreign_assets else "NO"
 
         ctl = tti["ComputationOfTaxLiability"]
         tpo = ctl["TaxPayableOnTI"]
@@ -558,6 +557,23 @@ class Itr2Builder(ItrBuilder):
             setoff=draft.setoff or {},
             gross_total_income=body["PartB-TI"].get("GrossTotalIncome", 0),
         )
+
+    # ── Schedule FA ───────────────────────────────────────────────────────────
+
+    def _schedule_fa(self, body: dict, draft: ReturnDraft) -> None:
+        from app.engine.itr.schedule_fa import (
+            ForeignAssetRow,
+            build_schedule_fa,
+            calendar_year_window,
+        )
+
+        rows = [ForeignAssetRow(**r) for r in (draft.foreign_assets or [])]
+        calendar_year = calendar_year_window(draft.fy_label)[0].year
+        node = build_schedule_fa(rows, calendar_year=calendar_year, ay_label=self.ay_label)
+        if node is None:
+            body.pop("ScheduleFA", None)   # optional; omit rather than emit empty rows
+        else:
+            body["ScheduleFA"] = node
 
     # ── Verification ──────────────────────────────────────────────────────────
 

@@ -33,6 +33,8 @@ class ReturnDraft:
     # Income per head *after current-year losses* but before brought-forward
     # set-off — what Schedule BFLA calls the post-CYLA income.
     cyl: dict = field(default_factory=dict)
+    # Schedule FA rows (foreign equity/debt holdings), calendar-year values in INR.
+    foreign_assets: list = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
     def to_json_dict(self) -> dict:
@@ -112,6 +114,48 @@ def _brought_forward_rows(cf: dict) -> list[dict]:
                 "remaining": r.get("remaining_inr", 0.0),
                 "filing_date": r.get("date_of_filing") or "",
             })
+    return rows
+
+
+def _foreign_asset_rows(inp: ReturnInput, summary: dict, warnings: list[str]) -> list[dict]:
+    """Schedule FA rows from the input's foreign-holding overrides.
+
+    The portfolio knows a foreign asset's *gains* but not its opening/peak/closing
+    balances in the reporting (calendar) year, so the user supplies those. We warn
+    about any foreign asset that shows activity but has no override, since its FA
+    row would otherwise be missing.
+    """
+    rows: list[dict] = []
+    covered: set[str] = set()
+    for ov in inp.foreign.fa_asset_overrides:
+        entity = str(ov.get("entity") or ov.get("name") or "").strip()
+        rows.append({
+            "country": str(ov.get("country") or "UNITED STATES OF AMERICA").strip(),
+            "entity": entity or "NA",
+            "address": str(ov.get("address") or "NA"),
+            "zip_code": str(ov.get("zip_code") or ov.get("zip") or "NA"),
+            "nature": str(ov.get("nature") or "LISTED FOREIGN COMPANY"),
+            "acquire_date": str(ov.get("acquire_date") or ""),
+            "initial": float(ov.get("initial") or 0.0),
+            "peak": float(ov.get("peak") or 0.0),
+            "closing": float(ov.get("closing") or 0.0),
+            "gross_paid": float(ov.get("gross_paid") or 0.0),
+            "gross_proceeds": float(ov.get("gross_proceeds") or 0.0),
+        })
+        if entity:
+            covered.add(entity.lower())
+
+    for key in ("stcg", "ltcg"):
+        for a in summary.get(key, {}).get("assets", []):
+            if a.get("asset_type") != "STOCK_US":
+                continue
+            name = str(a.get("asset_name") or "").strip()
+            if name.lower() in covered:
+                continue
+            warnings.append(
+                f"Foreign asset {name or '?'} has no Schedule FA details — add a "
+                "fa_asset_overrides entry with its country and calendar-year balances"
+            )
     return rows
 
 
@@ -232,7 +276,8 @@ def assemble_draft(inp: ReturnInput, summary: dict) -> ReturnDraft:
 
     normal_income = salary + interest + dividends + stcg_net["stcg_slab"]
     total_income = normal_income + sum(stcg_net.values()) + sum(ltcg_net.values())
-    has_foreign_assets = bool(inp.foreign.fa_asset_overrides)
+    foreign_assets = _foreign_asset_rows(inp, summary, warnings)
+    has_foreign_assets = bool(foreign_assets)
     has_foreign_income = bool(inp.foreign.dividends)
     sel = select_form(FormSelectionInput(
         residential_status=inp.residential_status,
@@ -266,5 +311,6 @@ def assemble_draft(inp: ReturnInput, summary: dict) -> ReturnDraft:
         carryforward={"brought_forward": brought_forward,
                       "created_this_year": new_cf},
         cyl=cyl,
+        foreign_assets=foreign_assets,
         warnings=warnings,
     )

@@ -143,6 +143,34 @@ def test_no_form16_warns():
     assert any("Form 16" in w for w in d.warnings)
 
 
+# ── foreign assets (Schedule FA) ──────────────────────────────────────────────
+
+def test_foreign_holding_with_no_transactions_still_reaches_schedule_fa():
+    """A held US stock with no sale this year appears only via its override."""
+    d = assemble_draft(
+        _input(foreign={"fa_asset_overrides": [{
+            "country": "UNITED STATES OF AMERICA", "entity": "Acme Inc",
+            "initial": 100_000.0, "peak": 150_000.0, "closing": 140_000.0,
+        }]}),
+        _summary(),
+    )
+    assert len(d.foreign_assets) == 1
+    row = d.foreign_assets[0]
+    assert row["entity"] == "Acme Inc"
+    assert row["closing"] == 140_000.0
+    assert d.form == "ITR2"
+
+
+def test_us_activity_without_an_override_warns_and_adds_no_row():
+    summary = _summary(ltcg={"assets": [{
+        "gain": 50_000.0, "ltcg_exempt_eligible": False,
+        "asset_name": "Acme Inc", "asset_type": "STOCK_US",
+    }]})
+    d = assemble_draft(_input(), summary)
+    assert d.foreign_assets == []
+    assert any("Schedule FA" in w for w in d.warnings)
+
+
 def test_112a_tie_out_ignores_non_112a_ltcg():
     """A non-112A LTCG (US stock, property) must not make the 112A schedule
     look untied — it ties to the 112A-eligible gain alone."""

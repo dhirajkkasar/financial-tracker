@@ -59,3 +59,11 @@ export function formatMFCategory(raw: string | null | undefined): string {
   const match = raw.match(/^[^-]+-\s*(.+)$/)
   return match ? match[1].trim() : raw
 }
+
+/**
+ * Mask a PAN for display: keep the 5th-8th characters and the check letter, so
+ * two PANs are still distinguishable without revealing the number.
+ */
+export function maskPan(pan: string): string {
+  return pan.length >= 6 ? `XXXX${pan.slice(4, 8)}${pan.slice(-1)}` : pan
+}

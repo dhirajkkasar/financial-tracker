@@ -12,6 +12,7 @@ import {
 import { Skeleton } from '@/components/ui/Skeleton'
 import { ErrorBanner } from '@/components/ui/ErrorBanner'
 import { Pagination } from '@/components/ui/Pagination'
+import { maskPan } from '@/lib/formatters'
 
 function inferCurrentFy(): string {
   const now = new Date()
@@ -80,10 +81,6 @@ function TaxEstimate({ value, fmt }: { value: number; fmt: (n: number) => string
 }
 
 // ── Main page ─────────────────────────────────────────────────────────────────
-
-function maskPan(pan: string): string {
-  return pan.length >= 6 ? `XXXX${pan.slice(4, 8)}${pan.slice(-1)}` : pan
-}
 
 export default function TaxPage() {
   const { formatINR } = usePrivateMoney()

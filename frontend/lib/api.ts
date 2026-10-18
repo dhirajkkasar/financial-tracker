@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { Asset, AssetType, Transaction, Valuation, FDDetail, Goal, GoalAllocation, ReturnResult, OverviewReturns, BreakdownResponse, LotsResponse, PaginatedTransactions, AllocationResponse, GainersResponse, ImportantData, BulkReturnResponse, TaxSummaryResponse, UnrealisedResponse, HarvestResponse, PortfolioSnapshot } from '@/types'
+import { Asset, AssetType, Transaction, Valuation, FDDetail, Goal, GoalAllocation, ReturnResult, OverviewReturns, BreakdownResponse, LotsResponse, PaginatedTransactions, AllocationResponse, GainersResponse, ImportantData, BulkReturnResponse, TaxSummaryResponse, UnrealisedResponse, HarvestResponse, PortfolioSnapshot, ItrReturnSummary, ItrReturnDetail, ItrDraft, ItrInput, ItrValidation, ItrForm16Upload } from '@/types'
 import { Member } from '@/constants'
 
 export class ApiError extends Error {
@@ -143,4 +143,36 @@ export const api = {
     take: () =>
       client.post<{ date: string; total_value_inr: number }>('/snapshots').then((r) => r.data),
   },
+  itr: {
+    fiscalYears: () =>
+      client.get<{ fiscal_years: string[] }>('/itr/fiscal-years').then((r) => r.data),
+    list: (memberId: number) =>
+      client.get<{ returns: ItrReturnSummary[] }>('/itr/returns', {
+        params: { member_id: memberId },
+      }).then((r) => r.data),
+    prepare: (memberId: number, fy: string) =>
+      client.post<ItrReturnSummary>('/itr/returns', { member_id: memberId, fy }).then((r) => r.data),
+    get: (id: number) =>
+      client.get<ItrReturnDetail>(`/itr/returns/${id}`).then((r) => r.data),
+    updateInput: (id: number, body: Partial<ItrInput>) =>
+      client.put<ItrReturnDetail>(`/itr/returns/${id}/input`, body).then((r) => r.data),
+    uploadForm16: (id: number, file: File) => {
+      const form = new FormData()
+      form.append('file', file)
+      // The instance default is application/json, which would make axios serialise
+      // the FormData; the browser sets the multipart boundary once it is cleared.
+      return client.post<ItrForm16Upload>(`/itr/returns/${id}/form16`, form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      }).then((r) => r.data)
+    },
+    assemble: (id: number) =>
+      client.post<ItrDraft>(`/itr/returns/${id}/assemble`).then((r) => r.data),
+    validate: (id: number) =>
+      client.get<ItrValidation>(`/itr/returns/${id}/validation`).then((r) => r.data),
+    generate: (id: number) =>
+      client.post<ItrReturnSummary>(`/itr/returns/${id}/generate`).then((r) => r.data),
+  },
 }
+
+/** Absolute URL of an API path — used for links the browser fetches itself (downloads). */
+export const apiUrl = (path: string): string => `${baseURL}${path}`

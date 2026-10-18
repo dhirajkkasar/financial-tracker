@@ -340,3 +340,132 @@ export interface HarvestOpportunity extends UnrealisedLot {
 export interface HarvestResponse {
   opportunities: HarvestOpportunity[]
 }
+
+// ── ITR preparation ───────────────────────────────────────────────────────────
+
+export interface ItrReturnSummary {
+  id: number
+  member_id: number
+  fy_label: string
+  ay_label: string
+  form_type: string          // "ITR1" | "ITR2"
+  status: string             // "draft" | "generated"
+  schema_version: string | null
+  generated_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+/** One employer's Form 16 as parsed (or hand-entered). */
+export interface Form16SummaryInput {
+  employer_name?: string
+  employer_tan?: string
+  period_from?: string | null
+  period_to?: string | null
+  gross_salary?: number
+  exemptions_10?: number
+  standard_deduction?: number
+  professional_tax?: number
+  total_taxable_income?: number
+  tds?: number
+  chapter_via?: Record<string, number>
+}
+
+export interface OtherIncomeInput {
+  savings_interest?: number
+  other_interest?: number
+  dividends?: number
+  interest_on_it_refund?: number
+  term_deposit_interest_override?: number | null
+}
+
+export interface ForeignAssetOverride {
+  country: string
+  entity: string
+  currency?: string
+  fx_rate?: number | null
+  initial?: number
+  peak?: number
+  closing?: number
+}
+
+export interface ForeignInput {
+  country?: string
+  tin?: string
+  dividends?: number
+  tax_paid_abroad?: number
+  relief_section?: '90' | '90A' | '91'
+  fa_asset_overrides?: ForeignAssetOverride[]
+}
+
+export interface ItrInput {
+  member_id: number
+  fy_label: string
+  ay_label: string
+  regime?: 'new' | 'old'
+  pan?: string
+  name?: string
+  dob?: string | null
+  address?: Record<string, unknown>
+  salary?: Form16SummaryInput[]
+  other_income?: OtherIncomeInput
+  foreign?: ForeignInput
+  verification?: Record<string, unknown>
+}
+
+export interface ItrReturnDetail extends ItrReturnSummary {
+  input: ItrInput
+}
+
+export interface ItrRegimeTax {
+  regime: string
+  normal_income: number
+  total_tax_inr: number
+  chapter_via_inr: number
+  [key: string]: number | string
+}
+
+export interface ItrRegimeComparison {
+  new: ItrRegimeTax
+  old: ItrRegimeTax
+  better: 'new' | 'old'
+  saving_inr: number
+}
+
+export interface ItrDraft {
+  member_id: number
+  fy_label: string
+  ay_label: string
+  form: string               // "ITR1" | "ITR2"
+  form_reasons: string[]
+  salary_taxable: number
+  buckets: Record<string, number>
+  gross: Record<string, number>
+  tax: Record<string, number | string>
+  schedule_112a: Record<string, unknown>
+  setoff: Record<string, number>
+  carryforward: Record<string, unknown>
+  cyl: Record<string, number>
+  foreign_assets: unknown[]
+  foreign_income: unknown[]
+  regime_comparison: ItrRegimeComparison
+  warnings: string[]
+}
+
+export interface ItrValidationIssue {
+  path: string
+  message: string
+  rule: string
+}
+
+export interface ItrValidation {
+  ok: boolean
+  form: string
+  schema_version: string
+  issues: ItrValidationIssue[]
+}
+
+export interface ItrForm16Upload {
+  input: ItrInput
+  warnings: string[]
+}

@@ -68,6 +68,7 @@ class Itr2BuilderAY2026(ItrBuilder):
         self._part_b_ti(body, draft, input_doc)
         self._part_b_tti(body, draft, input_doc)
         self._schedule_cfl(body, draft)
+        self._schedule_bfla(body, draft)
         self._verification(body, input_doc)
         return doc
 
@@ -513,19 +514,42 @@ class Itr2BuilderAY2026(ItrBuilder):
         tti["TaxPaid"]["BalTaxPayable"] = max(0, total - taxes_paid)
         tti["Refund"]["RefundDue"] = max(0, taxes_paid - total)
 
-    # ── Schedule CFL ──────────────────────────────────────────────────────────
+    # ── Schedule CFL / BFLA ───────────────────────────────────────────────────
 
     def _schedule_cfl(self, body: dict, draft: ReturnDraft) -> None:
+        from app.engine.itr.schedule_cfl import BroughtForwardLoss, build_schedule_cfl
+
         cf = draft.carryforward or {}
         created = cf.get("created_this_year") or {}
-        brought = cf.get("brought_forward") or {}
-        cfl = body["ScheduleCFL"]
-        summary = cfl["TotalLossCFSummary"]["LossSummaryDetail"]
-        summary["TotalSTCGPTILossCF"] = _r(created.get("stcl", 0.0))
-        summary["TotalLTCGPTILossCF"] = _r(created.get("ltcl", 0.0))
-        earlier = cfl["TotalOfBFLossesEarlierYrs"]["LossSummaryDetail"]
-        earlier["TotalSTCGPTILossCF"] = _r(brought.get("stcl", 0.0))
-        earlier["TotalLTCGPTILossCF"] = _r(brought.get("ltcl", 0.0))
+        setoff = draft.setoff or {}
+        brought = [
+            BroughtForwardLoss(
+                loss_type=r["loss_type"],
+                ay_label=r["ay_label"],
+                amount=r.get("amount", 0.0),
+                remaining=r.get("remaining", 0.0),
+                filing_date=r.get("filing_date") or "",
+            )
+            for r in (cf.get("brought_forward") or [])
+        ]
+        body["ScheduleCFL"] = build_schedule_cfl(
+            current_ay=self.ay_label,
+            brought_forward=brought,
+            setoff_stcl=setoff.get("cf_stcl_used", 0.0),
+            setoff_ltcl=setoff.get("cf_ltcl_used", 0.0),
+            created_stcl=created.get("stcl", 0.0),
+            created_ltcl=created.get("ltcl", 0.0),
+        )
+
+    def _schedule_bfla(self, body: dict, draft: ReturnDraft) -> None:
+        from app.engine.itr.schedule_bfla import build_schedule_bfla
+
+        body["ScheduleBFLA"] = build_schedule_bfla(
+            cyl=draft.cyl or {},
+            final=draft.buckets or {},
+            setoff=draft.setoff or {},
+            gross_total_income=body["PartB-TI"].get("GrossTotalIncome", 0),
+        )
 
     # ── Verification ──────────────────────────────────────────────────────────
 

@@ -83,6 +83,7 @@ class TaxService:
                 "amount_inr": r.amount_inr,
                 "remaining_inr": r.remaining_inr,
                 "expires_fy_label": r.expires_fy_label,
+                "date_of_filing": getattr(r, "date_of_filing", None),
             })
         # Sort by FY (oldest first — FIFO absorption)
         for lt in result:
@@ -317,12 +318,14 @@ class TaxService:
         cf_summary = {
             "stcl": [
                 {"fy_label": cf["fy_label"], "remaining_inr": cf["remaining_inr"],
-                 "expires_fy_label": cf["expires_fy_label"]}
+                 "expires_fy_label": cf["expires_fy_label"],
+                 "date_of_filing": cf.get("date_of_filing")}
                 for cf in carryforwards.get(LossType.STCL, []) if cf["remaining_inr"] > 0
             ],
             "ltcl": [
                 {"fy_label": cf["fy_label"], "remaining_inr": cf["remaining_inr"],
-                 "expires_fy_label": cf["expires_fy_label"]}
+                 "expires_fy_label": cf["expires_fy_label"],
+                 "date_of_filing": cf.get("date_of_filing")}
                 for cf in carryforwards.get(LossType.LTCL, []) if cf["remaining_inr"] > 0
             ],
         }

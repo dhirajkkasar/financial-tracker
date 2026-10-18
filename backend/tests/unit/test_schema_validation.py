@@ -90,7 +90,7 @@ def test_cg_b3a_tie_break_fails():
 
 def test_cfl_bfla_tie_break_fails():
     doc = _valid_doc()
-    detail = _body(doc)["ScheduleCFL"]["TotalOfBFLossesEarlierYrs"]["LossSummaryDetail"]
+    detail = _body(doc)["ScheduleCFL"]["AdjTotBFLossInBFLA"]["LossSummaryDetail"]
     detail["TotalSTCGPTILossCF"] = 5_000          # Schedule BFLA still zero
     report = validate_itr_json(doc, "2026-27")
     assert not report.ok

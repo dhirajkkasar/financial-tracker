@@ -116,7 +116,10 @@ def test_brought_forward_loss_is_applied():
     d = assemble_draft(_input(), summary)
     assert d.setoff["cf_stcl_used"] == 100_000.0
     assert d.buckets["stcg_111a"] == 400_000.0
-    assert d.carryforward["brought_forward"]["stcl"] == 100_000.0
+    assert d.carryforward["brought_forward"] == [{
+        "loss_type": "STCL", "ay_label": "2025-26", "amount": 100_000.0,
+        "remaining": 100_000.0, "filing_date": "",
+    }]
 
 
 # ── warnings ──────────────────────────────────────────────────────────────────

@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from datetime import date
 
+from app.engine.itr.ay import fy_to_ay
 from app.engine.itr.form_selector import FormSelectionInput, select_form
 from app.engine.itr.schedule_112a import Schedule112ALot, build_schedule_112a
 from app.engine.itr.tax_compute import IncomeBuckets, compute_return_tax
@@ -29,6 +30,9 @@ class ReturnDraft:
     schedule_112a: dict
     setoff: dict
     carryforward: dict
+    # Income per head *after current-year losses* but before brought-forward
+    # set-off — what Schedule BFLA calls the post-CYLA income.
+    cyl: dict = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
 
     def to_json_dict(self) -> dict:
@@ -92,6 +96,25 @@ def _gross_gains(summary: dict) -> tuple[dict, dict, float, float]:
     return stcg, ltcg, stcg_loss, ltcg_loss
 
 
+def _brought_forward_rows(cf: dict) -> list[dict]:
+    """Flatten the per-type carry-forward summary into per-(type, AY) rows.
+
+    Schedule CFL places each loss under the block for the AY it arose in, so the
+    builder needs the originating AY — not just a STCL/LTCL total.
+    """
+    rows: list[dict] = []
+    for loss_type, key in (("STCL", "stcl"), ("LTCL", "ltcl")):
+        for r in cf.get(key, []):
+            rows.append({
+                "loss_type": loss_type,
+                "ay_label": fy_to_ay(r["fy_label"]),
+                "amount": r.get("amount_inr", r.get("remaining_inr", 0.0)),
+                "remaining": r.get("remaining_inr", 0.0),
+                "filing_date": r.get("date_of_filing") or "",
+            })
+    return rows
+
+
 def _absorb(pools: dict, loss: float) -> float:
     """Offset ``loss`` against the pools pro-rata; return the unused remainder."""
     total = sum(max(0.0, v) for v in pools.values())
@@ -119,20 +142,26 @@ def _apply_setoff(stcg, ltcg, stcg_loss, ltcg_loss, cf_stcl, cf_ltcl):
     applied["ltcl_on_ltcg"] = ltcg_loss - rem
     ltcl_left = rem
 
+    # Snapshot after current-year set-off, before brought-forward losses: the
+    # "income under the head after CYLA" that Schedule BFLA reports.
+    cyl = {**stcg, **ltcg}
+
     # Brought-forward STCL: STCG first, then LTCG.
     rem = _absorb(stcg, cf_stcl)
     cf_stcl_used = cf_stcl - rem
     rem2 = _absorb(ltcg, rem)
     applied["cf_stcl_used"] = cf_stcl_used + (rem - rem2)
-    cf_stcl_left = rem2
+    applied["cf_stcl_left"] = rem2
 
     # Brought-forward LTCL: LTCG only.
     rem = _absorb(ltcg, cf_ltcl)
     applied["cf_ltcl_used"] = cf_ltcl - rem
-    cf_ltcl_left = rem
+    applied["cf_ltcl_left"] = rem
 
-    new_cf = {"stcl": stcl_left + cf_stcl_left, "ltcl": ltcl_left + cf_ltcl_left}
-    return stcg, ltcg, applied, new_cf
+    # Current-year leftovers only: the unabsorbed brought-forward balance is
+    # already carried by its own prior-year row and must not be re-created.
+    new_cf = {"stcl": stcl_left, "ltcl": ltcl_left}
+    return stcg, ltcg, applied, new_cf, cyl
 
 
 def _collect_112a_lots(summary: dict, warnings: list[str]) -> list[Schedule112ALot]:
@@ -174,8 +203,9 @@ def assemble_draft(inp: ReturnInput, summary: dict) -> ReturnDraft:
     cf = summary.get("carryforward_balances", {})
     cf_stcl = sum(b["remaining_inr"] for b in cf.get("stcl", []))
     cf_ltcl = sum(b["remaining_inr"] for b in cf.get("ltcl", []))
+    brought_forward = _brought_forward_rows(cf)
 
-    stcg_net, ltcg_net, applied, new_cf = _apply_setoff(
+    stcg_net, ltcg_net, applied, new_cf, cyl = _apply_setoff(
         stcg_gross, ltcg_gross, stcg_loss, ltcg_loss, cf_stcl, cf_ltcl
     )
 
@@ -233,7 +263,8 @@ def assemble_draft(inp: ReturnInput, summary: dict) -> ReturnDraft:
         tax=asdict(tax),
         schedule_112a=asdict(schedule),
         setoff=applied,
-        carryforward={"brought_forward": {"stcl": cf_stcl, "ltcl": cf_ltcl},
+        carryforward={"brought_forward": brought_forward,
                       "created_this_year": new_cf},
+        cyl=cyl,
         warnings=warnings,
     )

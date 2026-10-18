@@ -103,3 +103,29 @@ def test_assemble_stcg_short_term_goes_to_111a(client, db):
     body = client.post(f"/itr/returns/{r['id']}/assemble").json()
     assert body["buckets"]["stcg_111a"] == 10_000.0
     assert body["buckets"]["ltcg_112a"] == 0.0
+
+
+def test_assemble_returns_the_regime_comparison(client, db):
+    m = make_member(db)
+    _seed_equity(db, m.id)
+    r = _prepared(client, m.id)
+
+    body = client.post(f"/itr/returns/{r['id']}/assemble").json()
+    comparison = body["regime_comparison"]
+    assert comparison["better"] in {"new", "old"}
+    assert comparison["new"]["total_tax_inr"] == body["tax"]["total_tax_inr"]
+    assert comparison["old"]["regime"] == "old"
+    assert comparison["saving_inr"] == abs(
+        comparison["new"]["total_tax_inr"] - comparison["old"]["total_tax_inr"]
+    )
+
+
+def test_assemble_under_the_old_regime_files_the_old_figure(client, db):
+    m = make_member(db)
+    _seed_equity(db, m.id)
+    r = _prepared(client, m.id)
+    client.put(f"/itr/returns/{r['id']}/input", json={"regime": "old"})
+
+    body = client.post(f"/itr/returns/{r['id']}/assemble").json()
+    assert body["tax"]["regime"] == "old"
+    assert body["regime_comparison"]["old"]["total_tax_inr"] == body["tax"]["total_tax_inr"]

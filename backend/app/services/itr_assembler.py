@@ -12,7 +12,7 @@ from datetime import date
 from app.engine.itr.ay import fy_to_ay
 from app.engine.itr.form_selector import FormSelectionInput, select_form
 from app.engine.itr.schedule_112a import Schedule112ALot, build_schedule_112a
-from app.engine.itr.tax_compute import IncomeBuckets, compute_return_tax
+from app.engine.itr.tax_compute import IncomeBuckets, compare_regimes, compute_return_tax
 from app.schemas.itr_models import ReturnInput
 
 
@@ -37,6 +37,9 @@ class ReturnDraft:
     foreign_assets: list = field(default_factory=list)
     # Schedule FSI / TR1 rows (foreign income + the tax credit on it), in INR.
     foreign_income: list = field(default_factory=list)
+    # Both regimes' liability for these facts, and which one wins. Computed
+    # regardless of the chosen `regime` so the UI can show what the choice costs.
+    regime_comparison: dict = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
 
     def to_json_dict(self) -> dict:
@@ -339,6 +342,13 @@ def assemble_draft(inp: ReturnInput, summary: dict) -> ReturnDraft:
         for r in foreign_income:
             r["relief_inr"] = _min_relief(r) * tax.ftc_inr / requested
 
+    # What the other regime would have charged. The credit actually allowed is
+    # offered to both sides (each caps it at its own liability), so the chosen
+    # regime's figure ties to `tax` above.
+    regime_comparison = compare_regimes(
+        buckets, inp.fy_label, ftc_inr=tax.ftc_inr
+    )
+
     lots = _collect_112a_lots(summary, warnings)
     schedule = build_schedule_112a(lots)
     # Schedule 112A covers only listed-equity / equity-MF LTCG, so it must tie to
@@ -387,5 +397,6 @@ def assemble_draft(inp: ReturnInput, summary: dict) -> ReturnDraft:
         cyl=cyl,
         foreign_assets=foreign_assets,
         foreign_income=foreign_income,
+        regime_comparison=regime_comparison,
         warnings=warnings,
     )

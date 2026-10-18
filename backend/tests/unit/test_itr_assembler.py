@@ -308,3 +308,37 @@ def test_usd_override_without_any_rate_is_refused(monkeypatch, tmp_path):
             }]}),
             _summary(),
         )
+
+
+# ── Regime comparison ─────────────────────────────────────────────────────────
+
+def test_the_draft_carries_both_regimes_side_by_side():
+    d = assemble_draft(_input(), _summary())
+    cmp = d.regime_comparison
+    assert set(cmp) == {"new", "old", "better", "saving_inr"}
+    assert cmp["better"] in {"new", "old"}
+    assert cmp["saving_inr"] >= 0
+    # The chosen regime's side is the tax actually filed.
+    assert cmp[d.tax["regime"]]["total_tax_inr"] == d.tax["total_tax_inr"]
+
+
+def test_the_chosen_regime_drives_the_filed_tax_and_the_comparison_ties():
+    d = assemble_draft(_input(regime="old"), _summary())
+    assert d.tax["regime"] == "old"
+    assert d.regime_comparison["old"]["total_tax_inr"] == d.tax["total_tax_inr"]
+    # The old regime's higher slabs mean it costs more here.
+    assert d.regime_comparison["better"] == "new"
+    assert d.regime_comparison["saving_inr"] == (
+        d.regime_comparison["old"]["total_tax_inr"]
+        - d.regime_comparison["new"]["total_tax_inr"]
+    )
+
+
+def test_the_comparison_offers_the_foreign_credit_to_both_regimes():
+    d = assemble_draft(
+        _input(foreign={"dividends": 100_000.0, "tax_paid_abroad": 15_000.0}),
+        _summary(),
+    )
+    # The credit the return actually claimed is reflected on the chosen side.
+    assert d.regime_comparison["new"]["ftc_inr"] == d.tax["ftc_inr"]
+    assert d.tax["ftc_inr"] > 0

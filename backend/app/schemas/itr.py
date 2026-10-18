@@ -59,6 +59,7 @@ class ItrDraftResponse(BaseModel):
     cyl: dict = {}
     foreign_assets: list = []
     foreign_income: list = []
+    regime_comparison: dict = {}
     warnings: list[str]
 
 

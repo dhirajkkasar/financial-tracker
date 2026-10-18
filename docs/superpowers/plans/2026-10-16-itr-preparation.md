@@ -1052,6 +1052,10 @@ upload)`. The CLI `itr generate --out` prints the same guidance.)**
 
 ## Phase E — Loss carry-forward & multi-year (outline)
 
+> **Detailed plan:** `docs/superpowers/plans/2026-10-18-itr-phases-efg.md`. The
+> bullets below are the original outline; the tasks there expand them into
+> test-first steps (E1–E5, F1–F4, G1–G5).
+
 - **E1** Extend `tax_loss_carryforwards` → ITR-2 `ScheduleCFL` shape (categories, all columns);
   TDD the set-off order (STCL→STCG→LTCG, LTCL→LTCG) against hand cases.
 - **E2** `seed_from_previous_ay` extends to opening balances + prior carry-forwards; write-back

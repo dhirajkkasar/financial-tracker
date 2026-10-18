@@ -76,5 +76,6 @@ export const NAV_TABS = [
   { label: 'Real Estate', href: '/real-estate' },
   { label: 'Goals', href: '/goals' },
   { label: 'Tax', href: '/tax' },
+  { label: 'ITR', href: '/itr' },
   { label: 'Personal Info', href: '/personal-info' },
 ] as const

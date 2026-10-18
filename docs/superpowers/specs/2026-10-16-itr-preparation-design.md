@@ -84,12 +84,17 @@ New vocabulary (add to `CONTEXT.md` when implemented):
 - FY `2024-25` → AY `2025-26`; FY `2025-26` → AY `2026-27`.
 - **Tax rules** are already FY-keyed (`app/config/tax_rates/{FY}.yaml`).
 - **ITR JSON schemas** are **AY-keyed** and versioned. Bundle schemas under
-  `backend/app/config/itr_schemas/AY{YYYY-YY}/`. **AY 2026-27 ITR-2 = `V1.2`**
-  (`ITR-2_2026_Main_V1.2.json`, released 13-Aug-2026; `$schema` draft-04). The
-  matching CBDT docs are `ITR 2_Schema change document_AY2026-27_V1.2.pdf` and
+  `backend/app/config/itr_schemas/AY{YYYY-YY}/`. **AY 2026-27 bundles both forms:**
+  ITR-2 = `V1.2` (`ITR-2_2026_Main_V1.2.json`, released 13-Aug-2026; draft-04) and
+  ITR-1 = `V1.1` (`ITR-1_2026_Main_V1.1.json`). ITR-1's `$schema` root differs
+  (`properties.ITR` = `$ref #/definitions/ITR`, whose `ITR1` node requires
+  `CreationInfo, Form_ITR1, PersonalInfo, FilingStatus, ITR1_IncomeDeductions,
+  ITR1_TaxComputation, TaxPaid, Refund, Verification`). The matching CBDT docs for
+  ITR-2 are `ITR 2_Schema change document_AY2026-27_V1.2.pdf` and
   `CBDT__e-Filing_ITR 2_Validation Rules_AY 2026-27_V1.0.pdf` (the rules doc is
   v1.0, i.e. older than the v1.2 schema — the v1.2-only
-  `EditAutopoulatedDetail` fields are not in it).
+  `EditAutopoulatedDetail` fields are not in it). AY 2025-26 has **no bundled
+  schema** (ITR-2 is built for it, but generation is refused with a 422).
 - The return carries both `fy_label` and `ay_label`; builders are registered
   per AY.
 - New AY = drop in a schema + (usually) a new builder subclass; no changes to
@@ -154,16 +159,19 @@ and slab/fixed flags. The ITR layer needs more than the summary:
   Derived from `STOCK_US` `BUY`/`VEST`/`SELL` transactions (open/closed windows),
   with a manual **opening balance / peak value / closing value** override per
   asset when history is incomplete.
-- **Rule 115 exchange rate**: ITR conversion should use the SBI TT-buying rate
-  of the relevant date, not the app's monthly user rate. Phase D introduces a
-  rate table + manual entry; the app rate is a documented fallback.
+- **Rule 115 exchange rate**: ITR conversion uses the SBI TT-buying rate of the
+  relevant date (the month **preceding** the transfer for gains, else the event
+  month), from `app/config/fx/sbi_ttbr.yaml`; a missing month falls back to the
+  closest earlier month, and a missing rate refuses the build (422). The app's
+  monthly user rate remains the import-time convention for *transactions*.
 
 ### 5.5 Loss carry-forward
 
 Existing `tax_loss_carryforwards` (per member, `amount_inr`/`remaining_inr`,
-STCL/LTCL, 8-year expiry). Extend in phase E to ITR-2's Schedule CFL shape
-(STCL, LTCL, and — when applicable — HP/other-source losses). The draft's
-set-off order must match the utility's (STCL → STCG then LTCG; LTCL → LTCG).
+STCL/LTCL, 8-year expiry), extended to ITR-2's Schedule CFL shape. The draft's
+set-off order matches the utility's (STCL → STCG then LTCG; LTCL → LTCG), the
+write-back is idempotent (`set_amount`), and a year with no unabsorbed loss
+deletes a stale row.
 
 ### 5.6 Per-year manual inputs (the return input document)
 
@@ -201,8 +209,11 @@ fixed blocks) and re-deriving the current year's data.
 | Otherwise (capital gains beyond ITR-1 limits, foreign assets/income, total income > ₹50L, >1 house property, unlisted shares, carry-forward) | **ITR-2** |
 
 For this user (US stocks, multiple gains) the expected form is **ITR-2**.
-Selection returns the form + the reason(s), surfaced in the UI. Phase C builds
-ITR-2; ITR-1 is phase F.
+Selection returns the form + the reason(s), surfaced in the UI. Both builders
+ship: AY 2026-27 ITR-2 (`Itr2BuilderAY2026`) and ITR-1 (`Itr1BuilderAY2026`).
+The ITR-1 builder **re-checks** the eligibility rules and refuses (422) any fact
+ITR-1 has no cell for — STCG, capital gains other than 112A, 112A beyond ₹1.25L,
+foreign assets/income, surcharge, foreign tax credit, carry-forward losses.
 
 ---
 
@@ -225,10 +236,27 @@ New regime (s.115BAC(1A)), per FY config:
 6. **234A/B/C and 234F**: left 0 — the offline utility recomputes them from
    Table F quarters and challan dates. We **must not** hand-set computed fields.
 
-Both regimes compared side by side (old regime = phase F).
+Both regimes are computed side by side and exposed on the draft as
+`regime_comparison` (`new`/`old`/`better`/`saving_inr`); the **old regime** uses
+the `income_tax.old_regime:` YAML block:
 
-Config lives in the existing `income_tax:` YAML block; FY 2024-25 currently
-carries FY-2025-26-style values and must be corrected (see risks).
+1. Slabs 2.5L/5L/10L (0/5/20/30%).
+2. **87A rebate ₹5L / ₹12,500** with **no** marginal relief, applied against the
+   **whole** liability — including tax on special-rate gains (unlike the new
+   regime, which cannot shelter them).
+3. **Chapter VI-A** reduces income (clamped to gross normal income); the
+   section-wise claim comes from the Form 16 input document
+   (`Form16SummaryIn.chapter_via`, keyed by schema names) and is honoured under
+   the **old regime only** — s.115BAC forgoes it.
+4. 111A/112A rates and the ₹1.25L exemption are regime-independent.
+
+`compute_return_tax(buckets, fy, regime=, chapter_via_inr=, ftc_inr=)` and
+`compare_regimes(...)` share the buckets; each regime caps the offered foreign
+tax credit at its own liability (a documented approximation, so the chosen
+regime's figure ties to the filed one).
+
+Config lives in the existing `income_tax:` YAML block (the `old_regime:` sub-block
+was added in Phase G); the FY 2024-25 87A values were corrected (see risks).
 
 ---
 
@@ -240,9 +268,9 @@ carries FY-2025-26-style values and must be corrected (see risks).
 ItrJsonBuilder (ABC, registry by AY+form)
 ├── Itr2BuilderAY2026   # AY 2026-27 (FY 2025-26)
 ├── Itr2BuilderAY2025   # AY 2025-26 (FY 2024-25)
-└── (Itr1Builder… phase F)
+└── Itr1BuilderAY2026   # AY 2026-27 (FY 2025-26)
 
-build(draft: ReturnDraft) -> dict      # {"ITR": {"ITR2": {...}}}
+build(draft: ReturnDraft) -> dict      # {"ITR": {"ITR2": {...}}} / {"ITR": {"ITR1": {...}}}
 ```
 
 Builders are **pure** (draft in → dict out). Schedule serializers live in
@@ -490,15 +518,17 @@ schema is absent the build **refuses** (never emit unvalidated output).
 
 ## 12. Phasing (tracer bullets)
 
-| Phase | Deliverable | Depends |
-|---|---|---|
-| **A. Foundation** | `itr_returns` table + repo + UoW; `ReturnInput` schemas; AY helper; per-PAN create/seed; API + CLI `prepare`/`list`; frontend stub | — |
-| **B. Form 16** | `form16_parser` + upload endpoint + preview + persistence into input; text fixtures | A |
-| **C. Tax engine** | `tax_compute` (new regime, special rates, 87A, surcharge, cess), `schedule_112a`; `assemble` endpoint returns draft | A |
-| **D. ITR-2 JSON** | bundle AY 2026-27 schema; `Itr2BuilderAY2026`; `schema_validation`; `generate` + download; semantic audit | C |
-| **E. Loss carry-forward & multi-year** | CFL schedule, write-back, `seed_from_previous_ay`; AY 2025-26 builder | D |
-| **F. Foreign** | Schedule FA (calendar year) + FSI/Form 67 + Rule 115 rates; STOCK_US dividends | D |
-| **G. Old regime + ITR-1 + polish** | old vs new comparison; ITR-1 builder; frontend page; docs | C–F |
+All seven phases are **shipped** (A–D on `main`, E–G on `feature/itr-preparation`).
+
+| Phase | Deliverable | Depends | Status |
+|---|---|---|---|
+| **A. Foundation** | `itr_returns` table + repo + UoW; `ReturnInput` schemas; AY helper; per-PAN create/seed; API + CLI `prepare`/`list`; frontend stub | — | ✅ |
+| **B. Form 16** | `form16_parser` + upload endpoint + preview + persistence into input; text fixtures | A | ✅ |
+| **C. Tax engine** | `tax_compute` (new regime, special rates, 87A, surcharge, cess), `schedule_112a`; `assemble` endpoint returns draft | A | ✅ |
+| **D. ITR-2 JSON** | bundle AY 2026-27 schema; `Itr2BuilderAY2026`; `schema_validation`; `generate` + download; semantic audit | C | ✅ |
+| **E. Loss carry-forward & multi-year** | CFL schedule, write-back, `seed_from_previous_ay`; AY 2025-26 builder | D | ✅ |
+| **F. Foreign** | Schedule FA (calendar year) + FSI/Form 67 + Rule 115 rates; STOCK_US dividends | D | ✅ |
+| **G. Old regime + ITR-1 + polish** | old vs new comparison; ITR-1 builder; Chapter VI-A; frontend page; docs | C–F | ✅ |
 
 Each phase is independently shippable and leaves `main` green.
 
@@ -535,22 +565,43 @@ Each phase is independently shippable and leaves `main` green.
    `Base.metadata.create_all`), and the new `itr_returns` migration is a plain
    `CREATE TABLE` verified in isolation. **Decision: left as a known issue**;
    fix with batch mode in a separate change (or standardise on Postgres).
-7. **Liability** — output is a **draft**, not advice. UI/CLI/docs must say the
+8. **Rule 115 TTBR table is empty by default.** `config/fx/sbi_ttbr.yaml` ships
+   with an empty rate table, so foreign-currency Schedule FA overrides are
+   refused (422, `MissingFxRateError`) until a month's rate is added — correct
+   (never guess a rate) but a real maintenance chore each filing season.
+   Importer-round-tripped transactions are already in INR and bypass this path.
+9. **Chapter VI-A per-section caps are not modelled.** The claim is taken as
+   declared and reported as both claimed (`UsrDeductUndChapVIA`) and allowed
+   (`DeductUndChapVIA`). The old-regime engine clamps the *total* to gross normal
+   income; if that clamp ever bites (or the new regime is chosen and a claim was
+   declared), the builder/engine **refuses** rather than silently trimming — a
+   partially-allowable claim (the common case: 80C over ₹1.5L) therefore needs
+   the per-section caps applied by the taxpayer first. The Form 16 parser does
+   not extract Chapter VI-A yet; the values come from the input document.
+10. **ITR-1 is only bundled for AY 2026-27.** A salary-only AY 2025-26 return is
+   routed to ITR-1 but generation is refused (no schema). Bundling another AY is
+   a file drop under `config/itr_schemas/AY{YYYY-YY}/`.
+11. **Liability** — output is a **draft**, not advice. UI/CLI/docs must say the
    user verifies and signs; the offline utility's recomputation is authoritative.
-8. **Security/privacy** — PAN/Aadhaar/account numbers are sensitive; keep the
+12. **Security/privacy** — PAN/Aadhaar/account numbers are sensitive; keep the
    JSON out of git, never log full PAN, and restrict returned PAN to masked form
    in the UI (existing pattern: `maskPan`).
 
-### Decisions (confirmed 2026-10-16)
+### Decisions (confirmed 2026-10-16; updated 2026-10-18)
 
-- **First build = Phases A–D**: Form 16 → assembled draft → validated ITR-2
-  JSON. Phases E–G follow in later passes.
-- **Primary AY = 2026-27** (FY 2025-26, current season). AY 2025-26 builder is
-  Phase E (backfill/reference).
-- **Surface = API + CLI** (`fintrack itr prepare/form16/generate`). The
-  frontend `/itr` page is Phase G.
-- **Regime = new (s.115BAC(1A)) only** for now. Old regime (Chapter VI-A,
-  old slabs/87A, regime comparison) is Phase G.
+- **All phases A–G shipped.** Form 16 → assembled draft → validated ITR-1/ITR-2
+  JSON, both regimes compared, foreign schedules, multi-year carry-forward,
+  `/itr` page, docs.
+- **Primary AY = 2026-27** (FY 2025-26, current season); both ITR-1 (V1.1) and
+  ITR-2 (V1.2) schemas are bundled for it. AY 2025-26 has an ITR-2 builder but no
+  bundled schema.
+- **Surface = API + CLI** (`fintrack itr prepare/form16/generate`) **and the
+  frontend `/itr` page** (PAN masked, regime comparison, validate + download).
+- **Both regimes.** New (s.115BAC(1A)) is the default; the old regime (old
+  slabs/87A, Chapter VI-A) is applied when `regime: old` is set, and the draft
+  always carries the side-by-side comparison.
+- **Offline only.** No portal upload; the generated JSON is imported with the
+  official Common Offline Utility (see §8.2).
 
 ---
 

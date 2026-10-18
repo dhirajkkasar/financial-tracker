@@ -117,4 +117,61 @@
 - Use STCL to offset both STCG and LTCG
 - Use LTCL only for LTCG planning
 - Prioritize booking losses strategically before year-end
+
+---
+
+## 7. Regime, slabs and the ITR preparation engine
+
+The ITR preparation utility (`backend/app/engine/itr/`) computes the whole-return
+liability for **both** regimes from the same income buckets, so the two can be
+compared side by side. Slabs and rebates come from
+`backend/app/config/tax_rates/{FY}.yaml` (`income_tax:` = new regime,
+`income_tax.old_regime:` = old regime); adding a FY is a file drop.
+
+### 7.1 Slabs (per FY config)
+
+| FY | New regime (s.115BAC) | Old regime |
+|---|---|---|
+| 2024-25 | 3L/7L/10L/12L/15L → 0/5/10/15/20/30% | 2.5L/5L/10L → 0/5/20/30% |
+| 2025-26, 2026-27 | 4L/8L/12L/16L/20L/24L → 0/5/10/15/20/25/30% | 2.5L/5L/10L → 0/5/20/30% |
+
+Surcharge (10/15/25/37% above 50L/1Cr/2Cr/5Cr, capital gains capped at 15%) and
+cess (4%) apply to both regimes.
+
+### 7.2 Section 87A rebate
+
+- **New regime** (Finance Act 2025): FY 2024-25 ₹7L / ₹25,000; FY 2025-26 and
+  2026-27 ₹12L / ₹60,000, with **marginal relief** just above the threshold.
+  The rebate is computed on income *other than* gains taxed at special rates
+  (111A/112/112A), so it cannot shelter them.
+- **Old regime**: ₹5L / ₹12,500, **no** marginal relief, but it offsets the
+  *whole* liability — including tax on special-rate gains.
+
+### 7.3 Special rates (regime-independent)
+
+- STCG u/s 111A (listed equity/equity MF): **20%**
+- LTCG u/s 112A (listed equity/equity MF): **12.5%**, first **₹1.25L** exempt
+- Other LTCG u/s 112: **12.5%**
+
+### 7.4 Chapter VI-A
+
+Claimed per section in the input document (`Form16Summary.chapter_via`, keyed by
+the schema's own names: `Section80C`, `Section80D`, ...). Chapter VI-A is
+**forgone under the new regime** (s.115BAC) and reduces income only under the
+old regime, where it is clamped to the income it is deducted from.
+
+Limitations (deliberate, documented in the spec's risk list):
+
+- **Per-section statutory caps are not modelled** (80C's ₹1.5L, 80D's ₹25L/₹50L,
+  ...). The declared amount is reported as both claimed and allowed, and the
+  builder refuses the return if the tax engine had to clamp the total, so a
+  claim that cannot be given in full is never silently reduced.
+- The **Form 16 parser does not extract Chapter VI-A amounts yet**; the section
+  values come from the input document (API/UI). The parser does extract TDS.
+
+### 7.5 What the utility does *not* compute
+
+234A/B/C interest and 234F fees are left at 0 — the Common Offline Utility
+recomputes them from Table F quarters and challan dates, and hand-setting
+computed fields makes the import invalid.
 - Prefer equity instruments for long-term tax efficiency

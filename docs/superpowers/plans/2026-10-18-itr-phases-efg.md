@@ -400,7 +400,7 @@ def test_no_rows_returns_none():
   - `_record_carryforward` (tax summary path) now uses idempotent `set_amount`, so
     assemble + generate never double a loss (Review Focus #1).
   - Foreign opening-balance seeding moved to **F2** (needs the FA data model).
-- **Phase F — complete.** F1 `b5ce00e`, F2 `3b68504`, F3, F4 (see the per-task commits).
+- **Phase F — complete.** F1 `b5ce00e`, F2 `3b68504`, F3+F4 `a24c55d`.
   Deviations from the steps above:
   - F1's `build_schedule_fa` took `calendar_year` only; the overrides belong to the
     assembler, which owns the fallbacks, so the parameter was dropped.
@@ -417,6 +417,51 @@ def test_no_rows_returns_none():
   - F4 ships `sbi_ttbr.yaml` **empty** (no bundlable official rate) and refuses to
     guess: a missing month raises and surfaces as a 422 unless the entry pins
     `fx_rate`. `ForeignIncomeIn` gained `country`/`tin`/`relief_section` for FSI/TR1.
+- **Phase G — complete.** G1 `5190b44`, G2 `7c1bd91`, G3 `e8478df`, G4 `8ec808b`,
+  G5 (this commit).
+  Deviations from the steps above:
+  - **G1** added `income_tax.old_regime:` blocks to all three FY configs and a
+    `regime=` parameter to `load_income_tax_config` / `compute_return_tax`;
+    `compute_rebate_87a` already had exactly the old-regime semantics (whole-tax,
+    no marginal relief) and is reused unchanged. `compare_regimes` returns
+    `{"new","old","better","saving_inr"}`; `chapter_via_inr` is a parameter but
+    **no new Chapter VI-A input surface** was added at that point.
+  - **G2** exposed `regime_comparison` on `ReturnDraft` + `ItrDraftResponse` and
+    passes `ftc_inr=tax.ftc_inr` so the chosen side ties to the filed figure; each
+    regime caps the credit at its own liability (documented approximation).
+  - **G3** did two things the original step did not anticipate, because they are
+    one coherent unit:
+    1. **ITR-1 was previously unbuildable.** A salary-only taxpayer was routed to
+       ITR-1 and then failed with "No ITR builder for form 'ITR1'". G3 bundles the
+       authoritative AY 2026-27 ITR-1 schema (V1.1, downloaded at dev time from the
+       e-filing portal; runtime stays offline) and implements `Itr1BuilderAY2026`
+       against it. `_guard_eligibility` re-checks and **refuses** (422) facts ITR-1
+       has no cell for (STCG, CG other than 112A, 112A > ₹1.25L, foreign
+       assets/income, surcharge, FTC, carry-forward).
+    2. **Chapter VI-A had to be wired end-to-end in the same commit.** The builder
+       fails loud when the declared claim ≠ the figure the engine applied, so the
+       assembler must pass the Form 16 claim into the engine and ITR-2 must emit
+       `ScheduleVIA` + `PartB-TI.DeductionsUnderScheduleVIA` (reducing
+       `TotalIncome`/`AggregateIncome`). Otherwise an old-regime ITR-2 return would
+       compute a lower tax with no ScheduleVIA. New-regime returns omit
+       `ScheduleVIA` (s.115BAC forgoes it). The assembler also warns when a claim
+       is forgone under the new regime and the old regime would have cost less.
+    - Unknown Chapter VI-A section names are refused (the schema property names are
+      the contract); a partially-allowable claim is refused rather than silently
+      trimmed (see spec risk #9). `chapter_via` on `Form16SummaryIn` is the surface;
+      the **Form 16 parser still does not extract it**.
+    - ITR-1 specifics: `Verification.Place` is required (ITR-2's is not);
+      `AllwncExemptUs10` is an object with its own total, emitted only when non-zero;
+      `DeductionUs16ia` ≤ 75k and `ProfessionalTaxUs16iii` ≤ 5k are clamped (schema
+      maxima); `TaxesPaid` needs the full block; `EmployerCategory` is `OTH`/`NA`.
+  - **G4** is a real page (`app/itr/page.tsx`) — prepare → Form 16 upload → edit
+    input/regime → assemble (with the regime comparison) → validate → generate →
+    download. No JS test framework exists in the repo, so the phase's "failing
+    check" is `npx tsc --noEmit` + `npm run build` (both green; `/itr` emitted).
+    `maskPan` moved to `lib/formatters.ts` (dedup with the tax page). Ten
+    **pre-existing** lint errors remain in untouched files (`app/page.tsx`,
+    `FDDetailCard`, `DarkModeContext`, `PrivateModeContext`) — the new files are
+    lint-clean.
 
 ## Self-Review notes
 

@@ -1,8 +1,14 @@
-"""ITR-2 builder for AY 2026-27 (FY 2025-26), new regime.
+"""ITR-2 JSON builder.
 
-Starts from the schema-derived skeleton (all required branches present, zeroed)
-and overlays the assembled draft + the per-year input document. See
-``common.py`` for why the skeleton is generated rather than hand-written.
+``Itr2Builder`` holds all the AY-independent logic (schema-derived skeleton +
+overlays). Each assessment year is a thin subclass that only fixes the AY
+metadata — form version, assessment year, filing due date and the earliest valid
+JSON creation date — so a new AY is a handful of constants, not a new builder.
+
+The base is not registered; only the concrete AY subclasses are. A subclass whose
+official schema is not bundled still registers, but its ``build`` raises
+:class:`MissingItrSchemaError` (surfaced as a 422 by the JSON service) until the
+schema file is added under ``app/config/itr_schemas/AY<ay>/``.
 """
 from __future__ import annotations
 
@@ -24,15 +30,17 @@ def _r(x: float) -> int:
     return int(Decimal(str(x or 0)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
-@register_builder
-class Itr2BuilderAY2026(ItrBuilder):
+class Itr2Builder(ItrBuilder):
     form = "ITR-2"
-    ay_label = "2026-27"
-    assessment_year = "2026"
     schema_ver = "Ver1.0"      # literal in the schema ("Ver1.0"), despite the V1.2 file name
     form_ver = "Ver1.0"
-    filing_due_date = "2026-07-31"
     sw_created_by = "SW00000000"
+
+    # AY-specific — every concrete subclass must set these.
+    ay_label = ""
+    assessment_year = ""
+    filing_due_date = ""
+    creation_floor = date(1900, 1, 1)
 
     # Optional schedules this builder populates (they are not in ITR2.required).
     EXTRA_SCHEDULES = (
@@ -98,8 +106,8 @@ class Itr2BuilderAY2026(ItrBuilder):
 
     def _creation_info(self, body: dict, generated_on: Optional[date]) -> None:
         created = generated_on or date.today()
-        if created < date(2026, 4, 1):
-            created = date(2026, 4, 1)
+        if created < self.creation_floor:
+            created = self.creation_floor
         body["CreationInfo"] = {
             "SWVersionNo": "1.0",
             "SWCreatedBy": self.sw_created_by,
@@ -559,3 +567,13 @@ class Itr2BuilderAY2026(ItrBuilder):
         decl["FatherName"] = inp.verification.get("father_name") or "NA"
         decl["AssesseeVerPAN"] = self._safe_pan(inp.pan)
         body["Verification"]["Capacity"] = inp.verification.get("capacity") or "S"
+
+
+@register_builder
+class Itr2BuilderAY2026(Itr2Builder):
+    """ITR-2 for AY 2026-27 (FY 2025-26)."""
+
+    ay_label = "2026-27"
+    assessment_year = "2026"
+    filing_due_date = "2026-07-31"
+    creation_floor = date(2026, 4, 1)

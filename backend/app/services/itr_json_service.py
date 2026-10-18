@@ -11,6 +11,7 @@ import json
 from dataclasses import dataclass
 
 from app.engine.itr.builders import UnsupportedFormError, get_builder
+from app.engine.itr.schema_loader import MissingItrSchemaError
 from app.engine.itr.schema_loader import schema_version as _schema_version
 from app.engine.itr.schema_validation import ValidationReport, validate_itr_json
 from app.middleware.error_handler import NotFoundError, ValidationError
@@ -63,7 +64,15 @@ class ItrJsonService:
         except UnsupportedFormError as exc:
             raise ValidationError(str(exc)) from exc
         inp = self._itr.get_input(return_id)
-        return builder.build(draft, inp), form, record.ay_label
+        try:
+            document = builder.build(draft, inp)
+        except MissingItrSchemaError as exc:
+            raise ValidationError(
+                f"No bundled {form} schema for AY {record.ay_label}, so the return "
+                f"cannot be generated offline. Add the official schema under "
+                f"app/config/itr_schemas/AY{record.ay_label}/. ({exc})"
+            ) from exc
+        return document, form, record.ay_label
 
     # ── public operations ─────────────────────────────────────────────────────
 

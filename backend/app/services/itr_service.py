@@ -137,7 +137,11 @@ class ItrService:
         summary = self._tax_service.get_tax_summary(
             record.fy_label, member_id=record.member_id
         )
-        draft = assemble_draft(inp, summary)
+        try:
+            draft = assemble_draft(inp, summary)
+        except ValueError as exc:
+            # e.g. a foreign amount needing a TT Buy rate that is not in the table.
+            raise ValidationError(f"Cannot assemble the draft: {exc}") from exc
         with self._uow_factory() as uow:
             uow.itr_returns.save_draft(
                 return_id, json.dumps(draft.to_json_dict()), form_type=draft.form

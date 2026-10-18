@@ -121,6 +121,42 @@ def test_surcharge_on_capital_gains_capped_at_15pct():
     assert tax.total_tax_inr == 3_737_500
 
 
+# ── Foreign income + tax credit ───────────────────────────────────────────────
+
+def test_foreign_dividends_are_slab_income():
+    tax = compute_return_tax(
+        IncomeBuckets(foreign_dividends=500_000), fy_label="2025-26"
+    )
+    assert tax.normal_income == 500_000
+    assert tax.rebate_87a_inr == 5_000     # <= Rs 12L → fully rebated
+    assert tax.total_tax_inr == 0.0
+
+
+def test_foreign_tax_credit_reduces_the_liability():
+    # Rs 16L normal: 120k tax + 4% cess = 124,800. A 24,800 credit → 100,000.
+    tax = compute_return_tax(
+        IncomeBuckets(other_interest=1_600_000), fy_label="2025-26", ftc_inr=24_800
+    )
+    assert tax.ftc_inr == 24_800
+    assert tax.total_tax_inr == 100_000
+
+
+def test_foreign_tax_credit_cannot_exceed_the_liability():
+    tax = compute_return_tax(
+        IncomeBuckets(other_interest=1_600_000), fy_label="2025-26", ftc_inr=999_999_999
+    )
+    assert tax.ftc_inr == 124_800
+    assert tax.total_tax_inr == 0.0
+
+
+def test_no_foreign_tax_credit_leaves_the_liability_untouched():
+    tax = compute_return_tax(
+        IncomeBuckets(other_interest=1_600_000), fy_label="2025-26", ftc_inr=0.0
+    )
+    assert tax.ftc_inr == 0.0
+    assert tax.total_tax_inr == 124_800
+
+
 # ── Guard rails ───────────────────────────────────────────────────────────────
 
 def test_old_regime_is_not_supported():

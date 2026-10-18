@@ -35,6 +35,8 @@ class ReturnDraft:
     cyl: dict = field(default_factory=dict)
     # Schedule FA rows (foreign equity/debt holdings), calendar-year values in INR.
     foreign_assets: list = field(default_factory=list)
+    # Schedule FSI / TR1 rows (foreign income + the tax credit on it), in INR.
+    foreign_income: list = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
     def to_json_dict(self) -> dict:
@@ -117,18 +119,75 @@ def _brought_forward_rows(cf: dict) -> list[dict]:
     return rows
 
 
-def _foreign_asset_rows(inp: ReturnInput, summary: dict, warnings: list[str]) -> list[dict]:
+def _min_relief(row: dict) -> float:
+    """The theoretical credit for one country: min(foreign tax, Indian tax)."""
+    return min(
+        max(0.0, float(row.get("tax_paid_abroad", 0.0) or 0.0)),
+        max(0.0, float(row.get("tax_payable_inr", 0.0) or 0.0)),
+    )
+
+
+def _relief_for_row(row: dict) -> float:
+    """The credit reported for one country — the allowed figure when set."""
+    allowed = row.get("relief_inr")
+    return _min_relief(row) if allowed is None else max(0.0, float(allowed))
+
+
+def _foreign_income_rows(inp: ReturnInput, tax0) -> list[dict]:
+    """Build this year's Schedule FSI/TR1 row from the input document.
+
+    The Indian tax attributable to the foreign dividends is taken as their
+    pro-rata share of the slab tax on normal income — an explainable, computed
+    figure rather than a guess, and the same cap the tax computation applies.
+    """
+    dividends = float(inp.foreign.dividends or 0.0)
+    tax_paid = float(inp.foreign.tax_paid_abroad or 0.0)
+    if dividends <= 0 and tax_paid <= 0:
+        return []
+    normal_income = float(getattr(tax0, "normal_income", 0.0) or 0.0)
+    share = (dividends / normal_income) if normal_income else 0.0
+    tax_payable = float(getattr(tax0, "normal_tax_inr", 0.0) or 0.0) * share
+    return [{
+        "country": inp.foreign.country or "UNITED STATES OF AMERICA",
+        "tin": inp.foreign.tin or "NA",
+        "dividends": dividends,
+        "tax_paid_abroad": tax_paid,
+        "tax_payable_inr": tax_payable,
+        "relief_section": inp.foreign.relief_section,
+    }]
+
+
+def _foreign_asset_rows(
+    inp: ReturnInput, summary: dict, fy_label: str, warnings: list[str]
+) -> list[dict]:
     """Schedule FA rows from the input's foreign-holding overrides.
 
     The portfolio knows a foreign asset's *gains* but not its opening/peak/closing
     balances in the reporting (calendar) year, so the user supplies those. We warn
     about any foreign asset that shows activity but has no override, since its FA
     row would otherwise be missing.
+
+    An override may declare its amounts in a foreign currency (``currency``) — they
+    are converted at the Rule 115 TT Buy rate for the calendar-year end, or at an
+    explicit ``fx_rate`` when one is pinned.
     """
+    from app.engine.itr.fx import convert_inr
+    from app.engine.itr.schedule_fa import calendar_year_window
+
+    as_of = calendar_year_window(fy_label)[1]
     rows: list[dict] = []
     covered: set[str] = set()
     for ov in inp.foreign.fa_asset_overrides:
         entity = str(ov.get("entity") or ov.get("name") or "").strip()
+        currency = str(ov.get("currency") or "INR").upper()
+        override_rate = ov.get("fx_rate")
+
+        def _amount(field: str) -> float:
+            value = float(ov.get(field) or 0.0)
+            if value == 0.0 or currency == "INR":
+                return value
+            return convert_inr(value, currency, as_of, override=override_rate)
+
         rows.append({
             "country": str(ov.get("country") or "UNITED STATES OF AMERICA").strip(),
             "entity": entity or "NA",
@@ -136,11 +195,11 @@ def _foreign_asset_rows(inp: ReturnInput, summary: dict, warnings: list[str]) ->
             "zip_code": str(ov.get("zip_code") or ov.get("zip") or "NA"),
             "nature": str(ov.get("nature") or "LISTED FOREIGN COMPANY"),
             "acquire_date": str(ov.get("acquire_date") or ""),
-            "initial": float(ov.get("initial") or 0.0),
-            "peak": float(ov.get("peak") or 0.0),
-            "closing": float(ov.get("closing") or 0.0),
-            "gross_paid": float(ov.get("gross_paid") or 0.0),
-            "gross_proceeds": float(ov.get("gross_proceeds") or 0.0),
+            "initial": _amount("initial"),
+            "peak": _amount("peak"),
+            "closing": _amount("closing"),
+            "gross_paid": _amount("gross_paid"),
+            "gross_proceeds": _amount("gross_proceeds"),
         })
         if entity:
             covered.add(entity.lower())
@@ -257,13 +316,28 @@ def assemble_draft(inp: ReturnInput, summary: dict) -> ReturnDraft:
         salary=salary,
         other_interest=interest,
         dividends=dividends,
+        foreign_dividends=inp.foreign.dividends,
         stcg_slab=stcg_net["stcg_slab"],
         stcg_111a=stcg_net["stcg_111a"],
         ltcg_112a=ltcg_net["ltcg_112a"],
         ltcg_other_12_5=ltcg_net["ltcg_other_12_5"],
     )
 
-    tax = compute_return_tax(buckets, inp.fy_label, regime=inp.regime)
+    # Foreign income: the credit is capped by the *share of the slab tax* the
+    # foreign dividends attract, so compute the tax once without it, then again
+    # with it (the two always agree when there is no foreign income). When the
+    # whole-liability cap bites, record the allowed figure on the row so Schedule
+    # FSI, Schedule TR1 and Part B-TTI all report the same credit.
+    tax0 = compute_return_tax(buckets, inp.fy_label, regime=inp.regime)
+    foreign_income = _foreign_income_rows(inp, tax0)
+    requested = sum(_min_relief(r) for r in foreign_income)
+    tax = (
+        compute_return_tax(buckets, inp.fy_label, regime=inp.regime, ftc_inr=requested)
+        if requested else tax0
+    )
+    if requested and tax.ftc_inr < requested:
+        for r in foreign_income:
+            r["relief_inr"] = _min_relief(r) * tax.ftc_inr / requested
 
     lots = _collect_112a_lots(summary, warnings)
     schedule = build_schedule_112a(lots)
@@ -276,7 +350,7 @@ def assemble_draft(inp: ReturnInput, summary: dict) -> ReturnDraft:
 
     normal_income = salary + interest + dividends + stcg_net["stcg_slab"]
     total_income = normal_income + sum(stcg_net.values()) + sum(ltcg_net.values())
-    foreign_assets = _foreign_asset_rows(inp, summary, warnings)
+    foreign_assets = _foreign_asset_rows(inp, summary, inp.fy_label, warnings)
     has_foreign_assets = bool(foreign_assets)
     has_foreign_income = bool(inp.foreign.dividends)
     sel = select_form(FormSelectionInput(
@@ -312,5 +386,6 @@ def assemble_draft(inp: ReturnInput, summary: dict) -> ReturnDraft:
                       "created_this_year": new_cf},
         cyl=cyl,
         foreign_assets=foreign_assets,
+        foreign_income=foreign_income,
         warnings=warnings,
     )

@@ -33,7 +33,8 @@ class IncomeBuckets:
 
     salary: float = 0.0            # net of exemptions/standard deduction/prof. tax
     other_interest: float = 0.0    # FD/RD/savings interest — slab
-    dividends: float = 0.0         # slab
+    dividends: float = 0.0         # Indian dividends — slab
+    foreign_dividends: float = 0.0  # foreign dividends — slab, also Schedule FSI
     stcg_slab: float = 0.0         # short-term gains not taxed at a special rate
     stcg_111a: float = 0.0         # listed-equity STCG @ 20%
     ltcg_112a: float = 0.0         # listed-equity LTCG, before the Rs 1.25L exemption
@@ -51,7 +52,8 @@ class ItrTaxComputation:
     rebate_87a_inr: float = 0.0
     surcharge_inr: float = 0.0
     cess_inr: float = 0.0
-    total_tax_inr: float = 0.0
+    ftc_inr: float = 0.0           # foreign tax credit allowed (s.90/90A/91)
+    total_tax_inr: float = 0.0     # net of the foreign tax credit
 
 
 @dataclass(frozen=True)
@@ -110,6 +112,7 @@ def compute_return_tax(
     fy_label: str,
     regime: str = "new",
     config_dir: Path = DEFAULT_CONFIG_DIR,
+    ftc_inr: float = 0.0,
 ) -> ItrTaxComputation:
     if regime != "new":
         raise ValueError("Only the new regime (s.115BAC(1A)) is supported")
@@ -118,7 +121,8 @@ def compute_return_tax(
     rates = load_itr_rates(fy_label, config_dir)
 
     normal_income = (
-        buckets.salary + buckets.other_interest + buckets.dividends + buckets.stcg_slab
+        buckets.salary + buckets.other_interest + buckets.dividends
+        + buckets.foreign_dividends + buckets.stcg_slab
     )
     ltcg_112a_taxable = max(0.0, buckets.ltcg_112a - rates.ltcg_112a_exemption_inr)
 
@@ -136,7 +140,9 @@ def compute_return_tax(
     rebate = _rebate_87a(normal_income, normal_tax, config)
     normal_tax_after_rebate = normal_tax - rebate
 
-    total_income = normal_income + buckets.stcg_111a + buckets.ltcg_112a + buckets.ltcg_other_12_5
+    total_income = (
+        normal_income + buckets.stcg_111a + buckets.ltcg_112a + buckets.ltcg_other_12_5
+    )
     rate, cap = _surcharge_rate_and_cap(total_income, config)
     surcharge = (
         normal_tax_after_rebate * rate / 100.0
@@ -145,6 +151,11 @@ def compute_return_tax(
 
     tax_before_cess = normal_tax_after_rebate + special_tax + surcharge
     cess = tax_before_cess * config.cess_pct / 100.0
+    gross_tax = tax_before_cess + cess
+
+    # Foreign tax credit (s.90/90A/91): relief against the whole liability, and it
+    # can never exceed it.
+    ftc = min(max(0.0, ftc_inr), gross_tax)
 
     return ItrTaxComputation(
         normal_income=normal_income,
@@ -156,5 +167,6 @@ def compute_return_tax(
         rebate_87a_inr=rebate,
         surcharge_inr=surcharge,
         cess_inr=cess,
-        total_tax_inr=tax_before_cess + cess,
+        ftc_inr=ftc,
+        total_tax_inr=gross_tax - ftc,
     )

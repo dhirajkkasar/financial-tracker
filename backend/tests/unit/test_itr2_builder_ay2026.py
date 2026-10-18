@@ -327,3 +327,53 @@ def test_no_foreign_assets_omits_schedule_fa_and_clears_the_flag():
     assert body["PartB_TTI"]["AssetOutIndiaFlag"] == "NO"
     _assert_schema_valid(doc)
 
+
+# ── Schedule FSI / TR1 ────────────────────────────────────────────────────────
+
+def test_foreign_income_populates_fsi_tr1_and_the_credit():
+    from dataclasses import asdict
+
+    from app.engine.itr.tax_compute import IncomeBuckets, compute_return_tax
+
+    buckets = IncomeBuckets(
+        salary=1_872_500.0, other_interest=10_000.0, dividends=5_000.0,
+        stcg_111a=100_000.0, ltcg_112a=50_000.0,
+    )
+    tax = asdict(compute_return_tax(buckets, "2025-26", ftc_inr=15_000.0))
+    draft, _ = _rich_draft(tax=tax, foreign_income=[{
+        "country": "UNITED STATES OF AMERICA", "tin": "123-45-6789",
+        "dividends": 100_000.0, "tax_paid_abroad": 15_000.0,
+        "tax_payable_inr": 30_000.0, "relief_section": "90",
+    }])
+    doc = _build(draft=draft)
+    body = doc["ITR"]["ITR2"]
+
+    row = body["ScheduleFSI"]["ScheduleFSIDtls"][0]
+    assert row["CountryName"] == "UNITED STATES OF AMERICA"
+    assert row["CountryCodeExcludingIndia"] == "1"
+    assert row["IncOthSrc"] == {
+        "IncFrmOutsideInd": 100_000, "TaxPaidOutsideInd": 15_000,
+        "TaxPayableinInd": 30_000, "TaxReliefinInd": 15_000,
+    }
+
+    tr1 = body["ScheduleTR1"]
+    assert tr1["TotalTaxPaidOutsideIndia"] == 15_000
+    assert tr1["TotalTaxReliefOutsideIndia"] == 15_000
+    assert tr1["TaxReliefOutsideIndiaDTAA"] == 15_000
+    assert tr1["TaxReliefOutsideIndiaNotDTAA"] == 0
+
+    ctl = body["PartB_TTI"]["ComputationOfTaxLiability"]
+    assert ctl["TaxRelief"] == {
+        "Section89": 0, "Section90": 15_000, "Section91": 0, "TotTaxRelief": 15_000,
+    }
+    _assert_schema_valid(doc)
+
+
+def test_no_foreign_income_omits_fsi_tr1_and_the_relief_cell():
+    doc = _build()
+    body = doc["ITR"]["ITR2"]
+    assert "ScheduleFSI" not in body
+    assert "ScheduleTR1" not in body
+    assert "TaxRelief" not in body["PartB_TTI"]["ComputationOfTaxLiability"]
+    _assert_schema_valid(doc)
+

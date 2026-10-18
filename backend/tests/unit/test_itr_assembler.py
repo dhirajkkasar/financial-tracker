@@ -1,4 +1,7 @@
 """Draft assembly: buckets, set-off, tax, 112A tie-out, form selection."""
+import pytest
+import yaml
+
 from app.schemas.itr_models import Form16SummaryIn, ReturnInput
 from app.services.itr_assembler import assemble_draft, taxable_salary
 
@@ -171,6 +174,55 @@ def test_us_activity_without_an_override_warns_and_adds_no_row():
     assert any("Schedule FA" in w for w in d.warnings)
 
 
+# ── foreign income (Schedule FSI / TR1) ───────────────────────────────────────
+
+def test_no_foreign_income_leaves_the_rows_empty_and_the_credit_off():
+    d = assemble_draft(_input(), _summary())
+    assert d.foreign_income == []
+    assert d.tax["ftc_inr"] == 0.0
+
+
+def test_foreign_dividends_are_slab_income_with_a_capped_credit():
+    d = assemble_draft(
+        _input(foreign={"dividends": 100_000.0, "tax_paid_abroad": 15_000.0}),
+        _summary(),
+    )
+    assert d.buckets["foreign_dividends"] == 100_000.0
+    row = d.foreign_income[0]
+    assert row["dividends"] == 100_000.0
+    assert row["tax_paid_abroad"] == 15_000.0
+    # India's tax on the dividends is less than the foreign tax, so the credit is
+    # capped by the Indian figure — and that is what the tax computation applied.
+    assert 0 < row["tax_payable_inr"] < 15_000.0
+    assert d.tax["ftc_inr"] == row["tax_payable_inr"]
+
+
+def test_foreign_income_without_foreign_tax_claims_no_credit():
+    d = assemble_draft(
+        _input(foreign={"dividends": 100_000.0}), _summary()
+    )
+    assert len(d.foreign_income) == 1
+    assert d.tax["ftc_inr"] == 0.0
+    assert "relief_inr" not in d.foreign_income[0]
+
+
+def test_a_rebate_that_zeros_the_tax_claims_no_foreign_credit():
+    # Salary just under the rebate ceiling + foreign dividends (total <= Rs 12L):
+    # the 87A rebate wipes the slab tax, so there is no Indian tax left for the
+    # credit to relieve against — and FSI reports zero rather than a phantom credit.
+    d = assemble_draft(
+        _input(
+            salary=[Form16SummaryIn(total_taxable_income=1_000_000.0)],
+            other_income={"savings_interest": 0.0},
+            foreign={"dividends": 100_000.0, "tax_paid_abroad": 20_000.0},
+        ),
+        _summary(stcg={"assets": []}, ltcg={"assets": []}),
+    )
+    assert d.tax["total_tax_inr"] == 0.0
+    assert d.tax["ftc_inr"] == 0.0
+    assert d.foreign_income[0]["relief_inr"] == 0.0
+
+
 def test_112a_tie_out_ignores_non_112a_ltcg():
     """A non-112A LTCG (US stock, property) must not make the 112A schedule
     look untied — it ties to the 112A-eligible gain alone."""
@@ -204,3 +256,55 @@ def test_plain_salary_is_itr1():
          "interest": {"assets": []}, "carryforward_balances": {"stcl": [], "ltcl": []}},
     )
     assert d.form == "ITR1"
+
+
+# ── Schedule FA currency (Rule 115) ───────────────────────────────────────────
+
+def _usd_table(tmp_path, rates):
+    path = tmp_path / "sbi_ttbr.yaml"
+    path.write_text(yaml.safe_dump({"rates": {"USD": rates}}))
+    return path
+
+
+def test_foreign_override_in_usd_is_converted_at_the_ttbr(monkeypatch, tmp_path):
+    import app.engine.itr.fx as fx
+
+    monkeypatch.setattr(fx, "DEFAULT_FX_PATH", _usd_table(tmp_path, {"2025-12": 88.0}))
+    d = assemble_draft(
+        _input(foreign={"fa_asset_overrides": [{
+            "country": "UNITED STATES OF AMERICA", "entity": "Acme Inc",
+            "currency": "USD", "initial": 900.0, "closing": 1_000.0,
+        }]}),
+        _summary(),
+    )
+    # The FA window ends 2025-12-31 for FY 2025-26, so the December rate applies.
+    assert d.foreign_assets[0]["initial"] == 79_200.0
+    assert d.foreign_assets[0]["closing"] == 88_000.0
+
+
+def test_foreign_override_currency_honours_an_explicit_rate(monkeypatch, tmp_path):
+    import app.engine.itr.fx as fx
+
+    monkeypatch.setattr(fx, "DEFAULT_FX_PATH", _usd_table(tmp_path, {}))
+    d = assemble_draft(
+        _input(foreign={"fa_asset_overrides": [{
+            "country": "UNITED STATES OF AMERICA", "entity": "Acme Inc",
+            "currency": "USD", "fx_rate": 90.0, "closing": 1_000.0,
+        }]}),
+        _summary(),
+    )
+    assert d.foreign_assets[0]["closing"] == 90_000.0
+
+
+def test_usd_override_without_any_rate_is_refused(monkeypatch, tmp_path):
+    import app.engine.itr.fx as fx
+
+    monkeypatch.setattr(fx, "DEFAULT_FX_PATH", _usd_table(tmp_path, {}))
+    with pytest.raises(ValueError, match="TT Buy"):
+        assemble_draft(
+            _input(foreign={"fa_asset_overrides": [{
+                "country": "UNITED STATES OF AMERICA", "entity": "Acme Inc",
+                "currency": "USD", "closing": 1_000.0,
+            }]}),
+            _summary(),
+        )

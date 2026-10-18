@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import date
 from pathlib import Path
 from typing import Optional
 
 from app.engine.itr.ay import ay_to_fy, fy_to_ay
 from app.middleware.error_handler import NotFoundError, ValidationError
 from app.models.itr_return import ItrReturn
+from app.models.tax_loss_carryforward import LossType
 from app.repositories.unit_of_work import IUnitOfWorkFactory, UnitOfWork
 from app.schemas.itr_models import ReturnInput
 
@@ -174,6 +176,40 @@ class ItrService:
         if not record.draft_json:
             return None
         return ReturnDraft(**json.loads(record.draft_json))
+
+    def write_back_carryforwards(self, return_id: int, filed_on: Optional[date] = None) -> None:
+        """Persist this year's unabsorbed losses as carry-forwards.
+
+        Idempotent per AY: each (member, FY, type) is *replaced* with the draft's
+        current-year loss, or removed when the year produced none — so generating
+        (or re-generating) the same return never doubles a loss.
+        """
+        record = self.get(return_id)
+        if record is None:
+            raise NotFoundError(f"ITR return {return_id} not found")
+        draft = self.get_draft(return_id)
+        if draft is None:
+            return
+        created = (draft.carryforward or {}).get("created_this_year") or {}
+        fy_start_year = int(record.fy_label.split("-")[0])
+        expires_fy = f"{fy_start_year + 8}-{str(fy_start_year + 9)[-2:]}"
+        filed = (filed_on or date.today()).isoformat()
+        with self._uow_factory() as uow:
+            for loss_type, key in ((LossType.STCL, "stcl"), (LossType.LTCL, "ltcl")):
+                amount = float(created.get(key, 0.0) or 0.0)
+                if amount > 0:
+                    uow.tax_loss_carryforwards.set_amount(
+                        member_id=record.member_id,
+                        fy_label=record.fy_label,
+                        loss_type=loss_type,
+                        amount_inr=amount,
+                        expires_fy_label=expires_fy,
+                        date_of_filing=filed,
+                    )
+                else:
+                    uow.tax_loss_carryforwards.delete_for_fy(
+                        record.member_id, record.fy_label, loss_type
+                    )
 
     # ── update ─────────────────────────────────────────────────────────────────
 

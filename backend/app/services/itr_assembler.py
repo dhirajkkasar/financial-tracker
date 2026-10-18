@@ -79,6 +79,16 @@ def other_interest_total(inp: ReturnInput, summary: dict) -> tuple[float, dict]:
     return total, {"fd_interest": fd_interest, "term_deposit_used": term_deposit}
 
 
+def chapter_via_total(inp: ReturnInput) -> float:
+    """Total Chapter VI-A deduction claimed across the Form 16s.
+
+    Only the **old** regime can use it — s.115BAC forgoes these deductions — and
+    the tax engine clamps it to the income it comes out of. The keys are schema
+    section names (``Section80C``, ...); the builders refuse anything else.
+    """
+    return float(sum(sum((f.chapter_via or {}).values()) for f in inp.salary))
+
+
 def _gross_gains(summary: dict) -> tuple[dict, dict, float, float]:
     """Split gross gains into rate buckets; also return current-year STCL/LTCL."""
     stcg = {"stcg_111a": 0.0, "stcg_slab": 0.0}
@@ -331,11 +341,17 @@ def assemble_draft(inp: ReturnInput, summary: dict) -> ReturnDraft:
     # with it (the two always agree when there is no foreign income). When the
     # whole-liability cap bites, record the allowed figure on the row so Schedule
     # FSI, Schedule TR1 and Part B-TTI all report the same credit.
-    tax0 = compute_return_tax(buckets, inp.fy_label, regime=inp.regime)
+    chapter_via = chapter_via_total(inp)
+    tax0 = compute_return_tax(
+        buckets, inp.fy_label, regime=inp.regime, chapter_via_inr=chapter_via
+    )
     foreign_income = _foreign_income_rows(inp, tax0)
     requested = sum(_min_relief(r) for r in foreign_income)
     tax = (
-        compute_return_tax(buckets, inp.fy_label, regime=inp.regime, ftc_inr=requested)
+        compute_return_tax(
+            buckets, inp.fy_label, regime=inp.regime,
+            chapter_via_inr=chapter_via, ftc_inr=requested,
+        )
         if requested else tax0
     )
     if requested and tax.ftc_inr < requested:
@@ -346,8 +362,14 @@ def assemble_draft(inp: ReturnInput, summary: dict) -> ReturnDraft:
     # offered to both sides (each caps it at its own liability), so the chosen
     # regime's figure ties to `tax` above.
     regime_comparison = compare_regimes(
-        buckets, inp.fy_label, ftc_inr=tax.ftc_inr
+        buckets, inp.fy_label, chapter_via_inr=chapter_via, ftc_inr=tax.ftc_inr
     )
+    if chapter_via and inp.regime != "old" and regime_comparison["better"] == "old":
+        warnings.append(
+            f"The Form 16 claims Rs {chapter_via:,.0f} of Chapter VI-A deductions, "
+            f"which the new regime forgoes — the old regime would cost "
+            f"Rs {regime_comparison['saving_inr']:,.0f} less"
+        )
 
     lots = _collect_112a_lots(summary, warnings)
     schedule = build_schedule_112a(lots)

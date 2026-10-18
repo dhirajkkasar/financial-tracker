@@ -1,4 +1,4 @@
-"""New-regime whole-return tax computation (FY 2025-26 onwards). Pure, no DB.
+"""Whole-return tax computation for the new and old regimes (FY 2025-26 onwards).
 
 Composes ``engine.income_tax`` (slabs, surcharge, cess) with the special rates:
 
@@ -12,15 +12,23 @@ Two rules the slab engine cannot express on its own, both from Finance Act 2025:
   at special rates — salary/interest/dividends/STCG-at-slab only.
 * The rebate has **marginal relief**: just above the Rs 12L threshold the rebate
   is clawed back only to the extent tax exceeds (income - Rs 12L).
+
+Under the **old** regime (``regime="old"``) the slabs are those of the Act, the
+87A rebate is the older Rs 5L / Rs 12,500 one (with no marginal relief, but able
+to offset tax on special-rate gains), and Chapter VI-A deductions are allowed.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import yaml
 
-from app.engine.income_tax import IncomeTaxConfig, load_income_tax_config
+from app.engine.income_tax import (
+    IncomeTaxConfig,
+    compute_rebate_87a,
+    load_income_tax_config,
+)
 
 DEFAULT_CONFIG_DIR = Path("app/config/tax_rates")
 
@@ -54,6 +62,8 @@ class ItrTaxComputation:
     cess_inr: float = 0.0
     ftc_inr: float = 0.0           # foreign tax credit allowed (s.90/90A/91)
     total_tax_inr: float = 0.0     # net of the foreign tax credit
+    chapter_via_inr: float = 0.0   # Chapter VI-A deduction allowed (old regime only)
+    regime: str = "new"            # "new" (s.115BAC) or "old"
 
 
 @dataclass(frozen=True)
@@ -113,17 +123,29 @@ def compute_return_tax(
     regime: str = "new",
     config_dir: Path = DEFAULT_CONFIG_DIR,
     ftc_inr: float = 0.0,
+    chapter_via_inr: float = 0.0,
 ) -> ItrTaxComputation:
-    if regime != "new":
-        raise ValueError("Only the new regime (s.115BAC(1A)) is supported")
+    """Whole-return tax for a financial year under the new or old regime.
 
-    config = load_income_tax_config(fy_label, config_dir)
+    ``chapter_via_inr`` is the total Chapter VI-A deduction. It only takes effect
+    under the **old** regime (s.115BAC forgoes it) and can never exceed the income
+    it is deducted from.
+    """
+    if regime not in ("new", "old"):
+        raise ValueError(f"Unknown tax regime {regime!r} — expected 'new' or 'old'")
+
+    config = load_income_tax_config(fy_label, config_dir, regime=regime)
     rates = load_itr_rates(fy_label, config_dir)
 
-    normal_income = (
+    gross_normal = (
         buckets.salary + buckets.other_interest + buckets.dividends
         + buckets.foreign_dividends + buckets.stcg_slab
     )
+    deductions = (
+        min(max(0.0, chapter_via_inr), gross_normal) if regime == "old" else 0.0
+    )
+    normal_income = gross_normal - deductions
+
     ltcg_112a_taxable = max(0.0, buckets.ltcg_112a - rates.ltcg_112a_exemption_inr)
 
     # Slab tax on normal income (special-rate gains are excluded from slabs).
@@ -136,20 +158,32 @@ def compute_return_tax(
     ltcg_other_tax = buckets.ltcg_other_12_5 * rates.ltcg_other_rate_pct / 100.0
     special_tax = stcg_111a_tax + ltcg_112a_tax + ltcg_other_tax
 
-    # 87A applies only to the non-special-rate slice of income/tax.
-    rebate = _rebate_87a(normal_income, normal_tax, config)
-    normal_tax_after_rebate = normal_tax - rebate
-
     total_income = (
         normal_income + buckets.stcg_111a + buckets.ltcg_112a + buckets.ltcg_other_12_5
     )
+
+    if regime == "new":
+        # 87A applies only to the non-special-rate slice of income/tax, with
+        # marginal relief above the threshold (Finance Act 2025).
+        rebate = _rebate_87a(normal_income, normal_tax, config)
+    else:
+        # Old regime: the rebate is available only when *total* income is within the
+        # (lower) threshold, but then it offsets the whole liability — including tax
+        # on 111A/112A gain — and has no marginal relief.
+        rebate = compute_rebate_87a(total_income, normal_tax + special_tax, config)
+
+    # Split the post-rebate tax back across the two rate classes for reporting; the
+    # old-regime rebate can spill out of the normal slice into the special one.
+    normal_after_rebate = max(0.0, normal_tax - rebate)
+    special_after_rebate = (normal_tax + special_tax - rebate) - normal_after_rebate
+
     rate, cap = _surcharge_rate_and_cap(total_income, config)
     surcharge = (
-        normal_tax_after_rebate * rate / 100.0
-        + special_tax * min(rate, cap) / 100.0
+        normal_after_rebate * rate / 100.0
+        + special_after_rebate * min(rate, cap) / 100.0
     )
 
-    tax_before_cess = normal_tax_after_rebate + special_tax + surcharge
+    tax_before_cess = normal_after_rebate + special_after_rebate + surcharge
     cess = tax_before_cess * config.cess_pct / 100.0
     gross_tax = tax_before_cess + cess
 
@@ -169,4 +203,36 @@ def compute_return_tax(
         cess_inr=cess,
         ftc_inr=ftc,
         total_tax_inr=gross_tax - ftc,
+        chapter_via_inr=deductions,
+        regime=regime,
     )
+
+
+def compare_regimes(
+    buckets: IncomeBuckets,
+    fy_label: str,
+    *,
+    config_dir: Path = DEFAULT_CONFIG_DIR,
+    chapter_via_inr: float = 0.0,
+) -> dict:
+    """Both regimes' liability for the same facts, and which is cheaper.
+
+    Chapter VI-A deductions are passed to *both* computations and only land in the
+    old-regime one, so the comparison reflects the real trade-off (the old regime's
+    higher slabs versus its deductions).
+    """
+    new = compute_return_tax(
+        buckets, fy_label, regime="new", config_dir=config_dir,
+        chapter_via_inr=chapter_via_inr,
+    )
+    old = compute_return_tax(
+        buckets, fy_label, regime="old", config_dir=config_dir,
+        chapter_via_inr=chapter_via_inr,
+    )
+    better = "old" if old.total_tax_inr < new.total_tax_inr else "new"
+    return {
+        "new": asdict(new),
+        "old": asdict(old),
+        "better": better,
+        "saving_inr": abs(new.total_tax_inr - old.total_tax_inr),
+    }

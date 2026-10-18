@@ -159,6 +159,7 @@ def test_no_foreign_tax_credit_leaves_the_liability_untouched():
 
 # ── Guard rails ───────────────────────────────────────────────────────────────
 
-def test_old_regime_is_not_supported():
+def test_an_unknown_regime_is_refused():
+    # A typo must not silently fall back to one of the two real regimes.
     with pytest.raises(ValueError):
-        compute_return_tax(IncomeBuckets(salary=1_000_000), fy_label="2025-26", regime="old")
+        compute_return_tax(IncomeBuckets(salary=1_000_000), fy_label="2025-26", regime="old-ish")

@@ -189,8 +189,16 @@ def compute_capital_gains_tax(
 
 # ── Config loading ─────────────────────────────────────────────────────────────
 
-def load_income_tax_config(fy: str, config_dir: Path) -> IncomeTaxConfig:
-    """Load income_tax block from config/tax_rates/{FY}.yaml."""
+def load_income_tax_config(
+    fy: str, config_dir: Path, regime: str = "new"
+) -> IncomeTaxConfig:
+    """Load the ``income_tax`` block (new) or its ``old_regime`` sub-block for FY.
+
+    ``regime="old"`` reads ``income_tax.old_regime``; an FY with no such block
+    raises rather than silently taxing at the new-regime slabs.
+    """
+    if regime not in ("new", "old"):
+        raise ValueError(f"Unknown tax regime {regime!r} — expected 'new' or 'old'")
     path = config_dir / f"{fy}.yaml"
     if not path.exists():
         raise ValueError(f"No tax config for FY {fy!r}. Expected file: {path}")
@@ -206,6 +214,12 @@ def load_income_tax_config(fy: str, config_dir: Path) -> IncomeTaxConfig:
             cess_pct=0.0,
             rebate_87a=None,
         )
+
+    if regime == "old":
+        old_block = block.get("old_regime")
+        if old_block is None:
+            raise ValueError(f"No old-regime rules for FY {fy!r} in {path}")
+        block = old_block
 
     slabs = [
         SlabBand(

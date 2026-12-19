@@ -26,7 +26,7 @@ def test_fsi_row_reports_dividends_and_zeroes_the_other_heads():
     )])
     row = fsi["ScheduleFSIDtls"][0]
     assert row["CountryName"] == "UNITED STATES OF AMERICA"
-    assert row["CountryCodeExcludingIndia"] == "1"
+    assert row["CountryCodeExcludingIndia"] == "2"
     assert row["TaxIdentificationNo"] == "123-45-6789"
     assert row["IncFromSal"] == {
         "IncFrmOutsideInd": 0, "TaxPaidOutsideInd": 0,

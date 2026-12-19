@@ -64,6 +64,7 @@ class FifoTaxGainsStrategy(TaxGainsStrategy):
         matched = match_lots(lots, sells, stcg_days=default_rule.stcg_days)
 
         st_gain, lt_gain = 0.0, 0.0
+        st_sale, lt_sale = 0.0, 0.0
         has_slab = False
         ltcg_slab = False
         ltcg_exempt_eligible = False
@@ -87,13 +88,16 @@ class FifoTaxGainsStrategy(TaxGainsStrategy):
 
             holding_days = (sell_date - buy_date).days
             gain = m["realised_gain_inr"]
+            sale = m["units_sold"] * m["sell_price_per_unit"]
 
             if holding_days < rule.stcg_days:
                 st_gain += gain
+                st_sale += sale
                 if rule.stcg_rate_pct is None:
                     has_slab = True
             else:
                 lt_gain += gain
+                lt_sale += sale
                 if rule.ltcg_rate_pct is None:
                     ltcg_slab = True
 
@@ -121,4 +125,6 @@ class FifoTaxGainsStrategy(TaxGainsStrategy):
             ltcg_exempt_eligible=ltcg_exempt_eligible,
             ltcg_slab=ltcg_slab,
             ltcg_lots=tuple(ltcg_lots),
+            st_sale_value=st_sale,
+            lt_sale_value=lt_sale,
         )

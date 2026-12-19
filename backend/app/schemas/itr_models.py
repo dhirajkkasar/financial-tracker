@@ -46,6 +46,7 @@ class Form16SummaryIn(BaseModel):
     standard_deduction: float = 0.0
     professional_tax: float = 0.0
     perquisites: float = 0.0
+    profits_in_lieu: float = 0.0
     total_taxable_income: float = 0.0
     chapter_via: dict[str, float] = Field(default_factory=dict)
     tds: float = 0.0
@@ -97,3 +98,8 @@ class ReturnInput(BaseModel):
     challans: list[ChallanIn] = Field(default_factory=list)
     verification: dict[str, str] = Field(default_factory=dict)
     creation: dict[str, str] = Field(default_factory=dict)
+
+    @property
+    def is_huf(self) -> bool:
+        """The 4th character of a PAN is the holder type: H = Hindu Undivided Family."""
+        return self.pan.strip().upper()[3:4] == "H"

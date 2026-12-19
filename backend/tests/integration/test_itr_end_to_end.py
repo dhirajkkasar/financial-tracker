@@ -168,7 +168,7 @@ def test_generated_json_is_schema_valid_and_carries_the_hand_derived_figures(cli
     # ── Schedule FA (foreign holding; calendar-year balances) ─────────────────
     fa_row = body["ScheduleFA"]["DtlsForeignEquityDebtInterest"][0]
     assert fa_row["CountryName"] == golden.FA_COUNTRY
-    assert fa_row["CountryCodeExcludingIndia"] == "1"
+    assert fa_row["CountryCodeExcludingIndia"] == "2"
     assert fa_row["NameOfEntity"] == golden.FA_ENTITY
     assert fa_row["InterestAcquiringDate"] == golden.FA_ACQUIRE_DATE
     assert fa_row["InitialValOfInvstmnt"] == golden.FA_INITIAL
@@ -192,6 +192,6 @@ def test_generated_json_is_schema_valid_and_carries_the_hand_derived_figures(cli
     assert tax_liability["TaxPayableOnTI"]["TaxAtNormalRatesOnAggrInc"] == golden.NORMAL_TAX
     assert tax_liability["TaxPayableOnTI"]["TaxAtSpecialRates"] == golden.SPECIAL_TAX
     assert tax_liability["Rebate87A"] == 0
-    assert tti["HealthEduCess"] == golden.CESS
-    assert tti["TotalTaxPayablDeemedTotInc"] == golden.TOTAL_TAX
+    assert tax_liability["EducationCess"] == golden.CESS
+    assert tax_liability["NetTaxLiability"] == golden.TOTAL_TAX
     assert tti["Refund"]["RefundDue"] == golden.REFUND

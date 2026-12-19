@@ -22,6 +22,10 @@ class AssetTaxGainsResult:
     # {buy_date, sell_date, units, buy_price_per_unit, sell_price_per_unit,
     #  jan31_2018_price}. Empty for aggregate-only strategies.
     ltcg_lots: tuple = ()
+    # Sale consideration behind each gain (Schedule CG needs it; cost = sale - gain).
+    # ``None`` when the strategy only knows the net gain.
+    st_sale_value: float | None = None
+    lt_sale_value: float | None = None
 
 
 class TaxGainsStrategy(ABC):

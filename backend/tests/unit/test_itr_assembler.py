@@ -57,13 +57,13 @@ def test_buckets_split_by_rate_class():
 
 def test_tax_is_computed_on_the_buckets():
     d = assemble_draft(_input(), _summary())
-    # normal 12.5L -> slab 67.5k, marginal-relief rebate 17.5k -> 50k;
-    # 111A 500k @20% = 100k; 112A 175k taxable @12.5% = 21.875k; cess 4% of 171.875k.
+    # normal 12.5L -> slab 67.5k; no 87A, as total income is 20.5L;
+    # 111A 500k @20% = 100k; 112A 175k taxable @12.5% = 21.875k; cess 4% of 189.375k.
     assert d.tax["normal_income"] == 1_250_000.0
-    assert d.tax["rebate_87a_inr"] == 17_500.0
+    assert d.tax["rebate_87a_inr"] == 0.0
     assert d.tax["stcg_111a_tax_inr"] == 100_000.0
     assert d.tax["ltcg_112a_taxable"] == 175_000.0
-    assert d.tax["total_tax_inr"] == 178_750.0
+    assert d.tax["total_tax_inr"] == 196_950.0
 
 
 def test_112a_schedule_is_built_from_lots():

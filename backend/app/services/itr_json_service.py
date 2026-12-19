@@ -58,6 +58,10 @@ class ItrJsonService:
             raise ValidationError(
                 "Assemble the return (POST .../assemble) before generating the JSON"
             )
+        if draft.blockers:
+            raise ValidationError(
+                "Resolve these, then assemble again:\n" + "\n".join(draft.blockers)
+            )
         form = self._form_label(record.form_type)
         try:
             builder = get_builder(form, record.ay_label)

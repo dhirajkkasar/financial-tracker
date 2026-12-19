@@ -12,6 +12,8 @@ from __future__ import annotations
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Optional
 
+from app.engine.itr.tax_compute import chapter_via_declared  # noqa: F401  (re-exported for the builders)
+
 # Sample values for the literal regex patterns found in the official schema.
 # Anything not listed falls back to "X", which fails validation on purpose so
 # schema drift is visible rather than silently mis-filed.
@@ -172,13 +174,6 @@ def chapter_via_block(
     return block, sorted(unknown)
 
 
-def chapter_via_declared(salary: list) -> dict[str, float]:
-    """Sum the Chapter VI-A claims declared across Form 16s."""
-    declared: dict[str, float] = {}
-    for f in salary or []:
-        for key, amount in (getattr(f, "chapter_via", None) or {}).items():
-            declared[key] = declared.get(key, 0.0) + float(amount or 0.0)
-    return declared
 
 
 def chapter_via_blocks(

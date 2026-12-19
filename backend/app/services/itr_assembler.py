@@ -8,11 +8,21 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
+
+from typing import Optional
 
 from app.engine.itr.ay import fy_to_ay
+from app.engine.itr.foreign_holdings import FOREIGN_ASSET_TYPES
 from app.engine.itr.form_selector import FormSelectionInput, select_form
 from app.engine.itr.schedule_112a import Schedule112ALot, build_schedule_112a
-from app.engine.itr.tax_compute import IncomeBuckets, compare_regimes, compute_return_tax
+from app.engine.itr.tax_compute import (
+    IncomeBuckets,
+    allowed_chapter_via,
+    chapter_via_declared,
+    compare_regimes,
+    compute_return_tax,
+)
 from app.schemas.itr_models import ReturnInput
 
 
@@ -40,7 +50,11 @@ class ReturnDraft:
     # Both regimes' liability for these facts, and which one wins. Computed
     # regardless of the chosen `regime` so the UI can show what the choice costs.
     regime_comparison: dict = field(default_factory=dict)
+    # Foreign shares the portfolio shows as held in the Schedule FA window.
+    foreign_holdings: list = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    # The subset of warnings that must be resolved before a JSON may be generated.
+    blockers: list[str] = field(default_factory=list)
 
     def to_json_dict(self) -> dict:
         return asdict(self)
@@ -49,18 +63,22 @@ class ReturnDraft:
 # ── Income composition ────────────────────────────────────────────────────────
 
 def taxable_salary(inp: ReturnInput) -> float:
-    """Sum the taxable salary across Form 16s (net of 10/16 deductions)."""
+    """Sum the salary income across Form 16s (net of 10/16 deductions).
+
+    Built from its parts: a Form 16's "total taxable income" is already net of
+    Chapter VI-A, so it is only a fallback when the parts are missing.
+    """
     total = 0.0
     for f in inp.salary:
-        if f.total_taxable_income:
-            total += f.total_taxable_income
-        else:
+        if f.gross_salary:
             total += (
                 f.gross_salary
                 - f.exemptions_10
                 - f.standard_deduction
                 - f.professional_tax
             )
+        else:
+            total += f.total_taxable_income
     return total
 
 
@@ -79,38 +97,51 @@ def other_interest_total(inp: ReturnInput, summary: dict) -> tuple[float, dict]:
     return total, {"fd_interest": fd_interest, "term_deposit_used": term_deposit}
 
 
-def chapter_via_total(inp: ReturnInput) -> float:
-    """Total Chapter VI-A deduction claimed across the Form 16s.
+_BUCKETS = ("stcg_111a", "stcg_slab", "ltcg_112a", "ltcg_other_12_5")
 
-    Only the **old** regime can use it — s.115BAC forgoes these deductions — and
-    the tax engine clamps it to the income it comes out of. The keys are schema
-    section names (``Section80C``, ...); the builders refuse anything else.
+
+def _rupees(x: float) -> float:
+    """Whole rupees, so every schedule built from a figure adds up exactly."""
+    return float(Decimal(str(x or 0)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def _bucket_gains(summary: dict, warnings: list[str]) -> tuple[dict, dict, dict]:
+    """(gains, losses, sales) per rate bucket; losses are positive numbers.
+
+    ``sales`` holds the consideration Schedule CG reports, and the part of it from
+    foreign shares (which the form treats as unquoted).
     """
-    return float(sum(sum((f.chapter_via or {}).values()) for f in inp.salary))
-
-
-def _gross_gains(summary: dict) -> tuple[dict, dict, float, float]:
-    """Split gross gains into rate buckets; also return current-year STCL/LTCL."""
-    stcg = {"stcg_111a": 0.0, "stcg_slab": 0.0}
-    ltcg = {"ltcg_112a": 0.0, "ltcg_other_12_5": 0.0}
-    stcg_loss = 0.0
-    ltcg_loss = 0.0
-
-    for a in summary.get("stcg", {}).get("assets", []):
-        gain = a.get("gain", 0.0)
-        if gain >= 0:
-            stcg["stcg_slab" if a.get("is_slab") else "stcg_111a"] += gain
-        else:
-            stcg_loss += -gain
-
-    for a in summary.get("ltcg", {}).get("assets", []):
-        gain = a.get("gain", 0.0)
-        if gain >= 0:
-            ltcg["ltcg_other_12_5" if not a.get("ltcg_exempt_eligible") else "ltcg_112a"] += gain
-        else:
-            ltcg_loss += -gain
-
-    return stcg, ltcg, stcg_loss, ltcg_loss
+    gains = dict.fromkeys(_BUCKETS, 0.0)
+    losses = dict.fromkeys(_BUCKETS, 0.0)
+    sales = {b: {"sale": 0.0, "foreign": 0.0} for b in _BUCKETS}
+    for term in ("stcg", "ltcg"):
+        for a in summary.get(term, {}).get("assets", []):
+            if a.get("is_slab"):
+                # Includes "long-term" gains taxed at slab: deemed short-term (s.50AA).
+                bucket = "stcg_slab"
+            elif term == "stcg":
+                bucket = "stcg_111a"
+            else:
+                bucket = "ltcg_112a" if a.get("ltcg_exempt_eligible") else "ltcg_other_12_5"
+            gain = a.get("gain", 0.0)
+            (gains if gain >= 0 else losses)[bucket] += abs(gain)
+            sale = a.get("sale_value")
+            if sale is None:
+                # Only the gain is known; report it without inventing a sale price.
+                sale = max(0.0, gain)
+                if gain and "sale_value" in a:
+                    warnings.append(
+                        f"Sale value and cost of {a.get('asset_name') or '?'} are not known — "
+                        "Schedule CG shows only the gain; correct it before filing"
+                    )
+            sales[bucket]["sale"] += sale
+            if a.get("asset_type") in FOREIGN_ASSET_TYPES:
+                sales[bucket]["foreign"] += sale
+    return (
+        {k: _rupees(v) for k, v in gains.items()},
+        {k: _rupees(v) for k, v in losses.items()},
+        {k: {n: _rupees(x) for n, x in v.items()} for k, v in sales.items()},
+    )
 
 
 def _brought_forward_rows(cf: dict) -> list[dict]:
@@ -171,9 +202,13 @@ def _foreign_income_rows(inp: ReturnInput, tax0) -> list[dict]:
 
 
 def _foreign_asset_rows(
-    inp: ReturnInput, summary: dict, fy_label: str, warnings: list[str]
+    inp: ReturnInput, summary: dict, fy_label: str, warnings: list[str],
+    holdings: list[dict], blockers: list[str],
 ) -> list[dict]:
     """Schedule FA rows from the input's foreign-holding overrides.
+
+    Any holding the portfolio shows in the window without complete details is a
+    blocker: an undisclosed foreign asset is penalised even when no tax is due.
 
     The portfolio knows a foreign asset's *gains* but not its opening/peak/closing
     balances in the reporting (calendar) year, so the user supplies those. We warn
@@ -190,8 +225,23 @@ def _foreign_asset_rows(
     as_of = calendar_year_window(fy_label)[1]
     rows: list[dict] = []
     covered: set[str] = set()
+
+    def _keys(ov: dict) -> set[str]:
+        return {
+            str(ov.get(k) or "").strip().lower() for k in ("asset", "entity", "name")
+        } - {""}
+
+    def _matches(h: dict) -> list[dict]:
+        ids = {h["name"].strip().lower(), h["identifier"].strip().lower()} - {""}
+        return [ov for ov in inp.foreign.fa_asset_overrides if ids & _keys(ov)]
+
+    # One row for a holding: facts the portfolio knows need not be typed again.
+    # (Several rows are lots, so whole-holding figures would double count.)
+    known = {id(m[0]): h for h in holdings if len(m := _matches(h)) == 1}
+
     for ov in inp.foreign.fa_asset_overrides:
-        entity = str(ov.get("entity") or ov.get("name") or "").strip()
+        entity = str(ov.get("entity") or ov.get("name") or ov.get("asset") or "").strip()
+        holding = known.get(id(ov), {})
         currency = str(ov.get("currency") or "INR").upper()
         override_rate = ov.get("fx_rate")
 
@@ -207,15 +257,40 @@ def _foreign_asset_rows(
             "address": str(ov.get("address") or "NA"),
             "zip_code": str(ov.get("zip_code") or ov.get("zip") or "NA"),
             "nature": str(ov.get("nature") or "LISTED FOREIGN COMPANY"),
-            "acquire_date": str(ov.get("acquire_date") or ""),
-            "initial": _amount("initial"),
+            "acquire_date": str(ov.get("acquire_date") or holding.get("first_acquired") or ""),
+            "initial": _amount("initial") if "initial" in ov
+            else _rupees(holding.get("initial_inr", 0.0)),
             "peak": _amount("peak"),
             "closing": _amount("closing"),
             "gross_paid": _amount("gross_paid"),
-            "gross_proceeds": _amount("gross_proceeds"),
+            "gross_proceeds": _amount("gross_proceeds") if "gross_proceeds" in ov
+            else _rupees(holding.get("gross_proceeds_inr", 0.0)),
         })
-        if entity:
-            covered.add(entity.lower())
+        covered |= _keys(ov)
+        if "NA" in (rows[-1]["address"], rows[-1]["zip_code"]):
+            warnings.append(
+                f"Schedule FA: the address and ZIP code of {entity or 'a foreign company'} "
+                "are missing — they would be filed as 'NA'"
+            )
+
+    for h in holdings:
+        matched = _matches(h)
+        covered |= {h["name"].strip().lower()}
+        complete = matched and all(float(ov.get("peak") or 0) > 0 for ov in matched) and (
+            h["units_closing"] <= 1e-6
+            or any(float(ov.get("closing") or 0) > 0 for ov in matched)
+        )
+        if not complete:
+            blockers.append(
+                f"Schedule FA: {h['name']} was held in calendar year {as_of.year} "
+                f"({h['units_closing']:g} units on {as_of.isoformat()}) — enter "
+                "its peak and closing value for that year"
+            )
+    if inp.foreign.dividends and not rows and not holdings:
+        blockers.append(
+            "Schedule FA: a foreign dividend is reported but no foreign asset is — "
+            "add the shares that paid it"
+        )
 
     for key in ("stcg", "ltcg"):
         for a in summary.get(key, {}).get("assets", []):
@@ -231,53 +306,69 @@ def _foreign_asset_rows(
     return rows
 
 
-def _absorb(pools: dict, loss: float) -> float:
-    """Offset ``loss`` against the pools pro-rata; return the unused remainder."""
-    total = sum(max(0.0, v) for v in pools.values())
+def _absorb(pools: dict, loss: float) -> tuple[dict, float]:
+    """(pools after offsetting ``loss`` pro-rata, the unused remainder)."""
+    total = sum(pools.values())
     used = min(loss, total)
-    if total > 0 and used > 0:
-        factor = 1.0 - used / total
-        for key in pools:
-            pools[key] = max(0.0, pools[key]) * factor
-    return loss - used
+    out, left = {}, used
+    keys = [k for k, v in pools.items() if v > 0]
+    for i, key in enumerate(keys):
+        take = left if i == len(keys) - 1 else min(left, _rupees(pools[key] * used / total))
+        out[key] = pools[key] - take
+        left -= take
+    return {k: out.get(k, 0.0) for k in pools}, loss - used
 
 
-def _apply_setoff(stcg, ltcg, stcg_loss, ltcg_loss, cf_stcl, cf_ltcl):
-    """Statutory order: current STCL -> STCG -> LTCG; LTCL -> LTCG; then b/f."""
-    applied = {}
+def _apply_setoff(gains: dict, losses: dict, cf_stcl: float, cf_ltcl: float):
+    """Set losses off in the order the ITR does.
 
-    # Current-year STCL: STCG first, then LTCG.
-    rem = _absorb(stcg, stcg_loss)
-    applied["stcl_on_stcg"] = stcg_loss - rem
-    rem = _absorb(ltcg, rem)
-    applied["stcl_on_ltcg"] = stcg_loss - applied["stcl_on_stcg"] - rem
-    stcl_left = rem
+    1. Within a rate class (20% STCG, slab STCG, 12.5% LTCG).
+    2. A class's net STCL against the other STCG class, then LTCG.
+    3. Brought forward: STCL against STCG; LTCL against LTCG, its only use; then
+       any STCL left against LTCG.
+    """
+    net = {b: gains[b] - losses[b] for b in _BUCKETS}
+    ltcg_net = {k: net[k] for k in ("ltcg_112a", "ltcg_other_12_5")}
+    ltcg, ltcl_left = _absorb(
+        {k: max(0.0, v) for k, v in ltcg_net.items()},
+        sum(max(0.0, -v) for v in ltcg_net.values()),
+    )
+    stcg = {k: max(0.0, net[k]) for k in ("stcg_111a", "stcg_slab")}
+    class_income = {**stcg, "ltcg": sum(ltcg.values())}
 
-    # Current-year LTCL: LTCG only.
-    rem = _absorb(ltcg, ltcg_loss)
-    applied["ltcl_on_ltcg"] = ltcg_loss - rem
-    ltcl_left = rem
+    cross: dict[str, dict] = {}
+    stcl_left = 0.0
+    for source, other in (("stcg_111a", "stcg_slab"), ("stcg_slab", "stcg_111a")):
+        loss = max(0.0, -net[source])
+        after_stcg, rest = _absorb({other: stcg[other]}, loss)
+        ltcg, unused = _absorb(ltcg, rest)
+        stcg.update(after_stcg)
+        cross[source] = {"loss": loss, "stcg": loss - rest, "ltcg": rest - unused,
+                         "left": unused}
+        stcl_left += unused
 
-    # Snapshot after current-year set-off, before brought-forward losses: the
-    # "income under the head after CYLA" that Schedule BFLA reports.
+    stcg_loss = losses["stcg_111a"] + losses["stcg_slab"]
+    stcl_on_ltcg = sum(c["ltcg"] for c in cross.values())
+    ltcg_loss = losses["ltcg_112a"] + losses["ltcg_other_12_5"]
     cyl = {**stcg, **ltcg}
 
-    # Brought-forward STCL: STCG first, then LTCG.
-    rem = _absorb(stcg, cf_stcl)
-    cf_stcl_used = cf_stcl - rem
-    rem2 = _absorb(ltcg, rem)
-    applied["cf_stcl_used"] = cf_stcl_used + (rem - rem2)
-    applied["cf_stcl_left"] = rem2
+    stcg, stcl_rest = _absorb(stcg, cf_stcl)
+    ltcg, ltcl_rest = _absorb(ltcg, cf_ltcl)
+    ltcg, stcl_unused = _absorb(ltcg, stcl_rest)
 
-    # Brought-forward LTCL: LTCG only.
-    rem = _absorb(ltcg, cf_ltcl)
-    applied["cf_ltcl_used"] = cf_ltcl - rem
-    applied["cf_ltcl_left"] = rem
-
-    # Current-year leftovers only: the unabsorbed brought-forward balance is
-    # already carried by its own prior-year row and must not be re-created.
-    new_cf = {"stcl": stcl_left, "ltcl": ltcl_left}
-    return stcg, ltcg, applied, new_cf, cyl
+    applied = {
+        "stcl_on_stcg": stcg_loss - stcl_on_ltcg - stcl_left,
+        "stcl_on_ltcg": stcl_on_ltcg,
+        "ltcl_on_ltcg": ltcg_loss - ltcl_left,
+        "cf_stcl_used": cf_stcl - stcl_unused,
+        "cf_stcl_left": stcl_unused,
+        "cf_ltcl_used": cf_ltcl - ltcl_rest,
+        "cf_ltcl_left": ltcl_rest,
+        # Schedule CG's set-off table works on class-net figures.
+        "class_income": class_income,
+        "cross": cross,
+    }
+    return stcg, ltcg, applied, {"stcl": stcl_left, "ltcl": ltcl_left}, cyl, net
 
 
 def _collect_112a_lots(summary: dict, warnings: list[str]) -> list[Schedule112ALot]:
@@ -305,31 +396,52 @@ def _collect_112a_lots(summary: dict, warnings: list[str]) -> list[Schedule112AL
     return lots
 
 
-def assemble_draft(inp: ReturnInput, summary: dict) -> ReturnDraft:
+def assemble_draft(
+    inp: ReturnInput, summary: dict, foreign_holdings: Optional[list[dict]] = None
+) -> ReturnDraft:
     warnings: list[str] = []
+    blockers: list[str] = []
+    # Only an ordinary resident owes Schedule FA.
+    holdings = list(foreign_holdings or []) if inp.residential_status == "RES" else []
 
     salary = taxable_salary(inp)
     interest, interest_detail = other_interest_total(inp, summary)
-    dividends = inp.other_income.dividends
+    salary, interest = _rupees(salary), _rupees(interest)
+    dividends = _rupees(inp.other_income.dividends)
+    foreign_dividends = _rupees(inp.foreign.dividends)
 
     if not inp.salary:
         warnings.append("No Form 16 attached — salary is taken as zero")
 
-    stcg_gross, ltcg_gross, stcg_loss, ltcg_loss = _gross_gains(summary)
-    cf = summary.get("carryforward_balances", {})
+    gains, losses, sales = _bucket_gains(summary, warnings)
+    # Opening balances: the summary's closing ones have already been set off.
+    cf = summary.get("carryforward_opening", summary.get("carryforward_balances", {}))
     cf_stcl = sum(b["remaining_inr"] for b in cf.get("stcl", []))
     cf_ltcl = sum(b["remaining_inr"] for b in cf.get("ltcl", []))
     brought_forward = _brought_forward_rows(cf)
 
-    stcg_net, ltcg_net, applied, new_cf, cyl = _apply_setoff(
-        stcg_gross, ltcg_gross, stcg_loss, ltcg_loss, cf_stcl, cf_ltcl
+    # Schedule 112A rounds every lot, so its total can differ from the summed gain by
+    # a few rupees; the schedule's figure is the one filed (rule 134).
+    lots = _collect_112a_lots(summary, warnings)
+    schedule = build_schedule_112a(lots)
+    if lots:
+        drift = schedule.balance - (gains["ltcg_112a"] - losses["ltcg_112a"])
+        if abs(drift) > max(2, len(lots)):
+            warnings.append(
+                "Schedule 112A total does not tie to the portfolio's 112A LTCG — review the lots"
+            )
+        elif drift:
+            (gains if drift > 0 else losses)["ltcg_112a"] += abs(drift)
+
+    stcg_net, ltcg_net, applied, new_cf, cyl, net = _apply_setoff(
+        gains, losses, _rupees(cf_stcl), _rupees(cf_ltcl)
     )
 
     buckets = IncomeBuckets(
         salary=salary,
         other_interest=interest,
         dividends=dividends,
-        foreign_dividends=inp.foreign.dividends,
+        foreign_dividends=foreign_dividends,
         stcg_slab=stcg_net["stcg_slab"],
         stcg_111a=stcg_net["stcg_111a"],
         ltcg_112a=ltcg_net["ltcg_112a"],
@@ -341,16 +453,19 @@ def assemble_draft(inp: ReturnInput, summary: dict) -> ReturnDraft:
     # with it (the two always agree when there is no foreign income). When the
     # whole-liability cap bites, record the allowed figure on the row so Schedule
     # FSI, Schedule TR1 and Part B-TTI all report the same credit.
-    chapter_via = chapter_via_total(inp)
+    declared = chapter_via_declared(inp.salary)
+    chapter_via = sum(allowed_chapter_via(declared, inp.fy_label, inp.regime).values())
+    resident = inp.residential_status != "NRI"
     tax0 = compute_return_tax(
-        buckets, inp.fy_label, regime=inp.regime, chapter_via_inr=chapter_via
+        buckets, inp.fy_label, regime=inp.regime, chapter_via_inr=chapter_via,
+        resident=resident, individual=not inp.is_huf,
     )
     foreign_income = _foreign_income_rows(inp, tax0)
     requested = sum(_min_relief(r) for r in foreign_income)
     tax = (
         compute_return_tax(
             buckets, inp.fy_label, regime=inp.regime,
-            chapter_via_inr=chapter_via, ftc_inr=requested,
+            chapter_via_inr=chapter_via, ftc_inr=requested, resident=resident, individual=not inp.is_huf,
         )
         if requested else tax0
     )
@@ -362,36 +477,33 @@ def assemble_draft(inp: ReturnInput, summary: dict) -> ReturnDraft:
     # offered to both sides (each caps it at its own liability), so the chosen
     # regime's figure ties to `tax` above.
     regime_comparison = compare_regimes(
-        buckets, inp.fy_label, chapter_via_inr=chapter_via, ftc_inr=tax.ftc_inr
+        buckets, inp.fy_label, chapter_via=declared, ftc_inr=tax.ftc_inr, resident=resident, individual=not inp.is_huf,
     )
-    if chapter_via and inp.regime != "old" and regime_comparison["better"] == "old":
+    forgone = sum(declared.values()) - chapter_via
+    if forgone and inp.regime != "old" and regime_comparison["better"] == "old":
         warnings.append(
-            f"The Form 16 claims Rs {chapter_via:,.0f} of Chapter VI-A deductions, "
+            f"The Form 16 claims Rs {forgone:,.0f} of Chapter VI-A deductions, "
             f"which the new regime forgoes — the old regime would cost "
             f"Rs {regime_comparison['saving_inr']:,.0f} less"
         )
 
-    lots = _collect_112a_lots(summary, warnings)
-    schedule = build_schedule_112a(lots)
-    # Schedule 112A covers only listed-equity / equity-MF LTCG, so it must tie to
-    # the 112A-eligible gains alone — not to other LTCG (property, US stock, ...).
-    if lots and schedule.balance != round(ltcg_gross["ltcg_112a"]):
-        warnings.append(
-            "Schedule 112A total does not tie to the portfolio's 112A LTCG — review the lots"
-        )
-
-    normal_income = salary + interest + dividends + stcg_net["stcg_slab"]
+    normal_income = salary + interest + dividends + foreign_dividends
     total_income = normal_income + sum(stcg_net.values()) + sum(ltcg_net.values())
-    foreign_assets = _foreign_asset_rows(inp, summary, inp.fy_label, warnings)
-    has_foreign_assets = bool(foreign_assets)
+    foreign_assets = _foreign_asset_rows(inp, summary, inp.fy_label, warnings, holdings, blockers)
+    if inp.is_huf and not (inp.verification.get("name") and inp.verification.get("pan")):
+        blockers.append("This is an HUF PAN: enter the name and own PAN of the Karta, who signs the return")
+    warnings.extend(blockers)
+    has_foreign_assets = bool(foreign_assets or holdings)
     has_foreign_income = bool(inp.foreign.dividends)
     sel = select_form(FormSelectionInput(
         residential_status=inp.residential_status,
+        is_huf=inp.is_huf,
         total_income=total_income,
         ltcg_112a=sum(a.get("gain", 0.0) for a in summary.get("ltcg", {}).get("assets", [])
                       if a.get("ltcg_exempt_eligible") and a.get("gain", 0.0) > 0),
-        stcg_111a=stcg_gross["stcg_111a"],
-        other_capital_gains=ltcg_gross["ltcg_other_12_5"] + stcg_gross["stcg_slab"],
+        stcg_111a=gains["stcg_111a"],
+        # ITR-1 has no cell for a capital loss, even one fully set off.
+        other_capital_gains=gains["ltcg_other_12_5"] + gains["stcg_slab"] + sum(losses.values()),
         has_foreign_assets=has_foreign_assets,
         has_foreign_income=has_foreign_income,
         has_carry_forward_losses=bool(cf_stcl or cf_ltcl or new_cf["stcl"] or new_cf["ltcl"]),
@@ -406,10 +518,11 @@ def assemble_draft(inp: ReturnInput, summary: dict) -> ReturnDraft:
         salary_taxable=salary,
         buckets=asdict(buckets),
         gross={
-            **stcg_gross,
-            **ltcg_gross,
-            "stcg_loss": stcg_loss,
-            "ltcg_loss": ltcg_loss,
+            **gains,
+            "stcg_loss": losses["stcg_111a"] + losses["stcg_slab"],
+            "ltcg_loss": losses["ltcg_112a"] + losses["ltcg_other_12_5"],
+            "net": net,          # signed, per bucket — Schedule CG's own figures
+            "sales": sales,
         },
         tax=asdict(tax),
         schedule_112a=asdict(schedule),
@@ -420,5 +533,7 @@ def assemble_draft(inp: ReturnInput, summary: dict) -> ReturnDraft:
         foreign_assets=foreign_assets,
         foreign_income=foreign_income,
         regime_comparison=regime_comparison,
+        foreign_holdings=holdings,
         warnings=warnings,
+        blockers=blockers,
     )

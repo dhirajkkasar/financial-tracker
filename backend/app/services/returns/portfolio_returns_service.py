@@ -8,11 +8,10 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.engine.allocation import compute_allocation, find_top_gainers
-from app.engine.lot_engine import match_lots
+from app.engine.lot_helper import LotHelper
 from app.engine.returns import compute_xirr, compute_absolute_return
 from app.middleware.error_handler import NotFoundError
 from app.repositories.unit_of_work import UnitOfWork, IUnitOfWorkFactory
-from app.services.returns.strategies.market_based import LOT_TYPES, SELL_TYPES, _Lot, _Sell
 from app.services.returns.strategies.registry import IReturnsStrategyRegistry
 
 logger = logging.getLogger(__name__)
@@ -88,34 +87,10 @@ class PortfolioReturnsService:
 
             matched_sells = []
             if hasattr(strategy, 'stcg_days'):
-                txns = uow.transactions.list_by_asset(asset_id)
-                lots_objs = []
-                sells_objs = []
-                
-                for t in sorted(txns, key=lambda x: x.date):
-                    ttype = t.type.value if hasattr(t.type, "value") else str(t.type)
-                    if ttype in LOT_TYPES and t.units:
-                        is_bonus = ttype == "BONUS"
-                        price_pu = 0.0 if is_bonus else (
-                            (abs(t.amount_inr / 100.0) / t.units if t.units else 0.0)
-                        )
-                        lots_objs.append(_Lot(
-                            lot_id=t.lot_id or str(t.id),
-                            buy_date=t.date,
-                            units=t.units,
-                            buy_price_per_unit=price_pu,
-                            buy_amount_inr=0.0 if is_bonus else abs(t.amount_inr / 100.0),
-                        ))
-                    elif ttype in SELL_TYPES and t.units:
-                        sells_objs.append(_Sell(
-                            date=t.date,
-                            units=t.units,
-                            amount_inr=abs(t.amount_inr / 100.0),
-                            lot_id=t.lot_id or str(t.id)
-                        ))
-                
-                if lots_objs and sells_objs:
-                    matched_sells = match_lots(lots_objs, sells_objs, stcg_days=strategy.stcg_days)
+                helper = LotHelper(stcg_days=strategy.stcg_days)
+                matched_sells = helper.match(
+                    *helper.build_lots_sells(uow.transactions.list_by_asset(asset_id))
+                )
 
             return {
                 "open_lots": lot_dicts,

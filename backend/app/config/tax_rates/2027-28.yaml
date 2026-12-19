@@ -124,7 +124,7 @@ income_tax:
       rate_pct: 25
       cap_pct_for_capital_gains: 15
     - income_above_inr: 50000000
-      rate_pct: 37
+      rate_pct: 25   # s.115BAC caps surcharge at 25%
       cap_pct_for_capital_gains: 15
   cess_pct: 4
   rebate_87a:

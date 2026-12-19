@@ -214,7 +214,7 @@ export default function TaxPage() {
                   </td>
                   <td className="py-3 pr-4 text-right"><GainAmt value={a.gain} fmt={formatINR} /></td>
                   <td className="py-3 pr-4 text-right text-xs text-secondary">
-                    {a.is_slab ? 'slab' : a.tax_rate_pct !== null ? `${a.tax_rate_pct}%` : '—'}
+                    {a.is_slab ? 'slab' : a.tax_rate_pct !== null ? `${Number(a.tax_rate_pct.toFixed(2))}%` : '—'}
                   </td>
                   <td className="py-3 text-right"><TaxEstimate value={a.tax_estimate} fmt={formatINR} /></td>
                 </tr>
@@ -272,7 +272,7 @@ export default function TaxPage() {
                   </td>
                   <td className="py-3 pr-4 text-right"><GainAmt value={a.gain} fmt={formatINR} /></td>
                   <td className="py-3 pr-4 text-right text-xs text-secondary">
-                    {a.is_slab ? 'slab' : a.tax_rate_pct !== null ? `${a.tax_rate_pct}%` : '—'}
+                    {a.is_slab ? 'slab' : a.tax_rate_pct !== null ? `${Number(a.tax_rate_pct.toFixed(2))}%` : '—'}
                   </td>
                   <td className="py-3 text-right"><TaxEstimate value={a.tax_estimate} fmt={formatINR} /></td>
                 </tr>
@@ -298,7 +298,7 @@ export default function TaxPage() {
           <h2 className="text-[10px] font-semibold uppercase tracking-[0.12em] text-tertiary">
             Interest Income — FY {fy}
           </h2>
-          {summary && !loadingSummary && (
+          {summary && !loadingSummary && summary.interest.slab_rate_pct != null && (
             <span className="text-xs text-tertiary">Slab rate: {summary.interest.slab_rate_pct}%</span>
           )}
         </div>

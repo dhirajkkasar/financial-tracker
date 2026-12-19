@@ -188,14 +188,27 @@ class GoldFetcher:
                     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                                 "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
                     "Accept-Language": "en-US,en;q=0.9",
-                    "Referer": "https://www.nseindia.com/get-quote/equity/SGBJUN29II",
+                    "Referer": "https://www.nseindia.com/",
                     "Accept": "application/json",
                     "Connection": "keep-alive",
                 }
-                response = httpx.get(f"https://www.nseindia.com/api/quote-equity?symbol={ticker_name}", timeout=10, headers=headers)
-                data = response.json()
-                price = data["priceInfo"]["lastPrice"]
-                return PriceResult(price_inr=price, source="NSE_SGB")
+                response = httpx.get(
+                    "https://www.nseindia.com/api/sovereign-gold-bonds",
+                    timeout=10, headers=headers,
+                    follow_redirects=True,  # NSE redirects this to nseindia.in
+                )
+                row = next(
+                    (r for r in response.json()["data"] if r.get("symbol") == ticker_name), None
+                )
+                if row is None:
+                    logger.warning("GoldFetcher: %s is not in NSE's SGB list", ticker_name)
+                    return None
+                # A bond that has not traded today has no last price.
+                for field in ("ltP", "prevClose"):
+                    text = str(row.get(field) or "").replace(",", "").strip()
+                    if text not in ("", "-") and float(text) > 0:
+                        return PriceResult(price_inr=float(text), source="NSE_SGB")
+                return None
             except Exception as e:
                 logger.warning("GoldFetcher: error fetching SGB price: %s", e)
                 return None

@@ -72,7 +72,8 @@ def test_stcg_at_slab_counts_as_normal_income():
 # ── Special rates ─────────────────────────────────────────────────────────────
 
 def test_112a_exemption_and_rate():
-    tax = compute_return_tax(IncomeBuckets(ltcg_112a=300_000), fy_label="2025-26")
+    # Salary of 4L uses up the basic exemption and is itself untaxed.
+    tax = compute_return_tax(IncomeBuckets(salary=400_000, ltcg_112a=300_000), fy_label="2025-26")
     assert tax.ltcg_112a_taxable == 175_000
     assert tax.ltcg_112a_tax_inr == 21_875
     assert tax.total_tax_inr == 22_750  # +4% cess
@@ -80,24 +81,24 @@ def test_112a_exemption_and_rate():
 
 def test_87a_does_not_offset_112a_tax():
     tax = compute_return_tax(
-        IncomeBuckets(salary=200_000, ltcg_112a=300_000), fy_label="2025-26"
+        IncomeBuckets(salary=400_000, ltcg_112a=300_000), fy_label="2025-26"
     )
     assert tax.rebate_87a_inr == 0.0
     assert tax.total_tax_inr == 22_750
 
 
 def test_rebate_offsets_only_normal_income_not_special_rates():
-    # Normal tax 50k is fully rebated (income <= 12L); the 112A tax survives.
+    # Total income 10L is within 12L: the slab tax is rebated, the 112A tax survives.
     tax = compute_return_tax(
-        IncomeBuckets(salary=1_100_000, ltcg_112a=300_000), fy_label="2025-26"
+        IncomeBuckets(salary=700_000, ltcg_112a=300_000), fy_label="2025-26"
     )
-    assert tax.rebate_87a_inr == 50_000
+    assert tax.rebate_87a_inr == 15_000
     assert tax.ltcg_112a_tax_inr == 21_875
     assert tax.total_tax_inr == 22_750
 
 
 def test_stcg_111a_rate():
-    tax = compute_return_tax(IncomeBuckets(stcg_111a=100_000), fy_label="2025-26")
+    tax = compute_return_tax(IncomeBuckets(salary=400_000, stcg_111a=100_000), fy_label="2025-26")
     assert tax.stcg_111a_tax_inr == 20_000
     assert tax.total_tax_inr == 20_800
 
@@ -115,7 +116,7 @@ def test_surcharge_10pct_on_normal_income_above_50L():
 
 def test_surcharge_on_capital_gains_capped_at_15pct():
     # Rs 2.5Cr of 12.5% LTCG: band rate is 25% but gains are capped at 15%.
-    tax = compute_return_tax(IncomeBuckets(ltcg_other_12_5=25_000_000), fy_label="2025-26")
+    tax = compute_return_tax(IncomeBuckets(salary=400_000, ltcg_other_12_5=25_000_000), fy_label="2025-26")
     assert tax.ltcg_other_tax_inr == 3_125_000
     assert tax.surcharge_inr == 468_750  # 15% of 31.25L
     assert tax.total_tax_inr == 3_737_500

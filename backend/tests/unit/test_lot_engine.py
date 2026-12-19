@@ -489,3 +489,27 @@ class TestMatchLots:
         from app.engine.lot_engine import match_lots
         matched = match_lots(lots, [sell], stcg_days=730)
         assert matched[0]["is_short_term"] is True
+
+
+def test_rows_sharing_a_lot_id_are_one_lot():
+    """Fidelity splits a vest into rows with one lot_id; no units may be lost."""
+    from types import SimpleNamespace
+
+    from app.engine.lot_helper import LotHelper
+
+    def txn(i, type_, day, units, rupees):
+        return SimpleNamespace(id=i, type=type_, date=day, units=units,
+                               amount_inr=int(rupees * 100), lot_id="vest-1")
+
+    helper = LotHelper(stcg_days=730)
+    lots, sells = helper.build_lots_sells([
+        txn(1, "VEST", date(2025, 3, 17), 61.0, -6_100),
+        txn(2, "VEST", date(2025, 3, 17), 36.0, -3_600),
+        txn(3, "VEST", date(2025, 3, 17), 7.0, -700),
+        txn(4, "SELL", date(2025, 3, 17), 36.0, 3_960),
+    ])
+    assert [(l.units, l.buy_amount_inr, l.buy_price_per_unit) for l in lots] == [(104.0, 10_400, 100)]
+    matched = helper.match(lots, sells)
+    assert sum(m["units_sold"] for m in matched) == 36
+    assert matched[0]["units_remaining"] == 68
+    assert sum(m["realised_gain_inr"] for m in matched) == 360

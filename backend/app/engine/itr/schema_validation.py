@@ -14,7 +14,10 @@ write output when :attr:`ValidationReport.ok` is false.
 """
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
+from decimal import Decimal
+from functools import lru_cache
 from typing import Any
 
 from jsonschema import Draft4Validator
@@ -56,11 +59,20 @@ class ValidationReport:
         return "\n".join(f"[{i.rule}] {i.path}: {i.message}" for i in self.issues)
 
 
+def _exact(node: Any) -> Any:
+    """Floats as decimals: in binary, 39653.026 is "not" a multiple of 0.0001."""
+    return json.loads(json.dumps(node), parse_float=Decimal)
+
+
+@lru_cache(maxsize=None)
+def _validator(ay_label: str, form: str) -> Draft4Validator:
+    return Draft4Validator(_exact(load_itr_schema(ay_label, form)))
+
+
 def validate_itr_json(doc: dict, ay_label: str, form: str = "ITR-2") -> ValidationReport:
     """Validate ``doc`` against the bundled schema + the semantic tie-out rules."""
     report = ValidationReport()
-    schema = load_itr_schema(ay_label, form)
-    for error in sorted(Draft4Validator(schema).iter_errors(doc), key=lambda e: list(e.path)):
+    for error in sorted(_validator(ay_label, form).iter_errors(_exact(doc)), key=lambda e: list(e.path)):
         report.add(
             path="/".join(str(p) for p in error.absolute_path),
             message=error.message,
@@ -165,3 +177,6 @@ def _check_schedule_fa(body: dict, report: ValidationReport) -> None:
     flag_value = (body.get("PartB_TTI") or {}).get("AssetOutIndiaFlag")
     if flag_value == "YES" and "ScheduleFA" not in body:
         report.add("PartB_TTI.AssetOutIndiaFlag", "AssetOutIndiaFlag=YES but ScheduleFA is absent")
+    if flag_value != "YES" and ("ScheduleFA" in body or "ScheduleFSI" in body):
+        report.add("PartB_TTI.AssetOutIndiaFlag",
+                   "foreign assets or income are reported but AssetOutIndiaFlag is not YES")

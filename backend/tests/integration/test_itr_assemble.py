@@ -63,6 +63,8 @@ def test_assemble_112a_above_exemption_forces_itr2(client, db):
     # 100 units bought at 500, sold at 2000 -> gain 1.5L (above the 1.25L limit).
     _seed_equity(db, m.id, buy_paise=-5_000_000, sell_paise=20_000_000)
     r = _prepared(client, m.id)
+    # Enough other income to use up the basic exemption, so the gain is taxed in full.
+    client.put(f"/itr/returns/{r['id']}/input", json={"other_income": {"other_interest": 400_000.0}})
 
     body = client.post(f"/itr/returns/{r['id']}/assemble").json()
     assert body["form"] == "ITR2"

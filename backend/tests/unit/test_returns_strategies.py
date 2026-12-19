@@ -106,12 +106,10 @@ def test_base_strategy_build_cashflows_excludes_excluded_types():
     ]
     uow = _make_uow(transactions=txns)
     flows = strategy.build_cashflows(asset, uow)
-    # SPLIT excluded — 2 flows remain
-    assert len(flows) == 2
+    # SPLIT excluded; PPF interest stays in the account, so it is not a cashflow
+    assert len(flows) == 1
     # CONTRIBUTION: amount_inr=-500000 paise → INR=-5000, cashflow=+5000 (negated)
     assert flows[0] == (date(2023, 1, 1), 5000.0)
-    # INTEREST: amount_inr=+50000 paise → INR=+500, cashflow=-500 (negated)
-    assert flows[1] == (date(2024, 1, 1), -500.0)
 
 
 def test_base_strategy_compute_lots_returns_empty_list():

@@ -103,6 +103,10 @@ class ItrService:
             except Exception as exc:  # pdfplumber raises a variety of parse errors
                 raise ValidationError(f"Could not read Form 16 PDF: {exc}") from exc
             current = self._load_input(record)
+            member = uow.members.get_by_id(record.member_id)
+            summary.warnings.extend(
+                self._form16_mismatches(summary, current.pan or member.pan, record.fy_label)
+            )
             key = (summary.employer_tan, summary.period_from, summary.period_to)
             for idx, existing in enumerate(current.salary):
                 if (existing.employer_tan, existing.period_from, existing.period_to) == key:
@@ -112,6 +116,20 @@ class ItrService:
                 current.salary.append(summary)
             uow.itr_returns.save_input(return_id, current.model_dump_json())
             return current, list(summary.warnings)
+
+    @staticmethod
+    def _form16_mismatches(summary, pan: str, fy_label: str) -> list[str]:
+        """Is this Form 16 for this person and this year?"""
+        issues = []
+        if summary.employee_pan and pan and summary.employee_pan != pan.upper():
+            issues.append("This Form 16's employee PAN is not the PAN of this return")
+        start = int(fy_label[:4])
+        if any(
+            d and not f"{start}-04-01" <= d <= f"{start + 1}-03-31"
+            for d in (summary.period_from, summary.period_to)
+        ):
+            issues.append(f"This Form 16 is not for FY {fy_label}")
+        return issues
 
     def _load_input(self, record: ItrReturn) -> ReturnInput:
         if not record.input_json:
@@ -137,8 +155,9 @@ class ItrService:
         summary = self._tax_service.get_tax_summary(
             record.fy_label, member_id=record.member_id
         )
+        holdings = self._foreign_holdings(record.member_id, record.fy_label)
         try:
-            draft = assemble_draft(inp, summary)
+            draft = assemble_draft(inp, summary, foreign_holdings=holdings)
         except ValueError as exc:
             # e.g. a foreign amount needing a TT Buy rate that is not in the table.
             raise ValidationError(f"Cannot assemble the draft: {exc}") from exc
@@ -147,6 +166,20 @@ class ItrService:
                 return_id, json.dumps(draft.to_json_dict()), form_type=draft.form
             )
         return draft
+
+    def _foreign_holdings(self, member_id: int, fy_label: str) -> list[dict]:
+        """Foreign shares held in the Schedule FA window, sold or not."""
+        from app.engine.itr.foreign_holdings import FOREIGN_ASSET_TYPES, detect_foreign_holding
+
+        with self._uow_factory() as uow:
+            found = [
+                detect_foreign_holding(
+                    a.id, a.name, a.identifier, uow.transactions.list_by_asset(a.id), fy_label
+                )
+                for a in uow.assets.list(active=None, member_ids=[member_id])
+                if a.asset_type.value in FOREIGN_ASSET_TYPES
+            ]
+        return [h for h in found if h]
 
     def get_available_fys(self) -> list[str]:
         """Sorted FY labels that have a tax-rules config file."""

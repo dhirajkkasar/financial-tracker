@@ -73,7 +73,7 @@ def build_schedule_fsi(
         zero = {"IncFrmOutsideInd": 0, "TaxPaidOutsideInd": 0,
                 "TaxPayableinInd": 0, "TaxReliefinInd": 0}
         details.append({
-            "CountryName": canonical_country_name(row.country),
+            "CountryName": canonical_country_name(row.country, ay_label=ay_label),
             "CountryCodeExcludingIndia": country_code(row.country, ay_label=ay_label),
             "TaxIdentificationNo": row.tin or "NA",
             "IncFromSal": dict(zero),
@@ -104,7 +104,7 @@ def build_schedule_tr1(
             continue
         section = _validate_section(row.relief_section)
         details.append({
-            "CountryName": canonical_country_name(row.country),
+            "CountryName": canonical_country_name(row.country, ay_label=ay_label),
             "CountryCodeExcludingIndia": country_code(row.country, ay_label=ay_label),
             "TaxIdentificationNo": row.tin or "NA",
             "TaxPaidOutsideIndia": _r(row.tax_paid_abroad),

@@ -50,8 +50,14 @@ class LotHelper:
         self.stcg_days = stcg_days
 
     def build_lots_sells(self, txns) -> tuple[list[_Lot], list[_Sell]]:
-        """Build sorted _Lot and _Sell lists from transaction records."""
+        """Build sorted _Lot and _Sell lists from transaction records.
+
+        Rows sharing a ``lot_id`` are one lot: Fidelity's id is derived from ticker,
+        acquisition date and cost per share, and it splits a vest across rows. Matching
+        is keyed by lot_id, so leaving them apart would drop units.
+        """
         lots: list[_Lot] = []
+        by_id: dict[str, _Lot] = {}
         sells: list[_Sell] = []
         for t in sorted(txns, key=lambda x: x.date):
             ttype = t.type.value if hasattr(t.type, "value") else str(t.type)
@@ -60,13 +66,22 @@ class LotHelper:
                 price_pu = 0.0 if is_bonus else (
                     abs(t.amount_inr / 100.0) / t.units if t.units else 0.0
                 )
-                lots.append(_Lot(
+                amount = 0.0 if is_bonus else abs(t.amount_inr / 100.0)
+                same = by_id.get(t.lot_id) if t.lot_id else None
+                if same is not None:
+                    same.units += t.units
+                    same.buy_amount_inr += amount
+                    same.buy_price_per_unit = same.buy_amount_inr / same.units
+                    continue
+                lot = _Lot(
                     lot_id=t.lot_id or str(t.id),
                     buy_date=t.date,
                     units=t.units,
                     buy_price_per_unit=price_pu,
-                    buy_amount_inr=0.0 if is_bonus else abs(t.amount_inr / 100.0),
-                ))
+                    buy_amount_inr=amount,
+                )
+                by_id[lot.lot_id] = lot
+                lots.append(lot)
             elif ttype in SELL_TYPES and t.units:
                 sells.append(_Sell(
                     date=t.date,

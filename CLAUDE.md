@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 # Financial Portfolio Tracker — Claude Context
 
 ## Project Overview
-Personal, local-first, single-user investment portfolio tracker.
+Personal, local-first portfolio tracker for one household (multiple PAN-identified members — see Members).
 - **Backend:** Python 3.11+ FastAPI + SQLAlchemy + Alembic (`backend/`)
 - **Frontend:** Next.js App Router + Recharts + axios (`frontend/`)
 - **DB:** SQLite locally → PostgreSQL in cloud (one `DATABASE_URL` env var switches)
@@ -21,8 +21,13 @@ cd backend
 # Install dependencies (uses uv lockfile — recommended)
 uv sync --all-extras
 
-# Run dev server (on startup: seeds interest rates, auto-matures past-due FDs, backfills missing EPF monthly contributions)
+# Run dev server. Startup (lifespan in main.py): seeds interest rates, auto-matures past-due
+# FDs/RDs. EPF backfill only when EPF_AUTOFILL_ON_STARTUP=1. Price refresh is on-demand only.
+# Each step is wrapped in try/except — a failure logs a warning and the server still boots.
 uvicorn app.main:app --reload
+
+# Migrations (not run on startup)
+uv run alembic upgrade head
 ```
 
 ### CLI (requires server running at localhost:8000)
@@ -44,9 +49,24 @@ fintrack import epf <file> --pan ABCDE1234F
 fintrack import cas <file> --pan ABCDE1234F
 fintrack import nps <file> --pan ABCDE1234F
 fintrack import zerodha <file> --pan ABCDE1234F
-fintrack import fidelity-rsu <file> --pan ABCDE1234F   # RSU holding CSV
-fintrack import fidelity-sale <file> --pan ABCDE1234F  # tax-lot sale PDF
+
+# US brokers: both prompt for monthly USD/INR rates unless --exchange-rates is given
+fintrack import fidelity-lots --open <open_lots.csv> --closed <closed_lots.csv> --ticker AMZN --pan ABCDE1234F
+fintrack import ibkr <flex_trades.csv> --pan ABCDE1234F
+#   --exchange-rates '{"2025-03": 86.5}' --yes   # non-interactive (scripts)
+
+# ITR preparation (per PAN, per FY)
+fintrack itr prepare --pan ABCDE1234F --fy 2025-26
+fintrack itr form16 --pan ABCDE1234F --fy 2025-26 --file <form16.pdf>
+fintrack itr assemble --pan ABCDE1234F --fy 2025-26   # returns the draft (buckets, regime comparison)
+fintrack itr generate --pan ABCDE1234F --fy 2025-26   # build + validate the AY JSON
+fintrack itr download --pan ABCDE1234F --fy 2025-26 --out itr.json
+
+fintrack fetch-corp-actions          # NSE bonus/split/dividend
+fintrack refresh-prices
+fintrack snapshot
 ```
+Full command surface: `fintrack --help` (and `fintrack <cmd> --help`) — `build_parser()` in `cli.py` is the source of truth.
 
 ### Backend (tests)
 ```bash
@@ -61,13 +81,15 @@ uv run pytest tests/unit/test_fd_engine.py
 # Run a single test by name
 uv run pytest tests/unit/test_fd_engine.py::test_function_name -v
 
-# Run with coverage report
-uv run pytest --cov=app --cov-report=term-missing
-
 # Run only unit or integration tests
 uv run pytest tests/unit/
 uv run pytest tests/integration/
+
+# Smoke tests (real PDFs/CSVs in tests/fixtures, real network) — excluded by default
+uv run pytest -m smoke
 ```
+- Coverage is **on by default** (`addopts` in `pyproject.toml`); pass `--no-cov` for a fast single-test loop
+- `addopts` also sets `-m 'not smoke'`; `tests/smoke/` skips itself when the private fixture files are absent
 
 ### Frontend
 ```bash
@@ -80,40 +102,26 @@ npm run lint      # ESLint
 ```
 
 ### Docker (production / single-container)
-```bash
-# Build image (frontend compiled into backend static files; served from same origin)
-docker build -t financial-tracker .
-
-# Run (SQLite — mount a volume to persist the DB)
-docker run -p 8080:8080 \
-  -v $(pwd)/data:/app/data \
-  -e DATABASE_URL=sqlite:///./data/portfolio.db \
-  -e API_TOKEN=changeme \
-  financial-tracker
-
-# Run migrations before first start (or after upgrades)
-docker run --rm \
-  -v $(pwd)/data:/app/data \
-  -e DATABASE_URL=sqlite:///./data/portfolio.db \
-  financial-tracker \
-  alembic upgrade head
-```
-- In Docker: frontend is served as static files by FastAPI from `/frontend_static`; no separate frontend server
-- `NEXT_PUBLIC_API_URL` is baked in at build time as `/api` (relative path, same origin) — override with `--build-arg NEXT_PUBLIC_API_URL=...`
+Commands are in `README.md`. The non-obvious parts:
+- One container: the frontend is compiled to static files and served by FastAPI from `/frontend_static` — no separate frontend server, same origin
+- `NEXT_PUBLIC_API_URL` is baked in **at build time** as `/api` (relative) — changing it needs a rebuild with `--build-arg`, not an env var at run time
+- Migrations do not run on start; `alembic upgrade head` is a separate `docker run`
 
 ### Environment Variables
-- **Backend** (`backend/.env`): Always check database url in .env file before querying database directly
+- **Backend** (`backend/.env`): always read `DATABASE_URL` from here before querying the DB directly — several stray `.db` files sit in the repo and backend dir, so guessing picks the wrong one
 - **Frontend** (`frontend/.env.local`): `NEXT_PUBLIC_API_URL=http://localhost:8000`
+- Everything the code reads: `DATABASE_URL`, `API_TOKEN`, `CORS_ORIGINS`, `EPF_AUTOFILL_ON_STARTUP`, `GOOGLE_CLIENT_ID`/`_SECRET`, and `PORTFOLIO_API` (CLI target, default `localhost:8000`)
+- `API_TOKEN` unset or left as `changeme` = **auth disabled** (dev mode), logged as a warning on each request
 
-## Authoritative Docs (in repo root)
+## Authoritative Docs
 | File | Authority |
 |---|---|
-| `requirements.md` (v0.3) | Schema, asset types, tax rules, UI tab structure |
-| `api-routes.md` | API contract — backend + frontend must match exactly |
-| `data_model.md` | Idempotency strategy, data shapes |
-| `tech_decisions.md` | Monorepo layout, design principles |
-| `execution_plan.md` | Phase status, architecture decisions, what's done/pending |
-| `ui.md` | Component-level layout only (NOT tab structure — use requirements.md) |
+| `CONTEXT.md` | Domain glossary — the vocabulary for assets, imports, ITR. Implementation details never go here |
+| `docs/taxation_rules.md` | Indian capital-gains rules the tax module encodes (source for `config/tax_rates/*.yaml`) |
+| `docs/superpowers/specs/` | Per-feature design docs (`YYYY-MM-DD-<feature>-design.md`) |
+| `docs/superpowers/plans/` | Per-feature implementation plans, including phase status |
+| `README.md` | Setup, statement-download steps per provider, full CLI reference |
+| `http://localhost:8000/docs` | Live API contract (FastAPI OpenAPI) — the only authority on routes |
 
 ---
 
@@ -122,7 +130,8 @@ docker run --rm \
 ### CLI (`cli.py`)
 - Thin HTTP client over the REST API — all logic lives in services, not the CLI
 - Server must be running (`uvicorn app.main:app --reload`) before any CLI command
-- Covers: imports (PPF/EPF/CAS/NPS/Zerodha/Fidelity), price refresh, snapshot, backup, goal management
+- Covers: imports (PPF/EPF/CAS/NPS/Zerodha/Fidelity/IBKR), manual asset + txn entry, ITR preparation,
+  price refresh, corp actions, snapshot, backup, goal management
 - Never add business logic to `cli.py`; add an API endpoint and call it from the CLI
 
 ### Monetary Amounts
@@ -139,6 +148,9 @@ Use native IDs from source systems where available; fall back to SHA-256 hash:
 | Zerodha tradebook CSV | Native `trade_id` from file |
 | NSDL NPS CSV | Native transaction reference number |
 | CAS PDF (CAMS/KFintech) | Check for reference number in PDF text first; fall back to `SHA256(folio + isin + date + units + type + amount_paise)` |
+| IBKR Flex Trades CSV | Native `ibkr_<TradeID>`; `SHA256(row)[:16]` only when TradeID is absent |
+| Fidelity open lots CSV | `SHA256(prefix + ticker + acq_date + quantity + …)` — **includes quantity** (snapshot-replace; see US Stock Lot Matching) |
+| Fidelity closed lots CSV | `SHA256(prefix + ticker + acq_date + sale_date + quantity)` |
 | Manual entry (FD, PPF, EPF, Gold, Real Estate) | `SHA256(asset_id + date + amount_paise + type + user_ref_if_any)` |
 
 Hash must be **stable across re-imports** — never include internal DB IDs in the hash.
@@ -157,30 +169,48 @@ Hash must be **stable across re-imports** — never include internal DB IDs in t
 `STOCK_IN`, `STOCK_US`, `MF`, `FD`, `RD`, `PPF`, `EPF`, `NPS`, `GOLD`, `SGB`, `REAL_ESTATE`, `RSU`
 
 ### Transaction Types
-`BUY`, `SELL`, `SIP`, `REDEMPTION`, `DIVIDEND`, `INTEREST`, `CONTRIBUTION`, `WITHDRAWAL`, `SWITCH_IN`, `SWITCH_OUT`, `BONUS`, `SPLIT`, `VEST`, `TRANSFER`
+`BUY`, `SELL`, `SIP`, `REDEMPTION`, `DIVIDEND`, `INTEREST`, `CONTRIBUTION`, `WITHDRAWAL`, `SWITCH_IN`, `SWITCH_OUT`, `BONUS`, `SPLIT`, `VEST`, `TRANSFER`, `BILLING`
 
 - `SPLIT` → excluded from XIRR calculations
+- `BILLING` → NPS account/fund-management fees. Excluded from XIRR (`engine/returns.py`): an internal fee drag, not an investor cashflow
 - `VEST` → RSU vesting event (treated as `STOCK_US`); perquisite tax noted in `notes` field
 - `TRANSFER` → EPF withdrawal/transfer out (Claim: Against PARA 57(1)); positive amount (inflow)
 
 ### RSUs
-- Asset type: `STOCK_US`
-- Transaction type: `VEST` (distinct from `BUY` to preserve vesting history)
-- Perquisite tax at vest (income tax on FMV) tracked in `notes` field only — no separate tax module
+`RSU` exists in the `AssetType` enum **and has its own returns + tax strategies, but nothing
+creates assets with it** — resolve this contradiction in favour of the writers:
+- Both `fintrack add rsu` and the Fidelity importers create the asset as **`STOCK_US`**
+- Transaction type `VEST` (distinct from `BUY`) is what preserves vesting history
+- So `RSUStrategy` / `RSUTaxGainsStrategy` are reachable only for a hand-made `RSU` asset.
+  Treat `STOCK_US` + `VEST` as the live path and don't assume RSU holdings route through them
+- Perquisite tax at vest (income tax on FMV) lives in the `notes` field only — no tax module for it
 
 ### US Stock Lot Matching (Fidelity)
-Fidelity sale PDFs carry per-row `acquisition_date`, enabling specific-lot tax accounting.
+Fidelity lot CSVs carry a per-row `acquisition_date`, enabling specific-lot tax accounting
+instead of FIFO. Two importers in `importers/fidelity_lots_importer.py`:
 
-**Pipeline (runs at import commit time):**
-1. `FidelityPDFImporter` emits `SELL`-only `ParsedTransaction` with `acquisition_date` set; no BUY emitted
-2. `FidelityPreCommitProcessor` (`post_processors/fidelity.py`) runs inside `ImportOrchestrator.commit()` before the DB write loop:
-   - Queries existing `BUY`/`VEST` txns for the asset on `acquisition_date` (FIFO among same-date lots)
-   - Splits each SELL into partial-SELLs pinned to specific `lot_id`s
-   - **Sell-to-cover** (acquisition_date == date_sold): synthetic `BUY + SELL` pair on same date
-   - **Orphaned sale** (no matching lots and dates differ): synthetic `BUY + SELL` pair
-3. `match_lots()` in `engine/lot_engine.py`: if `sell.lot_id` found → specific-lot; otherwise FIFO fallback with warning log
+| Importer | Source | Emits |
+|---|---|---|
+| `FidelityOpenLotsImporter` | `fidelity_open` | one BUY per surviving lot (a **holdings snapshot**, not history) |
+| `FidelityClosedLotsImporter` | `fidelity_closed` | the BUY + SELL pair for each closed lot |
 
-**Key invariant:** `FidelityPDFImporter.txn_id` = `SHA-256(ticker|date_sold|date_acquired|quantity)` — stable across re-imports.
+**`fidelity_open` is snapshot-replace, not append** — the distinguishing behaviour of this
+importer. `txn_id` deliberately **includes quantity** (`SHA-256(prefix|ticker|acq_date|qty|…)`),
+so a part-sold lot hashes differently on the next export. `ImportOrchestrator.commit()`
+therefore prunes previously imported `fidelity_open_*` rows for that ticker which are absent
+from the new snapshot. Re-importing an unchanged export is still a 0-row no-op.
+
+**Lot matching:** `match_lots()` in `engine/lot_engine.py` uses `sell.lot_id` for a specific-lot
+match when set and found; otherwise it falls back to FIFO with a warning log.
+
+### IBKR Import
+`IBKRTradesImporter` reads the Activity Flex Query **Trades** CSV — the only supported IBKR
+report. Scope and conventions are in `CONTEXT.md`; the constraints that bite:
+- Only `ExchTrade` rows on `STK` assets. Everything else is skipped with a warning
+- The broker's own `FXRateToBase` column is **ignored** — conversion uses the user-supplied
+  monthly USD/INR map, same as Fidelity. A month without a rate blocks preview
+- `Buy/Sell` decides direction; the Quantity sign is only a fallback
+- Out of scope in v1: dividends, withholding tax, options, grants, non-USD `CurrencyPrimary`
 
 ### Returns Engine — Asset Type Routing
 Returns are computed via the **strategy pattern** (`services/returns/strategies/`). Each asset type has a leaf strategy class. The routing table below reflects the strategy hierarchy:
@@ -188,7 +218,9 @@ Returns are computed via the **strategy pattern** (`services/returns/strategies/
 ```
 MARKET_BASED  = STOCK_IN, STOCK_US, MF, RSU, GOLD, SGB, NPS
                 → current_value = total_units × price_cache NAV
-                → stcg_days declared as ClassVar on each strategy; passed to lot_engine
+                → stcg_days: ClassVar on the strategy, passed to lot_engine. MFStrategy
+                  resolves it per-lot from config/tax_rates/{FY}.yaml (specified debt MFs
+                  bought on/after 2023-04-01 are deemed short-term regardless of holding)
 FD_BASED      = FD, RD
                 → current_value = formula (compound interest)
 EPF_BASED     = EPF
@@ -214,10 +246,10 @@ AssetReturnsStrategy (ABC, template method)
 │   ├── StockINStrategy          stcg_days=365
 │   ├── StockUSStrategy          stcg_days=730; override get_invested_value (USD→INR at vest)
 │   ├── RSUStrategy              stcg_days=730; override build_cashflows (VEST unit calc)
-│   ├── MFStrategy               stcg_days=365
+│   ├── MFStrategy               stcg_days=365; per-lot override from the FY tax config (see below)
 │   ├── NPSStrategy              stcg_days=365
-│   ├── GoldStrategy             stcg_days=1095
-│   └── SGBStrategy              stcg_days=1095; maturity tax-free check
+│   ├── GoldStrategy             stcg_days=730
+│   └── SGBStrategy              stcg_days=365; maturity tax-free check
 └── ValuationBasedStrategy       get_current_value = latest Valuation entry
     ├── PPFStrategy
     ├── RealEstateStrategy
@@ -226,11 +258,12 @@ AssetReturnsStrategy (ABC, template method)
     └── EPFStrategy              override both invested and current_value
 ```
 
-Adding a new asset type: create a 3-line leaf class in `services/returns/strategies/asset_types/` with `@register_strategy(AssetType.NEW)`.
-
-### NPS Price Feed (npsnav.in)
-- **Source:** `https://npsnav.in/api`
-- **Bulk scheme resolution (once per `refresh_all`):**
+**Adding a new asset type** — two edits, and the second is easy to miss:
+1. A 3-line leaf class in `services/returns/strategies/asset_types/` with `@register_strategy("NEW")`
+   (the decorator takes the asset-type **string**, not the enum member)
+2. An explicit `import` line for that module in `registry.py` — the package `__init__.py` files are
+   empty, so `DefaultReturnsStrategyRegistry` imports every leaf by hand (lazily, on first `get()`).
+   Skip this and the decorator never runs and the type resolves to no strategy
 
 ### GoalAllocation Rules
 - `allocation_pct` is set explicitly per `(asset, goal)` pair
@@ -238,14 +271,31 @@ Adding a new asset type: create a 3-line leaf class in `services/returns/strateg
 - Must be a **whole number and a multiple of 10** (10, 20, 30 ... 100)
 
 ### Tax Module
-- **Rates are config-driven:** `config/tax_rates/2024-25.yaml`, `config/tax_rates/2025-26.yaml`
+- **Rates are config-driven:** one `config/tax_rates/{FY}.yaml` per FY (2024-25 … 2027-28 bundled).
+  Adding an FY = drop a file in; zero code changes. `docs/taxation_rules.md` is the source for its contents.
+  - Each asset type carries `stcg_rate_pct` / `ltcg_rate_pct` (`null` = slab), `stcg_days`,
+    `ltcg_exemption_inr`, `ltcg_exempt_eligible`
+  - `overrides:` is an **ordered list** — every matching override merges top-to-bottom, so a
+    later entry wins on the keys it restates (how date-gated rules like the 2023 debt-MF
+    change and the Budget-2026 SGB rule are expressed without branching in code)
 - **API endpoints:** `GET /api/tax/summary?fy=2024-25`, `GET /api/tax/unrealised`, `GET /api/tax/harvest-opportunities`
-- **Slab rate:** injected via `SLAB_RATE` env var (default 30%); read in `dependencies.py` → `TaxService`
+- **Slab rate is derived, not configured.** `TaxService` reads the member's
+  `member_tax_profile.total_income_inr` for that FY and runs it through the real slab engine
+  (`engine/income_tax.py`) for surcharge, cess and 87A. **No profile → `DEFAULT_TOTAL_INCOME_INR`
+  (₹2.5 cr, i.e. the top slab)**, so an unprofiled member's tax reads conservatively high rather
+  than zero
 - **Response shape:** `GET /api/tax/summary` returns `entries` grouped by `asset_class` (EQUITY/DEBT/GOLD/REAL_ESTATE), each with `asset_breakdown[]` per asset and `slab_rate_pct` label
-- **Strategy hierarchy** (`services/tax/strategies/`): mirrors returns strategies — `TaxGainsStrategy` ABC, `FifoTaxGainsStrategy` base, leaf classes registered via `@register_tax_strategy`
-  - Adding a new asset type: create a 3-line leaf in `services/tax/strategies/` with `@register_tax_strategy(("TYPE", "*"))`
-  - Auto-import in `services/tax/strategies/__init__.py` populates registry on startup
-  - Skipped types (no capital gains): `EPF`, `PPF`, `NPS`, `SGB`, `RSU`
+- **Strategy hierarchy** (`services/tax/strategies/`): mirrors returns strategies — `TaxGainsStrategy`
+  ABC, `FifoTaxGainsStrategy` base, keyed by `(asset_type, asset_class)` with `"*"` as the class wildcard
+  - **Unlike returns strategies, these are wired by hand in `dependencies.py`**, via
+    `register_tax_strategy_instance(key, instance)` — every strategy takes an injected rate
+    resolver, so the `@register_tax_strategy` decorator cannot construct one. STOCK_IN /
+    STOCK_US / MF / GOLD all share a single `FifoTaxGainsStrategy` instance; FD and RD share
+    `AccruedInterestTaxGainsStrategy`
+  - Adding a new asset type: leaf class only if its rules depart from FIFO, then a
+    `register_tax_strategy_instance` line in `dependencies.py`
+  - Only `PPF` is skipped outright (`SKIPPED_ASSET_TYPES` in `tax_service.py`). EPF, NPS, SGB and
+    RSU each have a leaf strategy encoding their exemption rules
 
 ### ITR Preparation (`api/itr.py`, `engine/itr/`)
 A local, **offline** ITR builder: it produces the AY-specific JSON that the official
@@ -281,13 +331,11 @@ handoff point.
 ### Price Fetchers (`services/price_feed.py`)
 Self-registering via `@register_fetcher` decorator. `staleness_threshold` is a `ClassVar` on each fetcher — no per-type hardcoding in the service.
 
-| Asset | Fetcher class | `staleness_threshold` |
-|---|---|---|
-| MF NAV | `MFAPIFetcher` | 1 day |
-| NPS NAV | `NPSNavFetcher` | 1 day |
-| NSE/BSE stocks | `YFinanceStockFetcher` | 6 hours |
-| US stocks + forex | `YFinanceStockFetcher` | 6 hours |
-| Gold | `YFinanceStockFetcher` | 6 hours |
+| Fetcher class | `asset_types` | `staleness_threshold` | Source |
+|---|---|---|---|
+| `MFAPIFetcher` | `MF` | 1 day | mfapi.in |
+| `NPSNavFetcher` | `NPS` | 1 day | npsnav.in (scheme resolved by name) |
+| `YFinanceFetcher` | `STOCK_IN`, `STOCK_US`, `RSU`, `GOLD`, `SGB` | 6 hours | yfinance (+ forex) |
 
 Adding a new price source: create a new `@register_fetcher` class with `asset_types` and `staleness_threshold` ClassVars. No edits to existing files.
 
@@ -310,13 +358,16 @@ services/
       market_based.py        → MarketBasedStrategy (units × price NAV, FIFO lots)
       valuation_based.py     → ValuationBasedStrategy (latest Valuation entry)
       asset_types/           → One 3-line leaf class per asset type (@register_strategy)
+                               __init__.py is EMPTY — registry.py imports each leaf explicitly
       registry.py            → DefaultReturnsStrategyRegistry; IReturnsStrategyRegistry protocol
+                               Holds the hand-maintained import list that populates the registry
     returns_service.py       → Thin wrapper: single asset via strategy registry
     portfolio_returns_service.py → Portfolio-level aggregations (breakdown, allocation, gainers, overview, lots)
   imports/
     orchestrator.py    → ImportOrchestrator: unified preview/commit flow (handles PPF/EPF valuations)
                          Calls importer.validate() for post-parse validation
                          Runs post-processors; fires ImportCompletedEvent
+                         Snapshot sources (fidelity_open): prunes stale lots after the write loop
     deduplicator.py    → InMemoryDeduplicator / DBDeduplicator (pure, injectable)
     preview_store.py   → TTL store for pending previews
     post_processors/
@@ -325,13 +376,15 @@ services/
       mf.py            → persists CAS snapshots
       ppf.py           → creates valuation from PPF CSV import
       epf.py           → ensures EPF asset always is_active=True
-      fidelity.py      → FidelityPreCommitProcessor: resolves SELL lot_ids from acquisition_date before DB write
   tax/
     strategies/
       base.py         → AssetTaxGainsResult dataclass, TaxGainsStrategy ABC, TaxStrategyRegistry
       fifo_base.py    → FifoTaxGainsStrategy (FIFO lot matching, ST/LT classification, tax computation)
-      __init__.py     → auto-imports all strategy modules to trigger @register_tax_strategy
-      indian_equity.py, foreign_equity.py, gold.py, debt_mf.py, accrued_interest.py, real_estate.py
+                        — the default; plain FIFO types need no leaf of their own
+      __init__.py     → imports accrued_interest + real_estate only; the rest are imported
+                        by dependencies.py, which does the actual registration
+      epf.py, nps.py, sgb.py, rsu.py, real_estate.py, accrued_interest.py
+                      → leaves only for types whose rules depart from FIFO
   event_bus.py              → SyncEventBus + IEventBus protocol + ImportCompletedEvent
   price_feed.py             → BasePriceFetcher ABC + @register_fetcher; staleness on class
   tax_service.py            → uses IUnitOfWorkFactory + TaxStrategyRegistry; dispatches by (asset_type, asset_class)
@@ -349,6 +402,9 @@ repositories/
   unit_of_work.py     → UnitOfWork context manager; exposes all repos as attributes
                         On success: commits. On exception: rolls back. Repos have NO db.commit().
   *.py                → All DB queries here. No db.commit() calls — UoW commits.
+                        ITR-specific: itr_return_repo (one row per member+AY),
+                        member_tax_profile_repo, tax_loss_carryforward_repo (per-year
+                        unabsorbed losses, set off in later years)
 
 importers/
   base.py             → BaseImporter ABC + ValidationResult dataclass
@@ -358,9 +414,11 @@ importers/
   registry.py         → @register_importer decorator + ImporterRegistry
   pipeline.py         → ImportPipeline: parse → validate → deduplicate
   helpers/
-    exchange_rate_validation_helper.py → Fidelity exchange_rates JSON validation
+    exchange_rate_validation_helper.py → monthly USD/INR map validation (Fidelity + IBKR)
   *_importer.py       → Concrete importers; each decorated with @register_importer
-                        Fidelity importers override validate() for exchange_rates checking
+                        cas / epf_pdf / ppf_csv / nps_csv / zerodha / fidelity_lots / ibkr_csv
+                        Fidelity + IBKR override validate() to demand a rate for every month
+                        present in the file — a missing month blocks preview
 
 engine/
   lot_engine.py       → stcg_days accepted as parameter (not hardcoded per asset type)
@@ -389,13 +447,14 @@ schemas/
     tax.py            → TaxSummaryResponse, HarvestOpportunityEntry, UnrealisedGainEntry
     imports.py        → ImportPreviewResponse, ImportCommitResponse, ParsedTransactionPreview
     prices.py         → PriceRefreshResponse, AssetPriceEntry
-  requests/           → (existing, unchanged)
+  *.py                → Request models + older response models, one module per resource
+                        (asset, transaction, goal, member, itr, …) — no requests/ subdir
 
 config/
   tax_rates/
-    2024-25.yaml      → per-asset-type STCG/LTCG rates and flags
+    {FY}.yaml         → per-asset-type STCG/LTCG rates, stcg_days, ordered `overrides:` list
                         + income_tax.{,old_regime} slab/rebate/cess blocks
-    2025-26.yaml      → add new FY = drop file here, zero code changes
+                        2024-25 … 2027-28 bundled; add an FY = drop a file here
   itr_schemas/
     AY2026-27/        → official ITD JSON schemas, pinned (ITR-1 V1.1, ITR-2 V1.2)
   fx/
@@ -442,6 +501,25 @@ hooks/              → All data fetching — never raw axios in components
 lib/api.ts          → Fully typed API client; all calls go through here
 lib/formatters.ts   → formatINR, formatPct, formatXIRR (handles null → '—'); never format inline in JSX
 constants/index.ts  → Asset type labels, colors, thresholds, NAV_TABS — no magic strings in components
+types/index.ts      → Shared API response types
+context/            → App-wide React contexts: MemberContext (selected members, localStorage),
+                      PrivateModeContext (masks amounts), DarkModeContext
+app/                → App Router pages, one route per portfolio tab (no src/ dir)
 ```
+- No typecheck script — `npm run build` is the type gate (and `npm run lint`)
 ---
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live as local markdown files under `.scratch/<feature-slug>/`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default five canonical roles (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`), recorded via a `Status:` line in each issue file. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `CONTEXT.md` at the repo root (no `docs/adr/` yet). See `docs/agents/domain.md`.
 

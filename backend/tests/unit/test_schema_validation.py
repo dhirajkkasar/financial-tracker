@@ -18,13 +18,13 @@ def _valid_doc() -> dict:
     )]
     schedule = build_schedule_112a(lots)
     buckets = IncomeBuckets(
-        salary=1_000_000.0, other_interest=10_000.0, dividends=5_000.0,
+        salary=925_000.0, other_interest=10_000.0, dividends=5_000.0,
         stcg_111a=50_000.0, ltcg_112a=float(schedule.balance),
     )
     tax = compute_return_tax(buckets, "2025-26")
     draft = ReturnDraft(
         member_id=1, fy_label="2025-26", ay_label="2026-27", form="ITR2",
-        form_reasons=[], salary_taxable=1_000_000.0,
+        form_reasons=[], salary_taxable=925_000.0,
         buckets=asdict(buckets),
         gross={
             "stcg_111a": 50_000.0, "stcg_slab": 0.0, "ltcg_112a": float(schedule.balance),

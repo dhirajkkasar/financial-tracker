@@ -292,6 +292,8 @@ class Itr2Builder(ItrBuilder):
             os_sched["DividendIncUs115BBDA"] = {"DateRange": dict(draft.dividend_periods)}
 
         balance = _r(total_interest + dividends)
+        other["DividendOthThan22e"] = _r(dividends)
+        other["GrossIncChrgblTaxAtAppRate"] = balance
         other["BalanceNoRaceHorse"] = balance
         os_sched["TotOthSrcNoRaceHorse"] = balance
         os_sched["IncChargeable"] = balance

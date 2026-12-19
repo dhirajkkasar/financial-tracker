@@ -58,6 +58,8 @@ fintrack import ibkr <flex_trades.csv> --pan ABCDE1234F
 # ITR preparation (per PAN, per FY)
 fintrack itr prepare --pan ABCDE1234F --fy 2025-26
 fintrack itr form16 --pan ABCDE1234F --fy 2025-26 --file <form16.pdf>
+fintrack itr import-filed --pan ABCDE1234F --file <filed.json>   # seeds later years
+fintrack itr check --pan ABCDE1234F --fy 2025-26      # what is still missing
 fintrack itr assemble --pan ABCDE1234F --fy 2025-26   # returns the draft (buckets, regime comparison)
 fintrack itr generate --pan ABCDE1234F --fy 2025-26   # build + validate the AY JSON
 fintrack itr download --pan ABCDE1234F --fy 2025-26 --out itr.json
@@ -110,7 +112,7 @@ Commands are in `README.md`. The non-obvious parts:
 ### Environment Variables
 - **Backend** (`backend/.env`): always read `DATABASE_URL` from here before querying the DB directly — several stray `.db` files sit in the repo and backend dir, so guessing picks the wrong one
 - **Frontend** (`frontend/.env.local`): `NEXT_PUBLIC_API_URL=http://localhost:8000`
-- Everything the code reads: `DATABASE_URL`, `API_TOKEN`, `CORS_ORIGINS`, `EPF_AUTOFILL_ON_STARTUP`, `GOOGLE_CLIENT_ID`/`_SECRET`, and `PORTFOLIO_API` (CLI target, default `localhost:8000`)
+- Everything the code reads: `DATABASE_URL`, `API_TOKEN`, `CORS_ORIGINS`, `EPF_AUTOFILL_ON_STARTUP`, `ITR_ARCHIVE_DIR` (also keep generated/filed ITR JSONs as files; unset = off), `GOOGLE_CLIENT_ID`/`_SECRET`, and `PORTFOLIO_API` (CLI target, default `localhost:8000`)
 - `API_TOKEN` unset or left as `changeme` = **auth disabled** (dev mode), logged as a warning on each request
 
 ## Authoritative Docs
@@ -319,12 +321,19 @@ handoff point.
   for.
 - **Two regimes, one comparison.** `tax_compute.compute_return_tax(..., regime=)` and
   `compare_regimes(...)` compute both sides from the same buckets; the draft exposes
-  `regime_comparison` (`new`/`old`/`better`/`saving_inr`). Chapter VI-A claims (from the
-  Form 16 input document) apply to the **old regime only**; each regime caps the offered
+  `regime_comparison` (`new`/`old`/`better`/`saving_inr`). Chapter VI-A claims (Form 16, or typed on
+  `/itr`) apply to the old regime, plus the few in `new_regime_chapter_via` to the new one; each regime caps the offered
   foreign tax credit at its own liability.
-- **Explicit non-goals:** 234A/B/C interest and 234F fees stay 0 (the utility recomputes
-  them); per-section Chapter VI-A caps are not modelled (a partially-allowable claim is
-  refused, not silently trimmed).
+- **Each regime has its own salary and deductions.** `engine/itr/salary.py` (standard deduction,
+  professional tax, s.10 exemptions) and `engine/itr/deductions.py` (Chapter VI-A limits from
+  `chapter_via_limits` in the FY YAML) feed both the tax and the forms. Never re-derive them in a builder.
+- **Portfolio facts** (`services/itr_portfolio.py`): dividend dates, vests, holdings at cost for
+  Schedule AL. Schedule AL is required above `schedule_al_above_inr` and must be confirmed each year.
+- **Readiness** (`GET /api/itr/returns/{id}/readiness`) is advice only; it saves nothing and blocks nothing.
+- **Acceptance:** `tests/filed_return.py` rebuilds an ITR-2 from its own facts. It runs on a made-up
+  return in the normal suite and on the private filed JSONs with `-m smoke`.
+- **Explicit non-goals:** 234A/B/C interest and 234F fees stay 0 (the utility recomputes them);
+  80G/80E/80DD-style detail schedules are added in the utility after import.
 - **Frontend:** `/itr` page (PAN masked, FY select, Form 16 upload, regime comparison,
   validate + generate + download).
 

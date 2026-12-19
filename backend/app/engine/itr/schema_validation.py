@@ -87,6 +87,7 @@ def validate_itr_json(doc: dict, ay_label: str, form: str = "ITR-2") -> Validati
     body = itr.get("ITR2")
     if isinstance(body, dict):
         _audit_itemisation(body, report)
+        _check_totals(body, report)
         _check_cg_112a_tie(body, report)          # rule 134
         _check_cfl_bfla_tie(body, report)         # rules 234/235
         _check_schedule_fa(body, report)          # rule 746
@@ -127,6 +128,45 @@ def _check_taxes_paid(body: dict, node: dict, report: ValidationReport) -> None:
                 f"TaxPaid.TaxesPaid.{'+'.join(cells)}",
                 f"{claimed:g} claimed but the schedules list {listed:g}",
             )
+
+
+# Two places that must hold the same figure.
+_SAME_FIGURE = (
+    ("PartB-TI.Salaries", "ScheduleS.TotIncUnderHeadSalaries"),
+    ("ScheduleCYLA.Salary.IncCYLA.IncOfCurYrUnderThatHead", "ScheduleS.TotIncUnderHeadSalaries"),
+    ("PartB-TI.IncFromOS.TotIncFromOS", "ScheduleOS.IncChargeable"),
+    ("ScheduleBFLA.IncomeOfCurrYrAftCYLABFLA", "PartB-TI.GrossTotalIncome"),
+    ("PartB-TI.DeductionsUnderScheduleVIA", "ScheduleVIA.DeductUndChapVIA.TotalChapVIADeductions"),
+)
+
+
+def _check_totals(body: dict, report: ValidationReport) -> None:
+    """The heads of income must carry through the schedules to total income."""
+    def check(path: str, expected: float, slack: float = 0) -> None:
+        if abs(_num(body, *path.split(".")) - expected) > slack:
+            report.add(path, f"{_num(body, *path.split('.')):,.0f} where its parts give {expected:,.0f}")
+
+    for path, source in _SAME_FIGURE:
+        if path.split(".")[0] in body:
+            check(path, _num(body, *source.split(".")))
+    if s := body.get("ScheduleS"):
+        check("ScheduleS.TotalGrossSalary", sum(_num(r, "Salarys", "GrossSalary") for r in s.get("Salaries") or []))
+        check("ScheduleS.TotIncUnderHeadSalaries",
+              max(0.0, _num(s, "TotalGrossSalary") - _num(s, "AllwncExtentExemptUs10") - _num(s, "DeductionUS16")))
+    periods = ((body.get("ScheduleOS") or {}).get("DividendIncUs115BBDA") or {}).get("DateRange") or {}
+    if any(periods.values()):
+        dividends = _num(body, "ScheduleOS", "IncOthThanOwnRaceHorse", "DividendGross")
+        if sum(periods.values()) != dividends:
+            report.add("ScheduleOS.DividendIncUs115BBDA", f"periods add up to {sum(periods.values()):,.0f}, not {dividends:,.0f}")
+    ti = body["PartB-TI"]
+    # Total income is rounded to the nearest ten rupees (s.288A).
+    check("PartB-TI.TotalIncome",
+          max(0.0, _num(ti, "GrossTotalIncome") - _num(ti, "DeductionsUnderScheduleVIA")), slack=5)
+    paid = _num(body, "PartB_TTI", "TaxPaid", "TaxesPaid", "TotalTaxesPaid")
+    parts = sum(_num(body, "PartB_TTI", "TaxPaid", "TaxesPaid", c)
+                for c in ("AdvanceTax", "TDS", "TCS", "SelfAssessmentTax"))
+    if paid != parts:
+        report.add("PartB_TTI.TaxPaid.TaxesPaid.TotalTaxesPaid", f"{paid:,.0f} where its parts give {parts:,.0f}")
 
 
 def _audit_itemisation(body: dict, report: ValidationReport) -> None:

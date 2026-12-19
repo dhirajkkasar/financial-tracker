@@ -42,7 +42,7 @@ def test_create_member(client):
     assert resp.status_code == 201
     data = resp.json()
     assert data["pan"] == "ABCDE1234F"
-    assert data["name"] == "Dhiraj"
+    assert data["name"] == "Asha"
     assert "id" in data
 
 

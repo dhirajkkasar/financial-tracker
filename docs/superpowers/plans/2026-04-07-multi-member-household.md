@@ -112,7 +112,7 @@ def test_create_member(repo, db_session):
     db_session.flush()
     assert member.id is not None
     assert member.pan == "ABCDE1234F"
-    assert member.name == "Dhiraj"
+    assert member.name == "Asha"
     assert member.is_default is False
 
 
@@ -130,7 +130,7 @@ def test_get_by_pan(repo, db_session):
     db_session.flush()
     found = repo.get_by_pan("ABCDE1234F")
     assert found is not None
-    assert found.name == "Dhiraj"
+    assert found.name == "Asha"
     assert repo.get_by_pan("XXXXX0000X") is None
 
 
@@ -326,7 +326,7 @@ git commit -m "feat: add member_id FK to assets, important_data, portfolio_snaps
 
 - [x] **Step 1: Generate migration**
 
-Run: `cd /Users/user/Documents/workspace/financial-tracker/backend && uv run alembic revision --autogenerate -m "add members table and member_id FKs"`
+Run: `cd /path/to/financial-tracker/backend && uv run alembic revision --autogenerate -m "add members table and member_id FKs"`
 
 - [x] **Step 2: Edit the generated migration to add data backfill**
 
@@ -468,7 +468,7 @@ def test_create_member(client):
     assert resp.status_code == 201
     data = resp.json()
     assert data["pan"] == "ABCDE1234F"
-    assert data["name"] == "Dhiraj"
+    assert data["name"] == "Asha"
     assert "id" in data
 
 
@@ -1772,7 +1772,7 @@ import { MemberProvider } from '@/contexts/MemberContext';
 - [ ] **Step 5: Commit**
 
 ```bash
-cd /Users/user/Documents/workspace/financial-tracker
+cd /path/to/financial-tracker
 git add frontend/contexts/MemberContext.tsx frontend/lib/api.ts frontend/constants/index.ts frontend/app/layout.tsx
 git commit -m "feat: add MemberContext, members API, and MemberProvider"
 ```
@@ -1873,13 +1873,13 @@ import MemberSelector from '@/components/ui/MemberSelector';
 
 - [ ] **Step 3: Verify in browser**
 
-Run: `cd /Users/user/Documents/workspace/financial-tracker/frontend && npm run dev`
+Run: `cd /path/to/financial-tracker/frontend && npm run dev`
 Check: Member dropdown appears in header with checkboxes
 
 - [ ] **Step 4: Commit**
 
 ```bash
-cd /Users/user/Documents/workspace/financial-tracker
+cd /path/to/financial-tracker
 git add frontend/components/ui/MemberSelector.tsx frontend/app/TabNavClient.tsx
 git commit -m "feat: add MemberSelector multi-select dropdown in header"
 ```
@@ -1950,7 +1950,7 @@ Toggle the member dropdown — all pages should refetch data for selected member
 - [ ] **Step 4: Commit**
 
 ```bash
-cd /Users/user/Documents/workspace/financial-tracker
+cd /path/to/financial-tracker
 git add frontend/lib/api.ts frontend/hooks/
 git commit -m "feat: thread member_ids from context through all data-fetching hooks"
 ```
@@ -2022,7 +2022,7 @@ Navigate to Tax page. Single-select dropdown should appear. Changing it should r
 - [ ] **Step 5: Commit**
 
 ```bash
-cd /Users/user/Documents/workspace/financial-tracker
+cd /path/to/financial-tracker
 git add frontend/lib/api.ts frontend/app/tax/
 git commit -m "feat: tax page uses independent single-select member picker"
 ```
@@ -2046,7 +2046,7 @@ Common issues:
 
 - [ ] **Step 3: Run frontend build**
 
-Run: `cd /Users/user/Documents/workspace/financial-tracker/frontend && npm run build`
+Run: `cd /path/to/financial-tracker/frontend && npm run build`
 
 - [ ] **Step 4: Fix any TypeScript errors**
 
@@ -2062,7 +2062,7 @@ git commit -m "fix: update existing tests and types for multi-member support"
 ## Task 17: Update CLAUDE.md
 
 **Files:**
-- Modify: `/Users/user/Documents/workspace/financial-tracker/CLAUDE.md`
+- Modify: `/path/to/financial-tracker/CLAUDE.md`
 
 - [ ] **Step 1: Add Member to the relevant sections**
 

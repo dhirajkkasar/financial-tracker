@@ -25,7 +25,7 @@ def test_create_member(repo, db_session):
     db_session.flush()
     assert member.id is not None
     assert member.pan == "ABCDE1234F"
-    assert member.name == "Dhiraj"
+    assert member.name == "Asha"
     assert member.is_default is False
 
 
@@ -43,7 +43,7 @@ def test_get_by_pan(repo, db_session):
     db_session.flush()
     found = repo.get_by_pan("ABCDE1234F")
     assert found is not None
-    assert found.name == "Dhiraj"
+    assert found.name == "Asha"
     assert repo.get_by_pan("XXXXX0000X") is None
 
 

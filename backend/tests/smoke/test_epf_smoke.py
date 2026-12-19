@@ -12,7 +12,7 @@ def test_epf_parser_real_pdf():
         pytest.skip("EPF passbook PDF fixture not available — place your real EPF PDF here to run this smoke test")
     result = EPFPDFImporter().parse(path.read_bytes())
     assert len(result.member_id) == 22
-    assert result.establishment_name == "ACME TEST (INDIA) PRIVATE LIMITED"
+    assert result.establishment_name
     assert result.print_date is not None
     assert len(result.errors) == 0
 

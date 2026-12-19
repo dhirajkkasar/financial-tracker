@@ -3,6 +3,7 @@ Unit tests for backend/cli.py — all HTTP calls are mocked via requests_mock.
 TDD: write failing tests first, then implement cli.py to make them pass.
 """
 import sys
+from pathlib import Path
 import pytest
 import requests_mock as req_mock_module
 

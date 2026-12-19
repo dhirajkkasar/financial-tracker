@@ -31,7 +31,7 @@ def test_prepare_seeds_identity_from_member(svc, db):
     r = svc.prepare(member_id=m.id, fy_label="2025-26")
     inp = svc.get_input(r.id)
     assert inp.pan == "ABCDE1234F"
-    assert inp.name == "Dhiraj"
+    assert inp.name == "Asha"
     assert inp.member_id == m.id
 
 

@@ -13,8 +13,10 @@ from pydantic import BaseModel, Field
 
 
 class AddressIn(BaseModel):
-    line1: str = ""
-    line2: str = ""
+    line1: str = ""                     # flat / door / block
+    building: str = ""
+    road: str = ""
+    line2: str = ""                     # area / locality
     city: str = ""
     state_code: str = ""
     pin: Optional[int] = None
@@ -109,7 +111,11 @@ class ReturnInput(BaseModel):
     residential_status: Literal["RES", "NRI", "NOR"] = "RES"
     pan: str = ""
     name: str = ""
+    first_name: str = ""
+    middle_name: str = ""
+    last_name: str = ""                 # the parts, when known; else ``name``
     dob: Optional[str] = None
+    aadhaar: str = ""
     address: AddressIn = Field(default_factory=AddressIn)
     bank_accounts: list[BankAccountIn] = Field(default_factory=list)
     salary: list[Form16SummaryIn] = Field(default_factory=list)
@@ -120,6 +126,11 @@ class ReturnInput(BaseModel):
     challans: list[ChallanIn] = Field(default_factory=list)
     verification: dict[str, str] = Field(default_factory=dict)
     creation: dict[str, str] = Field(default_factory=dict)
+
+    @property
+    def full_name(self) -> str:
+        parts = (self.first_name, self.middle_name, self.last_name)
+        return (" ".join(p.strip() for p in parts if p.strip()) if self.last_name.strip() else self.name).strip()
 
     @property
     def is_huf(self) -> bool:

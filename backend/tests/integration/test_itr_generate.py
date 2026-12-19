@@ -5,7 +5,7 @@ from app.engine.itr.schema_validation import ValidationIssue, ValidationReport
 from app.models.asset import Asset, AssetClass, AssetType
 from app.models.itr_return import ItrReturn
 from app.models.transaction import Transaction, TransactionType
-from tests.factories import make_member
+from tests.factories import ITR_IDENTITY, make_member
 
 
 def _seed_short_term_equity(db, member_id: int):
@@ -28,9 +28,11 @@ def _seed_short_term_equity(db, member_id: int):
 
 
 def _prepared(client, member_id: int):
-    return client.post(
+    r = client.post(
         "/itr/returns", json={"member_id": member_id, "fy": "2025-26"}
     ).json()
+    client.put(f"/itr/returns/{r['id']}/input", json=ITR_IDENTITY)
+    return r
 
 
 def _assembled(client, db):

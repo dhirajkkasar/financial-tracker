@@ -25,7 +25,7 @@ from app.engine.itr.builders.common import (
     state_code as _state_code_value,
     template,
 )
-from app.engine.itr import schedule_taxes_paid
+from app.engine.itr import identity, schedule_taxes_paid
 from app.engine.itr.schema_loader import load_itr_schema
 from app.engine.itr.tax_compute import allowed_chapter_via, round_to_ten
 from app.schemas.itr_models import ReturnInput
@@ -167,7 +167,9 @@ class Itr2Builder(ItrBuilder):
     def _part_a(self, body: dict, inp: ReturnInput) -> None:
         addr = inp.address
         personal = body["PartA_GEN1"]["PersonalInfo"]
-        personal["AssesseeName"] = {"SurNameOrOrgName": inp.name or "NA"}
+        personal["AssesseeName"] = identity.assessee_name(inp)
+        extra_personal, extra_address = identity.optional_cells(inp)
+        personal.update(extra_personal)
         personal["PAN"] = self._safe_pan(inp.pan)
         personal["Address"] = {
             "ResidenceNo": addr.line1 or "NA",
@@ -178,6 +180,7 @@ class Itr2Builder(ItrBuilder):
             "CountryCodeMobile": 91,
             "MobileNo": self._mobile(addr.mobile),
             "EmailAddress": addr.email or "a@b.co",
+            **extra_address,
         }
         personal["SecondaryAdd"] = "N"
         personal["DOB"] = inp.dob or "1990-01-01"
@@ -645,6 +648,10 @@ class Itr2Builder(ItrBuilder):
         taxes_paid = paid["TotalTaxesPaid"]
         tti["TaxPaid"]["BalTaxPayable"] = _r(round_to_ten(max(0, total - taxes_paid)))   # s.288B
         tti["Refund"]["RefundDue"] = _r(round_to_ten(max(0, taxes_paid - total)))
+        if inp.bank_accounts:
+            tti["Refund"]["BankAccountDtls"] = {
+                "BankDtlsFlag": "Y", "AddtnlBankDetails": identity.bank_rows(inp.bank_accounts),
+            }
 
     # ── Schedule VIA — Chapter VI-A deductions (those the regime allows) ──────────────
 
@@ -753,7 +760,7 @@ class Itr2Builder(ItrBuilder):
 
     def _verification(self, body: dict, inp: ReturnInput) -> None:
         decl = body["Verification"]["Declaration"]
-        decl["AssesseeVerName"] = inp.verification.get("name") or inp.name or "NA"
+        decl["AssesseeVerName"] = inp.verification.get("name") or inp.full_name or "NA"
         decl["FatherName"] = inp.verification.get("father_name") or "NA"
         decl["AssesseeVerPAN"] = self._safe_pan(
             inp.verification.get("pan") or inp.pan
@@ -761,6 +768,9 @@ class Itr2Builder(ItrBuilder):
         body["Verification"]["Capacity"] = (
             "K" if inp.is_huf else inp.verification.get("capacity") or "S"
         )
+        place = inp.verification.get("place") or inp.address.city
+        if place:
+            body["Verification"]["Place"] = place
 
 
 @register_builder

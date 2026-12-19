@@ -10,6 +10,7 @@ from app.middleware.error_handler import NotFoundError
 from app.models.itr_return import ItrReturn
 from app.schemas.itr import (
     ItrDraftResponse,
+    ItrFiledImportResponse,
     ItrFiscalYearsResponse,
     ItrForm16UploadResponse,
     ItrPrepareRequest,
@@ -57,6 +58,18 @@ def list_returns(
 @router.post("/returns", response_model=ItrReturnSummary, status_code=status.HTTP_201_CREATED)
 def prepare_return(body: ItrPrepareRequest, svc: ItrService = Depends(get_itr_service)):
     return svc.prepare(member_id=body.member_id, fy_label=body.fy)
+
+
+@router.post("/filed", response_model=ItrFiledImportResponse)
+async def import_filed_return(
+    member_id: int = Query(..., description="Member whose filed return this is"),
+    file: UploadFile = File(...),
+    svc: ItrService = Depends(get_itr_service),
+):
+    """Store an officially filed ITR JSON; its details and losses seed later years."""
+    record, warnings = svc.import_filed(member_id, await file.read())
+    summary = ItrReturnSummary.model_validate(record).model_dump()
+    return ItrFiledImportResponse(**summary, warnings=warnings)
 
 
 @router.get("/returns/{return_id}", response_model=ItrReturnDetail)

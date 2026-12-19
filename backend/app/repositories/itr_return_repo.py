@@ -62,6 +62,31 @@ class ItrReturnRepository:
         self.db.refresh(record)
         return record
 
+    def save_filed(
+        self, return_id: int, input_json: str, output_json: str, form_type: str
+    ) -> ItrReturn:
+        """Store an officially filed return; from here on it is read-only."""
+        record = self.get(return_id)
+        if record is None:
+            raise ValueError(f"ITR return {return_id} not found")
+        record.input_json = input_json
+        record.output_json = output_json
+        record.form_type = form_type
+        record.draft_json = None
+        record.schema_version = None
+        record.status = "filed"
+        record.updated_at = datetime.utcnow()
+        self.db.flush()
+        self.db.refresh(record)
+        return record
+
+    def filed_through(self, member_id: int) -> Optional[str]:
+        """The latest FY with an imported filed return: losses up to it are settled."""
+        return max(
+            (r.fy_label for r in self.list_by_member(member_id) if r.status == "filed"),
+            default=None,
+        )
+
     def save_output(
         self, return_id: int, output_json: str, schema_version: Optional[str] = None
     ) -> ItrReturn:

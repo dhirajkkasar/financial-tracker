@@ -8,7 +8,7 @@ drifts, the numbers stop tying.
 import pytest
 
 from app.engine.itr.schema_validation import validate_itr_json
-from tests.factories import make_member
+from tests.factories import ITR_IDENTITY, make_member
 from tests.fixtures import itr_golden_portfolio as golden
 
 FY = golden.FY
@@ -45,10 +45,12 @@ def _update_input(client, return_id):
             "gross_proceeds": golden.FA_GROSS_PROCEEDS,
         }]},
         "address": {
-            "line1": "1 Example Road", "city": "Pune", "state_code": "27",
+            "line1": "1 Example Road", "line2": "Test Nagar", "city": "Pune", "state_code": "27",
             "pin": 411002, "mobile": "9876543210", "email": "taxpayer@example.com",
         },
         "dob": "1990-05-15",
+        "aadhaar": ITR_IDENTITY["aadhaar"],
+        "bank_accounts": ITR_IDENTITY["bank_accounts"],
         "verification": {"father_name": "Test Father", "capacity": "S"},
     })
     assert resp.status_code == 200, resp.text

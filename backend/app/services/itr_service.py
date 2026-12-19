@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Optional
 
 from app.engine.itr.ay import ay_to_fy, fy_to_ay
+from app.engine.itr.identity import missing_facts
 from app.middleware.error_handler import NotFoundError, ValidationError
 from app.models.itr_return import ItrReturn
 from app.models.tax_loss_carryforward import LossType
@@ -23,8 +24,8 @@ logger = logging.getLogger(__name__)
 
 # Blocks that carry across years unchanged (identity + fixed blocks). These are
 # copied into a new AY's return; prior-year income/gains/challans are NOT.
-_SEED_BLOCKS = ("address", "bank_accounts", "creation", "regime",
-                "residential_status", "dob")
+_SEED_BLOCKS = ("first_name", "middle_name", "last_name", "dob", "aadhaar", "address",
+                "bank_accounts", "verification", "creation", "regime", "residential_status")
 
 
 class ItrService:
@@ -83,6 +84,73 @@ class ItrService:
         for field in ReturnInput.model_fields:
             setattr(inp, field, getattr(merged, field))
 
+    # ── filed returns ──────────────────────────────────────────────────────────
+
+    def import_filed(self, member_id: int, file_bytes: bytes) -> tuple[ItrReturn, list[str]]:
+        """Store an officially filed JSON and carry its lasting facts forward.
+
+        The filed return is the authority for that year: it is kept read-only, its
+        identity and bank details seed later years, and its Schedule CFL replaces
+        whatever losses the app had worked out for the years it covers.
+        """
+        from app.engine.itr.filed_return import parse_filed_return
+
+        try:
+            filed = parse_filed_return(file_bytes)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+
+        with self._uow_factory() as uow:
+            member = uow.members.get_by_id(member_id)
+            if member is None:
+                raise NotFoundError(f"Member {member_id} not found")
+            if filed.pan.upper() != (member.pan or "").upper():
+                raise ValidationError("This return belongs to a different PAN than the selected member")
+
+            record = uow.itr_returns.get_or_create(member_id, filed.fy_label, filed.ay_label)
+            current = self._load_input(record).model_dump(mode="json")
+            inp = ReturnInput.model_validate(
+                _deep_merge(current, {**filed.identity, "pan": filed.pan})
+            )
+            uow.itr_returns.save_filed(
+                record.id, inp.model_dump_json(), json.dumps(filed.document), filed.form
+            )
+            self._fill_next_year(uow, inp, member_id, filed.fy_label)
+            if uow.itr_returns.filed_through(member_id) == filed.fy_label:
+                self._replace_losses(uow, member_id, filed)
+            return record, filed.warnings
+
+    def _fill_next_year(self, uow: UnitOfWork, filed: ReturnInput, member_id: int, fy_label: str) -> None:
+        """Fill the blanks of a next-year return that was opened before the import."""
+        nxt = uow.itr_returns.get_by_member_ay(member_id, fy_to_ay(fy_to_ay(fy_label)))
+        if nxt is None or nxt.status == "filed":
+            return
+        source = filed.model_dump(mode="json", include=set(_SEED_BLOCKS))
+        merged = _fill_blanks(self._load_input(nxt).model_dump(mode="json"), source)
+        uow.itr_returns.save_input(nxt.id, ReturnInput.model_validate(merged).model_dump_json())
+
+    @staticmethod
+    def _replace_losses(uow: UnitOfWork, member_id: int, filed) -> None:
+        for row in uow.tax_loss_carryforwards.list_by_member(member_id):
+            if row.fy_label <= filed.fy_label:
+                uow.tax_loss_carryforwards.delete_for_fy(member_id, row.fy_label, row.loss_type)
+        for loss in filed.losses:
+            uow.tax_loss_carryforwards.set_amount(
+                member_id=member_id,
+                fy_label=loss.fy_label,
+                loss_type=LossType[loss.loss_type],
+                amount_inr=loss.remaining,
+                expires_fy_label=loss.expires_fy_label,
+                date_of_filing=loss.date_of_filing,
+            )
+
+    @staticmethod
+    def _require_editable(record: ItrReturn) -> None:
+        if record.status == "filed":
+            raise ValidationError(
+                f"The AY {record.ay_label} return is already filed and is kept as filed"
+            )
+
     # ── Form 16 ────────────────────────────────────────────────────────────────
 
     def attach_form16(self, return_id: int, file_bytes: bytes) -> tuple[ReturnInput, list[str]]:
@@ -98,6 +166,7 @@ class ItrService:
             record = uow.itr_returns.get(return_id)
             if record is None:
                 raise NotFoundError(f"ITR return {return_id} not found")
+            self._require_editable(record)
             try:
                 summary = parse_form16_pdf(file_bytes)
             except Exception as exc:  # pdfplumber raises a variety of parse errors
@@ -151,6 +220,7 @@ class ItrService:
         record = self.get(return_id)
         if record is None:
             raise NotFoundError(f"ITR return {return_id} not found")
+        self._require_editable(record)
         inp = self.get_input(return_id)
         summary = self._tax_service.get_tax_summary(
             record.fy_label, member_id=record.member_id
@@ -161,6 +231,8 @@ class ItrService:
         except ValueError as exc:
             # e.g. a foreign amount needing a TT Buy rate that is not in the table.
             raise ValidationError(f"Cannot assemble the draft: {exc}") from exc
+        # Outstanding taxpayer details stop generation, never a draft.
+        draft.blockers.extend(missing_facts(inp))
         with self._uow_factory() as uow:
             uow.itr_returns.save_draft(
                 return_id, json.dumps(draft.to_json_dict()), form_type=draft.form
@@ -232,6 +304,8 @@ class ItrService:
         expires_fy = f"{fy_start_year + 8}-{str(fy_start_year + 9)[-2:]}"
         filed = (filed_on or date.today()).isoformat()
         with self._uow_factory() as uow:
+            if record.fy_label <= (uow.itr_returns.filed_through(record.member_id) or ""):
+                return     # a filed return already settled this year's losses
             for loss_type, key in ((LossType.STCL, "stcl"), (LossType.LTCL, "ltcl")):
                 amount = float(created.get(key, 0.0) or 0.0)
                 if amount > 0:
@@ -256,6 +330,7 @@ class ItrService:
             record = uow.itr_returns.get(return_id)
             if record is None:
                 raise NotFoundError(f"ITR return {return_id} not found")
+            self._require_editable(record)
             current = (
                 json.loads(record.input_json)
                 if record.input_json
@@ -268,6 +343,17 @@ class ItrService:
             merged = ReturnInput.model_validate(_deep_merge(current, patch))
             uow.itr_returns.save_input(return_id, merged.model_dump_json())
             return merged
+
+
+def _fill_blanks(base: dict, source: dict) -> dict:
+    """``base`` with its empty values taken from ``source``; what the user typed wins."""
+    out = dict(base)
+    for key, value in source.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _fill_blanks(out[key], value)
+        elif not out.get(key):
+            out[key] = value
+    return out
 
 
 def _deep_merge(base: dict, patch: dict) -> dict:

@@ -491,8 +491,6 @@ def assemble_draft(
     normal_income = salary + interest + dividends + foreign_dividends
     total_income = normal_income + sum(stcg_net.values()) + sum(ltcg_net.values())
     foreign_assets = _foreign_asset_rows(inp, summary, inp.fy_label, warnings, holdings, blockers)
-    if inp.is_huf and not (inp.verification.get("name") and inp.verification.get("pan")):
-        blockers.append("This is an HUF PAN: enter the name and own PAN of the Karta, who signs the return")
     blockers.extend(schedule_taxes_paid.problems(inp))
     warnings.extend(
         schedule_taxes_paid.undeclared_income(inp, interest, dividends + foreign_dividends)

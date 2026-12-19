@@ -53,6 +53,8 @@ class ItrJsonService:
         record = self._itr.get(return_id)
         if record is None:
             raise NotFoundError(f"ITR return {return_id} not found")
+        if record.status == "filed":
+            raise ValidationError(f"The AY {record.ay_label} return is already filed and is kept as filed")
         draft = self._itr.get_draft(return_id)
         if draft is None:
             raise ValidationError(

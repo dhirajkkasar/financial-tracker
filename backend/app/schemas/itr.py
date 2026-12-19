@@ -38,6 +38,10 @@ class ItrReturnDetail(ItrReturnSummary):
     input: ReturnInput
 
 
+class ItrFiledImportResponse(ItrReturnSummary):
+    warnings: list[str] = []
+
+
 class ItrForm16UploadResponse(BaseModel):
     input: ReturnInput
     warnings: list[str]

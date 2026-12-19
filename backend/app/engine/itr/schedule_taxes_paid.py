@@ -9,6 +9,7 @@ import re
 from datetime import date
 
 from app.engine.itr.rounding import rupees
+from app.engine.itr.salary import salary_parts
 from app.engine.tax_statement_parser import AnnualInformation, ChallanReceipt, Form26AS
 from app.schemas.itr_models import AisIncomeIn, ChallanIn, ReturnInput, TcsCreditIn, TdsCreditIn
 
@@ -216,13 +217,10 @@ def _salary_rows(inp: ReturnInput) -> list[dict]:
     return [
         {
             "EmployerOrDeductorOrCollectDetl": _party(f.employer_tan, f.employer_name),
-            "IncChrgSal": max(0, rupees(
-                f.gross_salary - f.exemptions_10 - f.standard_deduction - f.professional_tax
-                if f.gross_salary else f.total_taxable_income
-            )),
+            "IncChrgSal": max(0, net),
             "TotalTDSSal": rupees(f.tds),
         }
-        for f in inp.salary if f.tds
+        for f, net in zip(inp.salary, salary_parts(inp, inp.regime).by_employer) if f.tds
     ]
 
 

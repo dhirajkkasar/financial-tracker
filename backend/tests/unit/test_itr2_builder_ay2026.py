@@ -125,8 +125,8 @@ def test_schedule_s_is_itemised_not_totals_only():
     assert s["AllwncExtentExemptUs10"] == 50_000
     assert s["NetSalary"] == 1_950_000
     assert s["DeductionUnderSection16ia"] == 75_000
-    assert s["ProfessionalTaxUs16iii"] == 2_500
-    assert s["TotIncUnderHeadSalaries"] == 1_872_500
+    assert s["ProfessionalTaxUs16iii"] == 0
+    assert s["TotIncUnderHeadSalaries"] == 1_875_000
 
 
 def test_no_salary_omits_schedule_s_but_stays_valid():
@@ -404,20 +404,19 @@ def test_a_new_regime_return_omits_schedule_via():
 
 
 def test_old_regime_deductions_reach_schedule_via_and_reduce_total_income():
-    doc = _build(_via_input(), _via_draft())
+    doc = _build(_via_input(), _via_draft(160_000.0))
     _assert_schema_valid(doc)
     body = doc["ITR"]["ITR2"]
     via = body["ScheduleVIA"]
     assert via["UsrDeductUndChapVIA"]["Section80C"] == 100_000
     assert via["UsrDeductUndChapVIA"]["Section80D"] == 50_000
-    assert via["UsrDeductUndChapVIA"]["TotalChapVIADeductions"] == 150_000
-    # The allowed block carries the same figures (no per-section cap modelling).
+    assert via["UsrDeductUndChapVIA"]["TotalChapVIADeductions"] == 160_000
     assert via["DeductUndChapVIA"]["Section80G"] == 0
-    assert via["DeductUndChapVIA"]["TotalChapVIADeductions"] == 150_000
+    assert via["DeductUndChapVIA"]["TotalChapVIADeductions"] == 160_000
 
     ti = body["PartB-TI"]
-    assert ti["DeductionsUnderScheduleVIA"] == 150_000
-    assert ti["TotalIncome"] == ti["GrossTotalIncome"] - 150_000
+    assert ti["DeductionsUnderScheduleVIA"] == 160_000
+    assert ti["TotalIncome"] == ti["GrossTotalIncome"] - 160_000
     assert ti["AggregateIncome"] == ti["TotalIncome"]
 
 
@@ -427,9 +426,12 @@ def test_an_unknown_chapter_via_section_is_refused():
         _build(inp, _via_draft(1_000.0))
 
 
-def test_a_claim_beyond_the_applied_deduction_is_refused():
-    # The engine clamps a claim at the income it comes from; if that ever bites,
-    # the form must not quietly report a smaller deduction than the taxpayer made.
-    inp = _via_input(Section80C=150_000.0)
+def test_a_claim_beyond_the_income_shows_the_claim_and_the_smaller_allowance():
+    via = _build(_via_input(Section80C=150_000.0), _via_draft(100_000.0))["ITR"]["ITR2"]["ScheduleVIA"]
+    assert via["UsrDeductUndChapVIA"]["Section80C"] == 150_000
+    assert via["DeductUndChapVIA"]["TotalChapVIADeductions"] == 100_000
+
+
+def test_a_tax_figure_using_more_than_the_limits_allow_is_refused():
     with pytest.raises(ValueError, match="allowable"):
-        _build(inp, _via_draft(100_000.0))
+        _build(_via_input(Section80C=150_000.0), _via_draft(300_000.0))

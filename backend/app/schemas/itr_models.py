@@ -45,6 +45,8 @@ class Form16SummaryIn(BaseModel):
     period_to: Optional[str] = None
     gross_salary: float = 0.0
     exemptions_10: float = 0.0
+    # Part of it still exempt under s.115BAC (gratuity, leave encashment); None = not stated
+    exemptions_10_new_regime: Optional[float] = None
     standard_deduction: float = 0.0
     professional_tax: float = 0.0
     perquisites: float = 0.0
@@ -63,6 +65,35 @@ class OtherIncomeIn(BaseModel):
     interest_on_it_refund: float = 0.0
     dividends: float = 0.0
     dividend_quarters: dict[str, float] = Field(default_factory=dict)
+
+
+class PaymentIn(BaseModel):
+    """One payment claimed under section 80C."""
+
+    reference: str = ""                 # policy, account or receipt number
+    amount: float = Field(default=0.0, ge=0)
+
+
+class HealthInsuranceIn(BaseModel):
+    """Section 80D."""
+
+    self_premium: float = Field(default=0.0, ge=0)      # self, spouse, children
+    self_insurer: str = ""
+    self_policy: str = ""
+    self_checkup: float = Field(default=0.0, ge=0)
+    parents_premium: float = Field(default=0.0, ge=0)
+    parents_insurer: str = ""
+    parents_policy: str = ""
+    parents_checkup: float = Field(default=0.0, ge=0)
+    parents_senior: bool = False
+
+
+class DeductionsIn(BaseModel):
+    """Chapter VI-A claims made directly, with or without a Form 16."""
+
+    section_80c: list[PaymentIn] = Field(default_factory=list)
+    health: HealthInsuranceIn = Field(default_factory=HealthInsuranceIn)
+    other: dict[str, float] = Field(default_factory=dict)      # schema section name -> amount
 
 
 class AisIncomeIn(BaseModel):
@@ -133,6 +164,7 @@ class ReturnInput(BaseModel):
     salary: list[Form16SummaryIn] = Field(default_factory=list)
     other_income: OtherIncomeIn = Field(default_factory=OtherIncomeIn)
     ais: Optional[AisIncomeIn] = None
+    deductions: DeductionsIn = Field(default_factory=DeductionsIn)
     foreign: ForeignIncomeIn = Field(default_factory=ForeignIncomeIn)
     tds_credits: list[TdsCreditIn] = Field(default_factory=list)
     tcs_credits: list[TcsCreditIn] = Field(default_factory=list)

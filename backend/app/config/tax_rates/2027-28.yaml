@@ -128,5 +128,71 @@ income_tax:
       cap_pct_for_capital_gains: 15
   cess_pct: 4
   rebate_87a:
-    income_threshold_inr: 700000
-    max_rebate_inr: 15000
+    # New regime: Rs 12L threshold, Rs 60,000 max rebate (assumed unchanged for FY 2027-28; check the Finance Act).
+    income_threshold_inr: 1200000
+    max_rebate_inr: 60000
+  # Chapter VI-A sections still allowed under s.115BAC (schema section names):
+  # employer NPS contribution, 80CCD(2), and Agnipath, 80CCH.
+  new_regime_chapter_via: [Section80CCDEmployer, AnyOthSec80CCH]
+  standard_deduction_inr: 75000
+  # Chapter VI-A limits, by schema section name. Sections not listed (80E, 80G, ...)
+  # have no simple cap and pass through as claimed.
+  chapter_via_limits:
+    shared:                      # s.80CCE
+      cap: 150000
+      sections: [Section80C, Section80CCC, Section80CCDEmployeeOrSE]
+    flat:
+      Section80CCD1B: 50000
+      Section80D: 75000          # 25,000 + senior parents 50,000; itemised claims use the exact split
+      Section80DD: 125000
+      Section80DDB: 40000
+      Section80EE: 50000
+      Section80EEA: 150000
+      Section80EEB: 150000
+      Section80GG: 60000
+      Section80U: 125000
+      Section80QQB: 300000
+      Section80RRB: 300000
+      Section80TTA: 10000
+      Section80TTB: 0            # senior citizens only
+      AnyOthSec80CCH: 288000
+    employer_nps_pct_of_pay: {new: 14, old: 10}
+    individuals_only: [Section80CCC, Section80CCDEmployeeOrSE, Section80CCD1B, Section80CCDEmployer, Section80E,
+                       Section80EE, Section80EEA, Section80EEB, Section80GG, Section80U, Section80QQB, Section80RRB,
+                       Section80TTB, AnyOthSec80CCH]
+  itr_rates:
+    stcg_111a_rate_pct: 20.0
+    ltcg_112a_rate_pct: 12.5
+    ltcg_other_rate_pct: 12.5
+    ltcg_112a_exemption_inr: 125000
+  # Old regime — see 2025-26.yaml for the full note (unchanged across these FYs).
+  old_regime:
+    standard_deduction_inr: 50000
+    slabs:
+      - up_to_inr: 250000
+        rate_pct: 0
+      - up_to_inr: 500000
+        rate_pct: 5
+      - up_to_inr: 1000000
+        rate_pct: 20
+      - up_to_inr: null
+        rate_pct: 30
+    surcharge:
+      - income_above_inr: 5000000
+        rate_pct: 10
+        cap_pct_for_capital_gains: 15
+      - income_above_inr: 10000000
+        rate_pct: 15
+        cap_pct_for_capital_gains: 15
+      - income_above_inr: 20000000
+        rate_pct: 25
+        cap_pct_for_capital_gains: 15
+      - income_above_inr: 50000000
+        rate_pct: 37
+        cap_pct_for_capital_gains: 15
+    cess_pct: 4
+    rebate_87a:
+      # OLD-regime 87A: total income <= Rs 5L; rebate applies to the whole tax
+      # (including special-rate gains) and has no marginal relief.
+      income_threshold_inr: 500000
+      max_rebate_inr: 12500

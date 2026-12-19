@@ -25,9 +25,10 @@ from app.engine.itr.builders.common import (
     state_code as _state_code_value,
     template,
 )
-from app.engine.itr import identity, schedule_taxes_paid
+from app.engine.itr import deductions, identity, schedule_taxes_paid
+from app.engine.itr.salary import salary_parts
 from app.engine.itr.schema_loader import load_itr_schema
-from app.engine.itr.tax_compute import allowed_chapter_via, round_to_ten
+from app.engine.itr.tax_compute import round_to_ten
 from app.schemas.itr_models import ReturnInput
 from app.services.itr_assembler import ReturnDraft
 
@@ -105,7 +106,7 @@ class Itr2Builder(ItrBuilder):
         self._creation_info(body, generated_on)
         self._form(body)
         self._part_a(body, input_doc)
-        self._schedule_s(body, input_doc)
+        self._schedule_s(body, draft, input_doc)
         self._schedule_os(body, draft, input_doc)
         self._schedule_cg(body, draft)
         self._schedule_112a(body, draft)
@@ -197,7 +198,7 @@ class Itr2Builder(ItrBuilder):
 
     # ── Schedule S: salary ────────────────────────────────────────────────────
 
-    def _schedule_s(self, body: dict, inp: ReturnInput) -> None:
+    def _schedule_s(self, body: dict, draft: ReturnDraft, inp: ReturnInput) -> None:
         if not inp.salary:
             # ScheduleS.Salaries has minItems 1, so omit the schedule entirely
             # when there is no salary income (it is not a required schedule).
@@ -232,20 +233,16 @@ class Itr2Builder(ItrBuilder):
             }
             rows.append(row)
 
-        gross = sum(f.gross_salary for f in inp.salary)
-        exempt_10 = sum(f.exemptions_10 for f in inp.salary)
-        std_ded = sum(f.standard_deduction for f in inp.salary)
-        prof_tax = sum(f.professional_tax for f in inp.salary)
-
+        pay = salary_parts(inp, (draft.tax or {}).get("regime", "new"))
         schedule = body["ScheduleS"]
         schedule["Salaries"] = rows
-        schedule["TotalGrossSalary"] = round(gross)
-        schedule["AllwncExtentExemptUs10"] = round(exempt_10)
-        schedule["NetSalary"] = round(gross - exempt_10)
-        schedule["DeductionUnderSection16ia"] = round(std_ded)
-        schedule["ProfessionalTaxUs16iii"] = round(prof_tax)
-        schedule["DeductionUS16"] = round(std_ded + prof_tax)
-        schedule["TotIncUnderHeadSalaries"] = round(gross - exempt_10 - std_ded - prof_tax)
+        schedule["TotalGrossSalary"] = pay.gross
+        schedule["AllwncExtentExemptUs10"] = pay.exempt
+        schedule["NetSalary"] = pay.gross - pay.exempt
+        schedule["DeductionUnderSection16ia"] = pay.standard
+        schedule["ProfessionalTaxUs16iii"] = pay.professional
+        schedule["DeductionUS16"] = pay.standard + pay.professional
+        schedule["TotIncUnderHeadSalaries"] = pay.gross - pay.exempt - pay.standard - pay.professional
 
     # ── Schedule OS: other income ─────────────────────────────────────────────
 
@@ -556,8 +553,6 @@ class Itr2Builder(ItrBuilder):
 
         total_ti = salary + cg_total + os_total
         gross_total_income = total_ti - applied_brought
-        # Chapter VI-A is nil under the new regime (s.115BAC) and the engine reports
-        # 0 there, so the form and the tax computation always agree.
         deductions = _r(tax.get("chapter_via_inr", 0.0))
         total_income = _r(round_to_ten(gross_total_income - deductions))   # s.288A
 
@@ -656,16 +651,11 @@ class Itr2Builder(ItrBuilder):
     # ── Schedule VIA — Chapter VI-A deductions (those the regime allows) ──────────────
 
     def _schedule_via(self, body: dict, draft: ReturnDraft, inp: ReturnInput) -> None:
-        from app.engine.itr.builders.common import (
-            chapter_via_blocks,
-            chapter_via_declared,
-        )
+        from app.engine.itr.builders.common import chapter_via_blocks
 
-        applied = _r((draft.tax or {}).get("chapter_via_inr", 0.0))
-        declared = allowed_chapter_via(
-            chapter_via_declared(inp.salary), inp.fy_label, (draft.tax or {}).get("regime", "new")
-        )
-        if not applied or not declared:
+        tax = draft.tax or {}
+        applied, regime = _r(tax.get("chapter_via_inr", 0.0)), tax.get("regime", "new")
+        if not applied and not deductions.allowed_for(inp, regime):
             # Nothing this regime allows: omit the schedule rather than emit zeros.
             body.pop("ScheduleVIA", None)
             return
@@ -673,14 +663,11 @@ class Itr2Builder(ItrBuilder):
             self._schema,
             self._schema["definitions"]["UsrDeductUndChapVIA"],
             self._schema["definitions"]["DeductUndChapVIA"],
-            declared,
-            applied,
-            form="ITR-2",
+            inp, regime, applied, form="ITR-2",
         )
-        body["ScheduleVIA"] = {
-            "UsrDeductUndChapVIA": usr,
-            "DeductUndChapVIA": allowed,
-        }
+        body["ScheduleVIA"] = {"UsrDeductUndChapVIA": usr, "DeductUndChapVIA": allowed}
+        if regime == "old":
+            body.update(deductions.schedules(inp))
 
     # ── Schedule CFL / BFLA ───────────────────────────────────────────────────
 

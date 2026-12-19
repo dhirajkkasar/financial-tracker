@@ -270,6 +270,7 @@ export default function ItrPage() {
   const [draft, setDraft] = useState<ItrDraft | null>(null)
   const [validation, setValidation] = useState<ItrValidation | null>(null)
   const [warnings, setWarnings] = useState<string[]>([])
+  const [statementNotes, setStatementNotes] = useState<string[]>([])
   const [importNotes, setImportNotes] = useState<string[]>([])
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -311,6 +312,7 @@ export default function ItrPage() {
     setDraft(null)
     setValidation(null)
     setWarnings([])
+    setStatementNotes([])
     try {
       const detail = await api.itr.get(id)
       setRecord(detail)
@@ -354,6 +356,22 @@ export default function ItrPage() {
     setForm(result.input)
     setRecord({ ...record, input: result.input })
     setWarnings(result.warnings)
+  })
+
+  const onUploadTaxStatements = (files: File[]) => run('statement', async () => {
+    if (!record) return
+    // Save first: the upload merges into the stored input, not the edits on screen.
+    if (form) await api.itr.updateInput(record.id, form)
+    const notes: string[] = []
+    try {
+      for (const file of files) {
+        const result = await api.itr.uploadTaxStatement(record.id, file)
+        setForm(result.input)
+        notes.push(`${file.name}: read`, ...result.warnings)
+      }
+    } finally {
+      setStatementNotes(notes)
+    }
   })
 
   const onImportFiled = (file: File) => run('import', async () => {
@@ -618,6 +636,30 @@ export default function ItrPage() {
                 value={form.foreign?.tax_paid_abroad}
                 onChange={(v) => setForm({ ...form, foreign: { ...form.foreign, tax_paid_abroad: num(v) } })}
               />
+            </div>
+            <div className="mt-6">
+              <h2 className={sectionTitle}>Tax already paid</h2>
+              <label className={label}>
+                Form 26AS and challan receipt PDFs (read locally). They fill in the three lists below.
+              </label>
+              <input
+                type="file"
+                accept="application/pdf"
+                multiple
+                className="block w-full text-xs text-secondary file:mr-3 file:rounded-lg file:border-0 file:bg-accent file:px-3 file:py-1.5 file:text-xs file:text-white"
+                onChange={(e) => {
+                  const files = Array.from(e.target.files ?? [])
+                  if (files.length) onUploadTaxStatements(files)
+                  e.target.value = ''
+                }}
+                disabled={busy !== null}
+              />
+              {statementNotes.length > 0 && (
+                <ul className="mt-3 space-y-1">
+                  {statementNotes.map((n, i) => <li key={i} className="text-xs text-secondary">{n}</li>)}
+                </ul>
+              )}
+              {error && <p role="alert" className="mt-3 text-xs text-loss">{error}</p>}
             </div>
             <RowsEditor
               title="Tax deducted by banks and others (TDS)"

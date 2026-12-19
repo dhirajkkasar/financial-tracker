@@ -9,7 +9,8 @@ import re
 from datetime import date
 
 from app.engine.itr.rounding import rupees
-from app.schemas.itr_models import ReturnInput
+from app.engine.tax_statement_parser import ChallanReceipt, Form26AS
+from app.schemas.itr_models import ChallanIn, ReturnInput, TcsCreditIn, TdsCreditIn
 
 # Section as printed in Form 26AS -> the schema's code, and the head it belongs to.
 TDS_SECTIONS: dict[str, tuple[str, str]] = {
@@ -87,6 +88,75 @@ def undeclared_income(inp: ReturnInput, interest: float, dividends: float) -> li
                 f"Rs {declared:,.0f}: Rs {reported - declared:,.0f} is missing"
             )
     return out
+
+
+# ── filling them in from the official documents ────────────────────────────────
+
+def merge_26as(inp: ReturnInput, statement: Form26AS) -> list[str]:
+    """Put a Form 26AS's credits on the return; returns what needs attention.
+
+    Rows from an earlier upload, and typed rows for the same TAN and section, are
+    replaced. Other typed rows stay.
+    """
+    notes = list(statement.warnings)
+    tds: list[TdsCreditIn] = []
+    for c in statement.tds:
+        if c.unconfirmed > 1:
+            notes.append(
+                f"{c.name}: Rs {c.unconfirmed:,.0f} of tax is not confirmed in Form 26AS yet, so it is not "
+                "claimed. Ask them to correct their statement, then upload again"
+            )
+        if c.section == "192":
+            notes.extend(_salary_notes(inp, c))
+        elif c.section in TDS_SECTIONS or c.tax:
+            tds.append(TdsCreditIn(
+                deductor_name=c.name, tan=c.tan, section=c.section,
+                gross_amount=max(0.0, c.gross), tds=max(0.0, c.tax), source="26AS",
+            ))
+        elif c.gross:
+            notes.append(f"{c.name}: Rs {c.gross:,.0f} under section {c.section} is not supported; add it by hand")
+        if c.section == "192A" and c.gross:
+            notes.append(f"{c.name}: you withdrew Rs {c.gross:,.0f} of PF. If it is taxable, add it to the income")
+    found = {(t.tan, _section(t.section)) for t in tds}
+    inp.tds_credits = [
+        t for t in inp.tds_credits
+        if t.source != "26AS" and (t.tan.strip().upper(), _section(t.section)) not in found
+    ] + tds
+
+    tcs_by_tan: dict[str, TcsCreditIn] = {}
+    for c in statement.tcs:
+        row = tcs_by_tan.setdefault(c.tan, TcsCreditIn(collector_name=c.name, tan=c.tan, source="26AS"))
+        row.amount += max(0.0, c.tax)
+    inp.tcs_credits = [
+        t for t in inp.tcs_credits if t.source != "26AS" and t.tan.strip().upper() not in tcs_by_tan
+    ] + [t for t in tcs_by_tan.values() if t.amount]
+
+    dividends = sum(t.gross_amount for t in tds if _section(t.section) in _DIVIDEND)
+    if dividends and not inp.other_income.dividends:
+        inp.other_income.dividends = dividends
+        notes.append(
+            f"Filled in Rs {dividends:,.0f} of dividends. Form 26AS may not list every company; check the AIS"
+        )
+    return notes
+
+
+def _salary_notes(inp: ReturnInput, credit) -> list[str]:
+    forms = [f for f in inp.salary if f.employer_tan == credit.tan]
+    if not forms:
+        return [f"{credit.name} paid you a salary: attach its Form 16"]
+    claimed = sum(f.tds for f in forms)
+    if abs(claimed - credit.tax) > 1:
+        return [f"{credit.name}: the Form 16 shows Rs {claimed:,.0f} of tax but Form 26AS shows Rs {credit.tax:,.0f}"]
+    return []
+
+
+def merge_challan(inp: ReturnInput, receipt: ChallanReceipt) -> None:
+    row = ChallanIn(bsr_code=receipt.bsr_code, date=receipt.date, serial=receipt.serial, amount=receipt.amount)
+
+    def key(c: ChallanIn) -> tuple[str, str, int]:
+        return c.bsr_code.strip(), c.date, int(c.serial) if c.serial.strip().isdigit() else -1
+
+    inp.challans = [c for c in inp.challans if key(c) != key(row)] + [row]
 
 
 # ── rows ──────────────────────────────────────────────────────────────────────

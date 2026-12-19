@@ -74,11 +74,31 @@ class ForeignIncomeIn(BaseModel):
     fa_asset_overrides: list[dict] = Field(default_factory=list)
 
 
+class TdsCreditIn(BaseModel):
+    """Tax deducted by someone other than an employer (Form 26AS / Form 16A)."""
+
+    deductor_name: str = ""
+    tan: str = ""
+    section: str = "194A"               # as printed in Form 26AS
+    gross_amount: float = Field(default=0.0, ge=0)
+    tds: float = Field(default=0.0, ge=0)
+
+
+class TcsCreditIn(BaseModel):
+    """Tax collected at source, e.g. on a foreign remittance."""
+
+    collector_name: str = ""
+    tan: str = ""
+    amount: float = Field(default=0.0, ge=0)
+
+
 class ChallanIn(BaseModel):
+    """Advance tax (paid within the year) or self-assessment tax (paid after it)."""
+
     bsr_code: str = ""
     date: str = ""
     serial: str = ""
-    amount: float = 0.0
+    amount: float = Field(default=0.0, ge=0)
 
 
 class ReturnInput(BaseModel):
@@ -95,6 +115,8 @@ class ReturnInput(BaseModel):
     salary: list[Form16SummaryIn] = Field(default_factory=list)
     other_income: OtherIncomeIn = Field(default_factory=OtherIncomeIn)
     foreign: ForeignIncomeIn = Field(default_factory=ForeignIncomeIn)
+    tds_credits: list[TdsCreditIn] = Field(default_factory=list)
+    tcs_credits: list[TcsCreditIn] = Field(default_factory=list)
     challans: list[ChallanIn] = Field(default_factory=list)
     verification: dict[str, str] = Field(default_factory=dict)
     creation: dict[str, str] = Field(default_factory=dict)

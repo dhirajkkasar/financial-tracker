@@ -79,7 +79,12 @@ def validate_itr_json(doc: dict, ay_label: str, form: str = "ITR-2") -> Validati
             rule="schema",
         )
 
-    body = (doc.get("ITR") or {}).get("ITR2")
+    itr = doc.get("ITR") or {}
+    for node in (itr.get("ITR1"), (itr.get("ITR2") or {}).get("PartB_TTI")):
+        if isinstance(node, dict):
+            _check_taxes_paid(itr.get("ITR1") or itr["ITR2"], node, report)
+
+    body = itr.get("ITR2")
     if isinstance(body, dict):
         _audit_itemisation(body, report)
         _check_cg_112a_tie(body, report)          # rule 134
@@ -97,6 +102,31 @@ def _num(node: dict, *keys: str) -> float:
             return 0.0
         value = value.get(key, 0)
     return float(value or 0)
+
+
+# Part B cells -> the schedules (either form's) whose totals they carry.
+_TAXES_PAID = (
+    (("TDS",), (
+        ("TDSonSalaries", "TotalTDSonSalaries"), ("ScheduleTDS1", "TotalTDSonSalaries"),
+        ("TDSonOthThanSals", "TotalTDSonOthThanSals"), ("ScheduleTDS2", "TotalTDSonOthThanSals"),
+        ("ScheduleTDS3Dtls", "TotalTDS3Details"), ("ScheduleTDS3", "TotalTDS3OnOthThanSal"),
+    )),
+    (("TCS",), (("ScheduleTCS", "TotalSchTCS"),)),
+    (("AdvanceTax", "SelfAssessmentTax"), (
+        ("TaxPayments", "TotalTaxPayments"), ("ScheduleIT", "TotalTaxPayments"))),
+)
+
+
+def _check_taxes_paid(body: dict, node: dict, report: ValidationReport) -> None:
+    """Tax claimed as paid must be itemised in the schedules, and vice versa."""
+    for cells, schedules in _TAXES_PAID:
+        claimed = sum(_num(node, "TaxPaid", "TaxesPaid", c) for c in cells)
+        listed = sum(_num(body, *path) for path in schedules)
+        if claimed != listed:
+            report.add(
+                f"TaxPaid.TaxesPaid.{'+'.join(cells)}",
+                f"{claimed:g} claimed but the schedules list {listed:g}",
+            )
 
 
 def _audit_itemisation(body: dict, report: ValidationReport) -> None:

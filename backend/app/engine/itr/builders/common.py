@@ -9,9 +9,9 @@ rather than as a validation failure.
 """
 from __future__ import annotations
 
-from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Optional
 
+from app.engine.itr.rounding import rupees
 from app.engine.itr.tax_compute import chapter_via_declared  # noqa: F401  (re-exported for the builders)
 
 # Sample values for the literal regex patterns found in the official schema.
@@ -127,11 +127,6 @@ def merge(base: dict, overlay: dict) -> dict:
 # each builder: rupees are integers rounded half-up, a bad PAN or state code is
 # replaced by a valid placeholder (never emitted as-is), and a mobile number is
 # reduced to its last 10 digits.
-
-def rupees(x: float) -> int:
-    """Nearest rupee, half-up — the Common Offline Utility's convention."""
-    return int(Decimal(str(x or 0)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
-
 
 def safe_pan(pan: str) -> str:
     pan = (pan or "").strip().upper()

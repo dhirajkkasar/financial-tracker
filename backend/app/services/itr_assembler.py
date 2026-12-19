@@ -16,6 +16,7 @@ from app.engine.itr.ay import fy_to_ay
 from app.engine.itr.foreign_holdings import FOREIGN_ASSET_TYPES
 from app.engine.itr.form_selector import FormSelectionInput, select_form
 from app.engine.itr.schedule_112a import Schedule112ALot, build_schedule_112a
+from app.engine.itr import schedule_taxes_paid
 from app.engine.itr.tax_compute import (
     IncomeBuckets,
     allowed_chapter_via,
@@ -492,6 +493,10 @@ def assemble_draft(
     foreign_assets = _foreign_asset_rows(inp, summary, inp.fy_label, warnings, holdings, blockers)
     if inp.is_huf and not (inp.verification.get("name") and inp.verification.get("pan")):
         blockers.append("This is an HUF PAN: enter the name and own PAN of the Karta, who signs the return")
+    blockers.extend(schedule_taxes_paid.problems(inp))
+    warnings.extend(
+        schedule_taxes_paid.undeclared_income(inp, interest, dividends + foreign_dividends)
+    )
     warnings.extend(blockers)
     has_foreign_assets = bool(foreign_assets or holdings)
     has_foreign_income = bool(inp.foreign.dividends)

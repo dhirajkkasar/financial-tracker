@@ -32,8 +32,9 @@ from app.engine.itr.builders.common import (
     state_code,
     zero,
 )
+from app.engine.itr import schedule_taxes_paid
 from app.engine.itr.schema_loader import load_itr_schema
-from app.engine.itr.tax_compute import allowed_chapter_via
+from app.engine.itr.tax_compute import allowed_chapter_via, round_to_ten
 from app.schemas.itr_models import ReturnInput
 from app.services.itr_assembler import ReturnDraft
 
@@ -259,18 +260,13 @@ class Itr1Builder(ItrBuilder):
         tc["TotTaxPlusIntrstPay"] = net
 
     def _tax_paid(self, body: dict, draft: ReturnDraft, inp: ReturnInput) -> None:
-        tds = rupees(sum(f.tds for f in inp.salary))
-        payable = rupees(body["ITR1_TaxComputation"]["TotTaxPlusIntrstPay"])
+        schedules, paid = schedule_taxes_paid.build(inp, self.form)
+        body.update(schedules)
+        body["TaxPaid"]["TaxesPaid"].update(paid)
 
-        paid = body["TaxPaid"]["TaxesPaid"]
-        paid["TDS"] = tds
-        paid["TCS"] = 0
-        paid["AdvanceTax"] = 0
-        paid["SelfAssessmentTax"] = 0
-        paid["TotalTaxesPaid"] = tds
-
-        body["TaxPaid"]["BalTaxPayable"] = max(0, payable - tds)
-        body["Refund"]["RefundDue"] = max(0, tds - payable)
+        balance = rupees(body["ITR1_TaxComputation"]["TotTaxPlusIntrstPay"]) - paid["TotalTaxesPaid"]
+        body["TaxPaid"]["BalTaxPayable"] = rupees(round_to_ten(max(0, balance)))   # s.288B
+        body["Refund"]["RefundDue"] = rupees(round_to_ten(max(0, -balance)))
 
     def _ltcg_112a(self, body: dict, draft: ReturnDraft) -> None:
         """The one-page 112A summary ITR-1 carries (row detail lives in ITR-2)."""

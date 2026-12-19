@@ -4,7 +4,10 @@ import { api, apiUrl } from '@/lib/api'
 import { maskPan } from '@/lib/formatters'
 import { usePrivateMoney } from '@/hooks/usePrivateMoney'
 import { useMembers } from '@/context/MemberContext'
-import { ForeignAssetOverride, ItrDraft, ItrInput, ItrReturnDetail, ItrReturnSummary, ItrValidation } from '@/types'
+import {
+  ChallanInput, ForeignAssetOverride, ItrDraft, ItrInput, ItrReturnDetail, ItrReturnSummary,
+  ItrValidation, TcsCreditInput, TdsCreditInput,
+} from '@/types'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { ErrorBanner } from '@/components/ui/ErrorBanner'
 import { StatCard } from '@/components/ui/StatCard'
@@ -96,6 +99,80 @@ function ForeignAssetsEditor({
     </div>
   )
 }
+
+// ── Taxes already paid ────────────────────────────────────────────────────────
+
+type Column<T> = { key: keyof T & string; text: string; type?: string; options?: [string, string][] }
+
+/** An add/remove list of small records, one grid row each. */
+function RowsEditor<T extends object>({
+  title, hint, columns, rows, blank, addText, onChange,
+}: {
+  title: string
+  hint: string
+  columns: Column<T>[]
+  rows: T[]
+  blank: T
+  addText: string
+  onChange: (rows: T[]) => void
+}) {
+  const set = (i: number, key: string, value: string | number) =>
+    onChange(rows.map((r, j) => (j === i ? { ...r, [key]: value } : r)))
+  return (
+    <div className="mt-6">
+      <h2 className={sectionTitle}>{title}</h2>
+      <p className="mb-3 text-xs text-secondary">{hint}</p>
+      {rows.map((r, i) => (
+        <div key={i} className="mb-4 grid grid-cols-2 items-end gap-4 md:grid-cols-6">
+          {columns.map((c) => c.options ? (
+            <div key={c.key}>
+              <label className={label}>{c.text}</label>
+              <select
+                className={input}
+                value={String(r[c.key] ?? c.options[0][0])}
+                onChange={(e) => set(i, c.key, e.target.value)}
+              >
+                {c.options.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+              </select>
+            </div>
+          ) : (
+            <Field
+              key={c.key} label={c.text} type={c.type}
+              value={r[c.key] as string | number | undefined}
+              onChange={(v) => set(i, c.key, c.type ? v : num(v))}
+            />
+          ))}
+          <button className={buttonGhost} onClick={() => onChange(rows.filter((_, j) => j !== i))}>Remove</button>
+        </div>
+      ))}
+      <button className={buttonGhost} onClick={() => onChange([...rows, blank])}>{addText}</button>
+    </div>
+  )
+}
+
+const TDS_COLUMNS: Column<TdsCreditInput>[] = [
+  { key: 'deductor_name', text: 'Deductor', type: 'text' },
+  { key: 'tan', text: 'TAN', type: 'text' },
+  {
+    key: 'section', text: 'Section', options: [
+      ['194A', '194A: deposit interest'], ['194', '194: dividends'], ['194K', '194K: mutual funds'],
+      ['193', '193: bonds'], ['192A', '192A: PF withdrawal'], ['194DA', '194DA: life insurance'],
+    ],
+  },
+  { key: 'gross_amount', text: 'Amount paid to you' },
+  { key: 'tds', text: 'Tax deducted' },
+]
+const TCS_COLUMNS: Column<TcsCreditInput>[] = [
+  { key: 'collector_name', text: 'Collector', type: 'text' },
+  { key: 'tan', text: 'TAN', type: 'text' },
+  { key: 'amount', text: 'Tax collected' },
+]
+const CHALLAN_COLUMNS: Column<ChallanInput>[] = [
+  { key: 'bsr_code', text: 'BSR code', type: 'text' },
+  { key: 'date', text: 'Date paid', type: 'date' },
+  { key: 'serial', text: 'Challan number', type: 'text' },
+  { key: 'amount', text: 'Amount' },
+]
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 
@@ -338,6 +415,15 @@ export default function ItrPage() {
                     salary: salary.map((e2, j) => (j === i ? { ...e2, employer_name: v } : e2)),
                   })}
                 />
+                <Field
+                  label="Employer TAN"
+                  type="text"
+                  value={emp.employer_tan}
+                  onChange={(v) => setForm({
+                    ...form,
+                    salary: salary.map((e2, j) => (j === i ? { ...e2, employer_tan: v.toUpperCase() } : e2)),
+                  })}
+                />
                 {([
                   ['gross_salary', 'Gross salary'],
                   ['standard_deduction', 'Standard deduction'],
@@ -420,6 +506,24 @@ export default function ItrPage() {
                 </div>
               </div>
             )}
+            <RowsEditor
+              title="Tax deducted by banks and others (TDS)"
+              hint="From Form 26AS, not counting your employer. Tax left out here is a refund you lose."
+              columns={TDS_COLUMNS} rows={form.tds_credits ?? []} blank={{ section: '194A' }}
+              addText="Add TDS" onChange={(tds_credits) => setForm({ ...form, tds_credits })}
+            />
+            <RowsEditor
+              title="Tax collected at source (TCS)"
+              hint="For example on money sent abroad. Also in Form 26AS."
+              columns={TCS_COLUMNS} rows={form.tcs_credits ?? []} blank={{}}
+              addText="Add TCS" onChange={(tcs_credits) => setForm({ ...form, tcs_credits })}
+            />
+            <RowsEditor
+              title="Tax you paid yourself"
+              hint="Advance tax and self-assessment tax, from each challan receipt."
+              columns={CHALLAN_COLUMNS} rows={form.challans ?? []} blank={{}}
+              addText="Add challan" onChange={(challans) => setForm({ ...form, challans })}
+            />
             <ForeignAssetsEditor
               rows={foreignRows(form, draft)}
               onChange={(rows) => setForm({ ...form, foreign: { ...form.foreign, fa_asset_overrides: rows } })}

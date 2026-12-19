@@ -198,7 +198,7 @@ def test_a_salary_only_return_generates_a_valid_itr1(client, db):
         "address": {"line1": "1 Test Road", "line2": "Indiranagar",
                     "city": "Bengaluru", "state_code": "29",
                     "mobile": "9876543210", "email": "a@b.co"},
-        "salary": [{"employer_name": "Acme Ltd", "gross_salary": 2_000_000.0,
+        "salary": [{"employer_name": "Acme Ltd", "employer_tan": "BLRA00000Z", "gross_salary": 2_000_000.0,
                     "standard_deduction": 75_000.0, "tds": 250_000.0}],
         "other_income": {"savings_interest": 10_000.0},
     })

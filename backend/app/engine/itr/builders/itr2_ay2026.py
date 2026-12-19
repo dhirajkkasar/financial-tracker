@@ -25,6 +25,7 @@ from app.engine.itr.builders.common import (
     state_code as _state_code_value,
     template,
 )
+from app.engine.itr import schedule_taxes_paid
 from app.engine.itr.schema_loader import load_itr_schema
 from app.engine.itr.tax_compute import allowed_chapter_via, round_to_ten
 from app.schemas.itr_models import ReturnInput
@@ -105,7 +106,6 @@ class Itr2Builder(ItrBuilder):
         self._form(body)
         self._part_a(body, input_doc)
         self._schedule_s(body, input_doc)
-        self._schedule_tds1(body, input_doc)
         self._schedule_os(body, draft, input_doc)
         self._schedule_cg(body, draft)
         self._schedule_112a(body, draft)
@@ -243,28 +243,6 @@ class Itr2Builder(ItrBuilder):
         schedule["ProfessionalTaxUs16iii"] = round(prof_tax)
         schedule["DeductionUS16"] = round(std_ded + prof_tax)
         schedule["TotIncUnderHeadSalaries"] = round(gross - exempt_10 - std_ded - prof_tax)
-
-    def _schedule_tds1(self, body: dict, inp: ReturnInput) -> None:
-        """Tax deducted from salary, one row per employer."""
-        rows = [
-            {
-                "EmployerOrDeductorOrCollectDetl": {
-                    "TAN": f.employer_tan,
-                    "EmployerOrDeductorOrCollecterName": f.employer_name or "NA",
-                },
-                "IncChrgSal": max(0, _r(
-                    f.gross_salary - f.exemptions_10 - f.standard_deduction - f.professional_tax
-                    if f.gross_salary else f.total_taxable_income
-                )),
-                "TotalTDSSal": _r(f.tds),
-            }
-            for f in inp.salary if f.tds and f.employer_tan
-        ]
-        if rows:
-            body["ScheduleTDS1"] = {
-                "TDSonSalary": rows,
-                "TotalTDSonSalaries": sum(r["TotalTDSSal"] for r in rows),
-            }
 
     # ── Schedule OS: other income ─────────────────────────────────────────────
 
@@ -661,9 +639,10 @@ class Itr2Builder(ItrBuilder):
                 "TotTaxRelief": relief,
             }
 
-        taxes_paid = _r(sum(f.tds for f in inp.salary))
-        # Only salary TDS is known so far; other TDS, TCS and challans are not emitted.
-        tti["TaxPaid"]["TaxesPaid"].update(TDS=taxes_paid, TotalTaxesPaid=taxes_paid)
+        schedules, paid = schedule_taxes_paid.build(inp, self.form)
+        body.update(schedules)
+        tti["TaxPaid"]["TaxesPaid"].update(paid)
+        taxes_paid = paid["TotalTaxesPaid"]
         tti["TaxPaid"]["BalTaxPayable"] = _r(round_to_ten(max(0, total - taxes_paid)))   # s.288B
         tti["Refund"]["RefundDue"] = _r(round_to_ten(max(0, taxes_paid - total)))
 

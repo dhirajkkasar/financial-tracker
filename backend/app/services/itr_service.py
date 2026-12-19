@@ -19,23 +19,27 @@ from app.middleware.error_handler import NotFoundError, ValidationError
 from app.models.itr_return import ItrReturn
 from app.models.tax_loss_carryforward import LossType
 from app.repositories.unit_of_work import IUnitOfWorkFactory, UnitOfWork
-from app.schemas.itr_models import ReturnInput
+from app.schemas.itr_models import EmployerIn, ReturnInput
 from app.services.foreign_market_data import IForeignMarketData
+from app.services.itr_archive import ItrArchive
+from app.services.itr_portfolio import portfolio_facts
 
 logger = logging.getLogger(__name__)
 
 # Blocks that carry across years unchanged (identity + fixed blocks). These are
 # copied into a new AY's return; prior-year income/gains/challans are NOT.
 _SEED_BLOCKS = ("first_name", "middle_name", "last_name", "dob", "aadhaar", "address",
-                "bank_accounts", "verification", "creation", "regime", "residential_status")
+                "bank_accounts", "verification", "creation", "regime", "residential_status",
+                "employers", "assets_liabilities")
 
 
 class ItrService:
     def __init__(self, uow_factory: IUnitOfWorkFactory, tax_service=None,
-                 market_data: Optional[IForeignMarketData] = None):
+                 market_data: Optional[IForeignMarketData] = None, archive: Optional[ItrArchive] = None):
         self._uow_factory = uow_factory
         self._tax_service = tax_service
         self._market_data = market_data
+        self._archive = archive or ItrArchive(None)
 
     # ── prepare / read ─────────────────────────────────────────────────────────
 
@@ -122,7 +126,26 @@ class ItrService:
             self._fill_next_year(uow, inp, member_id, filed.fy_label)
             if uow.itr_returns.filed_through(member_id) == filed.fy_label:
                 self._replace_losses(uow, member_id, filed)
-            return record, filed.warnings
+            warnings = filed.warnings + self._schema_notes(filed)
+        self._archive.save(filed.pan.upper(), filed.ay_label, "filed", filed.form, file_bytes.decode())
+        return record, warnings
+
+    @staticmethod
+    def _schema_notes(filed) -> list[str]:
+        """Note a file unlike the official format. Places only: its values are personal."""
+        from app.engine.itr.schema_loader import MissingItrSchemaError
+        from app.engine.itr.schema_validation import validate_itr_json
+
+        try:
+            report = validate_itr_json(filed.document, filed.ay_label, f"ITR-{filed.form[-1]}")
+        except MissingItrSchemaError:
+            return []          # an older year, whose format is not bundled
+        places = sorted({i.path.split("/")[2] if i.path.count("/") > 1 else i.path for i in report.issues
+                         if i.rule == "schema"})
+        if not places:
+            return []
+        return ["The file does not fully match the official format; check it is the filed one. Differs in: "
+                + ", ".join(places)]
 
     def _fill_next_year(self, uow: UnitOfWork, filed: ReturnInput, member_id: int, fy_label: str) -> None:
         """Fill the blanks of a next-year return that was opened before the import."""
@@ -187,6 +210,7 @@ class ItrService:
                     break
             else:
                 current.salary.append(summary)
+            _recall_employers(current)
             uow.itr_returns.save_input(return_id, current.model_dump_json())
             return current, list(summary.warnings)
 
@@ -284,31 +308,62 @@ class ItrService:
 
     def assemble(self, return_id: int):
         """Build the ITR draft from portfolio gains + the return input document."""
-        from app.services.itr_assembler import assemble_draft
-
-        if self._tax_service is None:
-            raise RuntimeError("ItrService.assemble requires a TaxService")
         record = self.get(return_id)
         if record is None:
             raise NotFoundError(f"ITR return {return_id} not found")
         self._require_editable(record)
-        inp = self.get_input(return_id)
-        summary = self._tax_service.get_tax_summary(
-            record.fy_label, member_id=record.member_id
-        )
-        holdings = self._foreign_holdings(record.member_id, record.fy_label)
-        try:
-            draft = assemble_draft(inp, summary, foreign_holdings=holdings)
-        except ValueError as exc:
-            # e.g. a foreign amount needing a TT Buy rate that is not in the table.
-            raise ValidationError(f"Cannot assemble the draft: {exc}") from exc
-        # Outstanding taxpayer details stop generation, never a draft.
-        draft.blockers.extend(missing_facts(inp))
+        draft = self._build_draft(record, self.get_input(return_id))
         with self._uow_factory() as uow:
             uow.itr_returns.save_draft(
                 return_id, json.dumps(draft.to_json_dict()), form_type=draft.form
             )
         return draft
+
+    def _build_draft(self, record: ItrReturn, inp: ReturnInput):
+        from app.services.itr_assembler import assemble_draft
+
+        if self._tax_service is None:
+            raise RuntimeError("ItrService.assemble requires a TaxService")
+        summary = self._tax_service.get_tax_summary(
+            record.fy_label, member_id=record.member_id
+        )
+        holdings = self._foreign_holdings(record.member_id, record.fy_label)
+        with self._uow_factory() as uow:
+            portfolio = portfolio_facts(uow, record.member_id, record.fy_label)
+        try:
+            draft = assemble_draft(inp, summary, foreign_holdings=holdings, portfolio=portfolio)
+        except ValueError as exc:
+            # e.g. a foreign amount needing a TT Buy rate that is not in the table.
+            raise ValidationError(f"Cannot assemble the draft: {exc}") from exc
+        # Outstanding taxpayer details stop generation, never a draft.
+        draft.blockers.extend(missing_facts(inp))
+        return draft
+
+    def readiness(self, return_id: int) -> dict:
+        """What is still missing, without saving or stopping anything."""
+        record = self.get(return_id)
+        if record is None:
+            raise NotFoundError(f"ITR return {return_id} not found")
+        self._require_editable(record)
+        inp = self.get_input(return_id)
+        previous_fy = ay_to_fy(record.fy_label)
+        with self._uow_factory() as uow:
+            portfolio = portfolio_facts(uow, record.member_id, record.fy_label)
+            filed = uow.itr_returns.filed_through(record.member_id) or ""
+        missing = []
+        if not inp.salary and (inp.employers or portfolio["vests"] or portfolio["vested"]):
+            missing.append("Attach the Form 16: this PAN has had an employer")
+        if inp.ais is None:
+            missing.append("Upload the AIS and Form 26AS, to fill in interest, dividends and tax already paid")
+        if filed < previous_fy:
+            missing.append(
+                f"Import the filed return for FY {previous_fy}: losses it carried forward are not known without it"
+            )
+        try:
+            missing.extend(self._build_draft(record, inp).blockers)
+        except ValidationError as exc:
+            missing.append(str(exc))
+        return {"ready": not missing, "missing": missing, "sold": portfolio["sold"]}
 
     def _foreign_holdings(self, member_id: int, fy_label: str) -> list[dict]:
         """Foreign shares held in the Schedule FA window, sold or not."""
@@ -472,8 +527,27 @@ class ItrService:
                 }
             )
             merged = ReturnInput.model_validate(_deep_merge(current, patch))
+            _recall_employers(merged)
             uow.itr_returns.save_input(return_id, merged.model_dump_json())
             return merged
+
+
+def _recall_employers(inp: ReturnInput) -> None:
+    """Fill a blank employer address from the last one used for that TAN, and remember new ones."""
+    known = {e.tan: e for e in inp.employers}
+    for f in inp.salary:
+        tan = f.employer_tan.strip().upper()
+        if not tan:
+            continue
+        old = known.get(tan, EmployerIn(tan=tan))
+        f.employer_address = f.employer_address or old.address
+        f.employer_city = f.employer_city or old.city
+        f.employer_state_code = f.employer_state_code or old.state_code
+        f.employer_pin = f.employer_pin or old.pin
+        if f.employer_address:
+            known[tan] = EmployerIn(tan=tan, address=f.employer_address, city=f.employer_city,
+                                    state_code=f.employer_state_code, pin=f.employer_pin)
+    inp.employers = list(known.values())
 
 
 def _describes(row: dict, holding: dict) -> bool:

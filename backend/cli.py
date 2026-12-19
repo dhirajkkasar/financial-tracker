@@ -722,13 +722,15 @@ def cmd_fetch_corp_actions(asset_id: int | None = None) -> dict:
         print(f"✓ Corp actions for asset {asset_id}: "
               f"bonus={result.get('bonus_created', 0)}, "
               f"split={result.get('split_applied', 0)}, "
-              f"dividend={result.get('dividend_created', 0)}")
+              f"dividend={result.get('dividend_created', 0)}, "
+              f"dividends corrected={result.get('dividend_updated', 0)}")
     else:
         result = _api("post", "/corp-actions/fetch-all")
         print(f"✓ Corp actions (all stocks): "
               f"bonus={result.get('bonus_created', 0)}, "
               f"split={result.get('split_applied', 0)}, "
-              f"dividend={result.get('dividend_created', 0)}")
+              f"dividend={result.get('dividend_created', 0)}, "
+              f"dividends corrected={result.get('dividend_updated', 0)}")
     return result
 
 
@@ -809,6 +811,30 @@ def cmd_itr_form16(pan: str, fy: str, file_path: str) -> dict:
     print(f"✓ Attached Form 16 to return {return_id} — {employers} employer(s) on file")
     for warning in result.get("warnings") or []:
         print(f"  ⚠ {warning}")
+    return result
+
+
+def cmd_itr_import_filed(pan: str, file_path: str) -> dict:
+    """Import an officially filed JSON; its details and losses seed later years."""
+    member_id = _itr_member_id(pan)
+    with open(file_path, "rb") as fh:
+        result = _api("post", "/itr/filed", params={"member_id": member_id},
+                      files={"file": (os.path.basename(file_path), fh, "application/json")})
+    print(f"✓ Imported the filed return for AY {result['ay_label']}")
+    for warning in result.get("warnings") or []:
+        print(f"  ⚠ {warning}")
+    return result
+
+
+def cmd_itr_check(pan: str, fy: str) -> dict:
+    """List what is still missing from a return."""
+    _, return_id = _itr_lookup(pan, fy)
+    result = _api("get", f"/itr/returns/{return_id}/readiness")
+    print("✓ Nothing is missing" if result["ready"] else "Still missing:")
+    for item in result["missing"]:
+        print(f"  • {item}")
+    if result["sold"]:
+        print("  Sales on record: " + ", ".join(result["sold"]))
     return result
 
 
@@ -1176,6 +1202,13 @@ def build_parser() -> argparse.ArgumentParser:
     _itr_pan_fy(s_itr_f16)
     s_itr_f16.add_argument("--file", required=True, help="Path to the Form 16 PDF")
 
+    s_itr_filed = itr_sub.add_parser("import-filed", help="Import a filed return's JSON")
+    s_itr_filed.add_argument("--pan", required=True, help="Member PAN")
+    s_itr_filed.add_argument("--file", required=True, help="Path to the filed ITR JSON")
+
+    s_itr_chk = itr_sub.add_parser("check", help="List what is still missing from a return")
+    _itr_pan_fy(s_itr_chk)
+
     s_itr_asm = itr_sub.add_parser("assemble",
                                    help="Assemble the draft from portfolio gains + input")
     _itr_pan_fy(s_itr_asm)
@@ -1312,6 +1345,10 @@ def main():
             cmd_itr_list(args.pan)
         elif args.itr_action == "form16":
             cmd_itr_form16(args.pan, args.fy, args.file)
+        elif args.itr_action == "import-filed":
+            cmd_itr_import_filed(args.pan, args.file)
+        elif args.itr_action == "check":
+            cmd_itr_check(args.pan, args.fy)
         elif args.itr_action == "assemble":
             cmd_itr_assemble(args.pan, args.fy)
         elif args.itr_action == "generate":

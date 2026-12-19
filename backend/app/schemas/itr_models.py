@@ -39,6 +39,9 @@ class Form16SummaryIn(BaseModel):
     employer_name: str = ""
     employer_tan: str = ""
     employer_address: str = ""
+    employer_city: str = ""
+    employer_state_code: str = ""
+    employer_pin: Optional[int] = None
     employee_pan: str = ""
     employee_name: str = ""
     period_from: Optional[str] = None
@@ -94,6 +97,42 @@ class DeductionsIn(BaseModel):
     section_80c: list[PaymentIn] = Field(default_factory=list)
     health: HealthInsuranceIn = Field(default_factory=HealthInsuranceIn)
     other: dict[str, float] = Field(default_factory=dict)      # schema section name -> amount
+
+
+class EmployerIn(BaseModel):
+    """An employer's address, remembered from year to year by TAN."""
+
+    tan: str = ""
+    address: str = ""
+    city: str = ""
+    state_code: str = ""
+    pin: Optional[int] = None
+
+
+class PropertyIn(BaseModel):
+    description: str = ""
+    line1: str = ""
+    area: str = ""
+    city: str = ""
+    state_code: str = ""
+    pin: Optional[int] = None
+    amount: float = Field(default=0.0, ge=0)
+
+
+class AssetsLiabilitiesIn(BaseModel):
+    """Schedule AL, at cost on 31 March."""
+
+    immovable: list[PropertyIn] = Field(default_factory=list)
+    deposits: float = Field(default=0.0, ge=0)
+    shares: float = Field(default=0.0, ge=0)
+    insurance: float = Field(default=0.0, ge=0)
+    loans_given: float = Field(default=0.0, ge=0)
+    cash: float = Field(default=0.0, ge=0)
+    jewellery: float = Field(default=0.0, ge=0)
+    art: float = Field(default=0.0, ge=0)
+    vehicles: float = Field(default=0.0, ge=0)
+    liabilities: float = Field(default=0.0, ge=0)
+    confirmed_fy: str = ""              # carried to later years, which must confirm it again
 
 
 class AisIncomeIn(BaseModel):
@@ -164,6 +203,8 @@ class ReturnInput(BaseModel):
     salary: list[Form16SummaryIn] = Field(default_factory=list)
     other_income: OtherIncomeIn = Field(default_factory=OtherIncomeIn)
     ais: Optional[AisIncomeIn] = None
+    employers: list[EmployerIn] = Field(default_factory=list)
+    assets_liabilities: Optional[AssetsLiabilitiesIn] = None
     deductions: DeductionsIn = Field(default_factory=DeductionsIn)
     foreign: ForeignIncomeIn = Field(default_factory=ForeignIncomeIn)
     tds_credits: list[TdsCreditIn] = Field(default_factory=list)

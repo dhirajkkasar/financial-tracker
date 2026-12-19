@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { Asset, AssetType, Transaction, Valuation, FDDetail, Goal, GoalAllocation, ReturnResult, OverviewReturns, BreakdownResponse, LotsResponse, PaginatedTransactions, AllocationResponse, GainersResponse, ImportantData, BulkReturnResponse, TaxSummaryResponse, UnrealisedResponse, HarvestResponse, PortfolioSnapshot, ItrReturnSummary, ItrReturnDetail, ItrDraft, ItrInput, ItrValidation, ItrFiledImport, ItrForm16Upload } from '@/types'
+import { Asset, AssetType, Transaction, Valuation, FDDetail, Goal, GoalAllocation, ReturnResult, OverviewReturns, BreakdownResponse, LotsResponse, PaginatedTransactions, AllocationResponse, GainersResponse, ImportantData, BulkReturnResponse, TaxSummaryResponse, UnrealisedResponse, HarvestResponse, PortfolioSnapshot, ItrReturnSummary, ItrReadiness, ItrReturnDetail, ItrDraft, ItrInput, ItrValidation, ItrFiledImport, ItrForm16Upload } from '@/types'
 import { Member } from '@/constants'
 
 export class ApiError extends Error {
@@ -182,6 +182,8 @@ export const api = {
         headers: { 'Content-Type': 'multipart/form-data' },
       }).then((r) => r.data)
     },
+    readiness: (id: number) =>
+      client.get<ItrReadiness>(`/itr/returns/${id}/readiness`).then((r) => r.data),
     assemble: (id: number) =>
       client.post<ItrDraft>(`/itr/returns/${id}/assemble`).then((r) => r.data),
     validate: (id: number) =>

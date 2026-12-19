@@ -65,8 +65,19 @@ class ItrDraftResponse(BaseModel):
     foreign_income: list = []
     foreign_holdings: list = []
     regime_comparison: dict = {}
+    dividend_periods: dict = {}
+    portfolio_assets: dict = {}
+    needs_assets_liabilities: bool = False
     warnings: list[str]
     blockers: list[str] = []
+
+
+class ItrReadinessResponse(BaseModel):
+    """What is still missing. Advice only: it never stops assembling or generating."""
+
+    ready: bool
+    missing: list[str]
+    sold: list[str]         # holdings with sales this year, to spot a statement not imported
 
 
 class ItrValidationIssue(BaseModel):

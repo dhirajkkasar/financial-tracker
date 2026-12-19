@@ -96,3 +96,21 @@ def test_a_bonus_already_recorded_under_a_nearby_date_is_not_added_again(db):
     result = _run(db, ("31-May-2018", "Bonus 1:1"), ("01-Sep-2018", "Dividend - Rs 5 Per Share"))
     assert (result["bonus_created"], result["bonus_skipped"]) == (0, 1)
     assert _dividends(db) == [(2, 10)]
+
+
+def test_a_notice_with_a_bonus_and_a_dividend_applies_both(db, ten):
+    result = _run(db, ("01-Mar-2021", "Bonus 1:1 /Dividend- Rs 29 Per Share"))
+    assert result["bonus_created"] == 1
+    assert _dividends(db) == [(10, 290)]
+
+
+def test_shares_since_sold_still_get_the_dividends_earned_while_held(db):
+    a = _asset(db, make_member(db, pan="ABCPE1234F"), AssetType.STOCK_IN,
+               [(T.BUY, "2020-01-01", 10, -1_000), (T.SELL, "2022-01-01", 10, 2_000)])
+    a.is_active = False
+    db.flush()
+    svc = CorpActionsService(db)
+    svc.fetcher.fetch = lambda *_: [{"exDate": d, "subject": "Dividend - Rs 2 Per Share"}
+                                    for d in ("01-Mar-2021", "01-Mar-2023")]
+    svc.process_all_stocks()
+    assert _dividends(db) == [(10, 20)]

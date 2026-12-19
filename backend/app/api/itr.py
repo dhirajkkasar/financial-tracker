@@ -14,6 +14,7 @@ from app.schemas.itr import (
     ItrFiscalYearsResponse,
     ItrForm16UploadResponse,
     ItrPrepareRequest,
+    ItrReadinessResponse,
     ItrReturnDetail,
     ItrReturnListResponse,
     ItrReturnSummary,
@@ -117,6 +118,12 @@ def fill_foreign_values(return_id: int, svc: ItrService = Depends(get_itr_servic
     """Fill Schedule FA's peak and closing values from share prices and SBI rates."""
     inp, notes = svc.fill_foreign_values(return_id)
     return ItrForm16UploadResponse(input=inp, warnings=notes)
+
+
+@router.get("/returns/{return_id}/readiness", response_model=ItrReadinessResponse)
+def check_readiness(return_id: int, svc: ItrService = Depends(get_itr_service)):
+    """List what is missing before the return can be complete. Changes nothing."""
+    return svc.readiness(return_id)
 
 
 @router.post("/returns/{return_id}/assemble", response_model=ItrDraftResponse)

@@ -3,7 +3,7 @@ from datetime import date
 
 from app.models.asset import Asset, AssetClass, AssetType
 from app.models.transaction import Transaction, TransactionType
-from tests.factories import make_member
+from tests.factories import ITR_IDENTITY, make_member
 
 
 def _seed_stcg_2024(db, member_id: int) -> None:
@@ -31,6 +31,7 @@ def test_generate_ay2025_without_bundled_schema_is_422(client, db):
     m = make_member(db, pan="ABCPE1234F", name="Test Taxpayer")
     _seed_stcg_2024(db, m.id)
     r = client.post("/itr/returns", json={"member_id": m.id, "fy": "2024-25"}).json()
+    client.put(f"/itr/returns/{r['id']}/input", json=ITR_IDENTITY)
     assert client.post(f"/itr/returns/{r['id']}/assemble").status_code == 200
 
     resp = client.post(f"/itr/returns/{r['id']}/generate")

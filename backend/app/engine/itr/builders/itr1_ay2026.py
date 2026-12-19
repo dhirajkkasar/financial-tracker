@@ -32,7 +32,7 @@ from app.engine.itr.builders.common import (
     state_code,
     zero,
 )
-from app.engine.itr import schedule_taxes_paid
+from app.engine.itr import identity, schedule_taxes_paid
 from app.engine.itr.schema_loader import load_itr_schema
 from app.engine.itr.tax_compute import allowed_chapter_via, round_to_ten
 from app.schemas.itr_models import ReturnInput
@@ -142,7 +142,9 @@ class Itr1Builder(ItrBuilder):
     def _personal_info(self, body: dict, inp: ReturnInput) -> None:
         addr = inp.address
         personal = body["PersonalInfo"]
-        personal["AssesseeName"] = {"SurNameOrOrgName": inp.name or "NA"}
+        personal["AssesseeName"] = identity.assessee_name(inp)
+        extra_personal, extra_address = identity.optional_cells(inp)
+        personal.update(extra_personal)
         personal["PAN"] = safe_pan(inp.pan)
         personal["Address"] = {
             "ResidenceNo": addr.line1 or "NA",
@@ -153,6 +155,7 @@ class Itr1Builder(ItrBuilder):
             "CountryCodeMobile": 91,
             "MobileNo": mobile(addr.mobile),
             "EmailAddress": addr.email or "a@b.co",
+            **extra_address,
         }
         personal["SecondaryAdd"] = "N"
         personal["DOB"] = inp.dob or "1990-01-01"
@@ -267,6 +270,8 @@ class Itr1Builder(ItrBuilder):
         balance = rupees(body["ITR1_TaxComputation"]["TotTaxPlusIntrstPay"]) - paid["TotalTaxesPaid"]
         body["TaxPaid"]["BalTaxPayable"] = rupees(round_to_ten(max(0, balance)))   # s.288B
         body["Refund"]["RefundDue"] = rupees(round_to_ten(max(0, -balance)))
+        if inp.bank_accounts:
+            body["Refund"]["BankAccountDtls"] = {"AddtnlBankDetails": identity.bank_rows(inp.bank_accounts)}
 
     def _ltcg_112a(self, body: dict, draft: ReturnDraft) -> None:
         """The one-page 112A summary ITR-1 carries (row detail lives in ITR-2)."""
@@ -285,7 +290,7 @@ class Itr1Builder(ItrBuilder):
 
     def _verification(self, body: dict, inp: ReturnInput) -> None:
         decl = body["Verification"]["Declaration"]
-        decl["AssesseeVerName"] = inp.verification.get("name") or inp.name or "NA"
+        decl["AssesseeVerName"] = inp.verification.get("name") or inp.full_name or "NA"
         decl["FatherName"] = inp.verification.get("father_name") or "NA"
         decl["AssesseeVerPAN"] = safe_pan(inp.pan)
         body["Verification"]["Capacity"] = inp.verification.get("capacity") or "S"

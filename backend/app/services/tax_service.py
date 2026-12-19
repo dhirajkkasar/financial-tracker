@@ -103,6 +103,9 @@ class TaxService:
         value for the same member/FY/type, so re-running the summary is safe)."""
         if member_id is None or amount <= 0:
             return
+        # A filed return settles the losses up to its year; our estimate must not.
+        if fy_label <= (uow.itr_returns.filed_through(member_id) or ""):
+            return
         # 8-year carry-forward: expires 8 FYs after the loss FY
         fy_start_year = int(fy_label.split("-")[0])
         expires_fy = f"{fy_start_year + 8}-{str(fy_start_year + 9)[-2:]}"

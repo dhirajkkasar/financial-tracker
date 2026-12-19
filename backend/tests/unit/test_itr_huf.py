@@ -1,5 +1,6 @@
 """HUF returns, and PANs whose only income is from investments (no Form 16)."""
 from app.engine.itr.builders import get_builder
+from app.engine.itr.identity import missing_facts
 from app.engine.itr.schema_validation import validate_itr_json
 from app.engine.itr.tax_compute import IncomeBuckets, compute_return_tax
 from app.schemas.itr_models import ReturnInput
@@ -45,8 +46,8 @@ def test_the_karta_signs_an_huf_return():
 
 
 def test_an_huf_return_without_karta_details_is_blocked():
-    d, _ = _draft("ABCHE1234F")
-    assert any("Karta" in b for b in d.blockers)
+    _, inp = _draft("ABCHE1234F")
+    assert any("own PAN of the Karta" in m for m in missing_facts(inp))
 
 
 def test_an_huf_still_uses_its_unused_basic_exemption():

@@ -5,7 +5,7 @@ import { maskPan } from '@/lib/formatters'
 import { usePrivateMoney } from '@/hooks/usePrivateMoney'
 import { useMembers } from '@/context/MemberContext'
 import {
-  ChallanInput, ForeignAssetOverride, ItrDraft, ItrInput, ItrReturnDetail, ItrReturnSummary,
+  BankAccountInput, ChallanInput, ForeignAssetOverride, ItrAddressInput, ItrDraft, ItrInput, ItrReturnDetail, ItrReturnSummary,
   ItrValidation, TcsCreditInput, TdsCreditInput,
 } from '@/types'
 import { Skeleton } from '@/components/ui/Skeleton'
@@ -150,6 +150,88 @@ function RowsEditor<T extends object>({
   )
 }
 
+const BANK_COLUMNS: Column<BankAccountInput>[] = [
+  { key: 'bank_name', text: 'Bank', type: 'text' },
+  { key: 'account_number', text: 'Account number', type: 'password' },
+  { key: 'ifsc', text: 'IFSC', type: 'text' },
+  {
+    key: 'account_type', text: 'Type', options: [
+      ['SBA', 'Savings'], ['CA', 'Current'], ['NRO', 'NRO'], ['NRE', 'NRE'], ['OTH', 'Other'],
+    ],
+  },
+  { key: 'is_refund_account', text: 'Refund here', options: [['false', 'No'], ['true', 'Yes']] },
+]
+
+// The official form's state codes.
+const STATES = [
+  'Andaman and Nicobar Islands', 'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chandigarh',
+  'Dadra and Nagar Haveli', 'Daman and Diu', 'Delhi', 'Goa', 'Gujarat', 'Haryana', 'Himachal Pradesh',
+  'Jammu and Kashmir', 'Karnataka', 'Kerala', 'Lakshadweep', 'Madhya Pradesh', 'Maharashtra', 'Manipur',
+  'Meghalaya', 'Mizoram', 'Nagaland', 'Odisha', 'Puducherry', 'Punjab', 'Rajasthan', 'Sikkim',
+  'Tamil Nadu', 'Tripura', 'Uttar Pradesh', 'West Bengal', 'Chhattisgarh', 'Uttarakhand', 'Jharkhand',
+  'Telangana', 'Ladakh',
+]
+
+function TaxpayerEditor({ form, onChange }: { form: ItrInput; onChange: (form: ItrInput) => void }) {
+  const isHuf = form.pan?.[3]?.toUpperCase() === 'H'
+  const address = form.address ?? {}
+  const setAddress = (patch: ItrAddressInput) => onChange({ ...form, address: { ...address, ...patch } })
+  const verification = form.verification ?? {}
+  const setVerification = (key: string, v: string) =>
+    onChange({ ...form, verification: { ...verification, [key]: v } })
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+        {isHuf ? (
+          <Field label="HUF name" type="text" value={form.name} onChange={(v) => onChange({ ...form, name: v })} />
+        ) : (
+          <>
+            <Field label="First name" type="text" value={form.first_name} onChange={(v) => onChange({ ...form, first_name: v })} />
+            <Field label="Middle name" type="text" value={form.middle_name} onChange={(v) => onChange({ ...form, middle_name: v })} />
+            <Field label="Last name" type="text" value={form.last_name} onChange={(v) => onChange({ ...form, last_name: v })} />
+            <Field label="Aadhaar" type="password" value={form.aadhaar} onChange={(v) => onChange({ ...form, aadhaar: v })} />
+          </>
+        )}
+        <Field
+          label={isHuf ? 'Date formed' : 'Date of birth'} type="date"
+          value={form.dob ?? ''} onChange={(v) => onChange({ ...form, dob: v || null })}
+        />
+        {isHuf && (
+          <>
+            <Field label="Karta name" type="text" value={String(verification.name ?? '')} onChange={(v) => setVerification('name', v)} />
+            <Field label="Karta's own PAN" type="text" value={String(verification.pan ?? '')} onChange={(v) => setVerification('pan', v.toUpperCase())} />
+          </>
+        )}
+        <Field
+          label={isHuf ? "Karta's father's name" : "Father's name"} type="text"
+          value={String(verification.father_name ?? '')} onChange={(v) => setVerification('father_name', v)}
+        />
+        <Field label="Flat / house" type="text" value={address.line1} onChange={(v) => setAddress({ line1: v })} />
+        <Field label="Building" type="text" value={address.building} onChange={(v) => setAddress({ building: v })} />
+        <Field label="Road" type="text" value={address.road} onChange={(v) => setAddress({ road: v })} />
+        <Field label="Area" type="text" value={address.line2} onChange={(v) => setAddress({ line2: v })} />
+        <Field label="City / district" type="text" value={address.city} onChange={(v) => setAddress({ city: v })} />
+        <div>
+          <label className={label}>State</label>
+          <select className={input} value={address.state_code ?? ''} onChange={(e) => setAddress({ state_code: e.target.value })}>
+            <option value="">Select</option>
+            {STATES.map((s, i) => <option key={s} value={String(i + 1).padStart(2, '0')}>{s}</option>)}
+          </select>
+        </div>
+        <Field label="PIN code" value={address.pin ?? ''} onChange={(v) => setAddress({ pin: v ? num(v) : null })} />
+        <Field label="Mobile" type="text" value={address.mobile ?? ''} onChange={(v) => setAddress({ mobile: v })} />
+        <Field label="Email" type="email" value={address.email ?? ''} onChange={(v) => setAddress({ email: v })} />
+      </div>
+      <RowsEditor
+        title="Bank accounts"
+        hint="Every account you hold, with at least one marked for the refund."
+        columns={BANK_COLUMNS} rows={form.bank_accounts ?? []} blank={{ account_type: 'SBA', is_refund_account: 'false' }}
+        addText="Add bank account" onChange={(bank_accounts) => onChange({ ...form, bank_accounts })}
+      />
+    </>
+  )
+}
+
 const TDS_COLUMNS: Column<TdsCreditInput>[] = [
   { key: 'deductor_name', text: 'Deductor', type: 'text' },
   { key: 'tan', text: 'TAN', type: 'text' },
@@ -188,6 +270,7 @@ export default function ItrPage() {
   const [draft, setDraft] = useState<ItrDraft | null>(null)
   const [validation, setValidation] = useState<ItrValidation | null>(null)
   const [warnings, setWarnings] = useState<string[]>([])
+  const [importNotes, setImportNotes] = useState<string[]>([])
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -273,6 +356,18 @@ export default function ItrPage() {
     setWarnings(result.warnings)
   })
 
+  const onImportFiled = (file: File) => run('import', async () => {
+    if (memberId === null) return
+    const result = await api.itr.importFiled(memberId, file)
+    setImportNotes([
+      `Imported the filed AY ${result.ay_label} return. Its details and losses will carry into the next year.`,
+      ...result.warnings,
+    ])
+    await loadExisting(memberId)
+    // A return opened before the import may have had its blanks filled.
+    if (record) await openRecord(record.id)
+  })
+
   const onAssemble = () => run('assemble', async () => {
     if (!record) return
     // Save first: the draft is built from the stored input, and reloading it below
@@ -320,7 +415,7 @@ export default function ItrPage() {
           {members.length > 0 && (
             <select
               value={memberId ?? ''}
-              onChange={(e) => { setMemberId(Number(e.target.value)); setRecord(null); setDraft(null); setForm(null) }}
+              onChange={(e) => { setMemberId(Number(e.target.value)); setImportNotes([]); setRecord(null); setDraft(null); setForm(null) }}
               className="rounded-lg border border-border bg-card px-3 py-1.5 text-sm text-primary focus:outline-none focus:ring-2 focus:ring-accent"
             >
               {members.map((m) => (
@@ -339,6 +434,31 @@ export default function ItrPage() {
             {busy === 'prepare' ? 'Preparing…' : 'Prepare return'}
           </button>
         </div>
+      </div>
+
+      {/* ── Last year's filed return ── */}
+      <div className={card} style={cardStyle}>
+        <h2 className={sectionTitle}>Import a filed return</h2>
+        <label className={label}>
+          The JSON of a return already filed for this PAN (read locally). It brings in personal details, bank
+          accounts and losses carried forward.
+        </label>
+        <input
+          type="file"
+          accept="application/json,.json"
+          className="block w-full text-xs text-secondary file:mr-3 file:rounded-lg file:border-0 file:bg-accent file:px-3 file:py-1.5 file:text-xs file:text-white"
+          onChange={(e) => {
+            const file = e.target.files?.[0]
+            if (file) onImportFiled(file)
+            e.target.value = ''
+          }}
+          disabled={busy !== null || memberId === null}
+        />
+        {importNotes.length > 0 && (
+          <ul className="mt-3 space-y-1">
+            {importNotes.map((n) => <li key={n} className="text-xs text-secondary">{n}</li>)}
+          </ul>
+        )}
       </div>
 
       {/* ── Existing returns for this PAN ── */}
@@ -362,10 +482,14 @@ export default function ItrPage() {
                   <td className="py-2.5 pr-4 text-secondary">{r.ay_label}</td>
                   <td className="py-2.5 pr-4 text-secondary">{r.form_type}</td>
                   <td className="py-2.5 pr-4">
-                    <span className={r.status === 'generated' ? 'text-gain' : 'text-tertiary'}>{r.status}</span>
+                    <span className={r.status !== 'draft' ? 'text-gain' : 'text-tertiary'}>{r.status}</span>
                   </td>
                   <td className="py-2.5 text-right">
-                    <button className={buttonGhost} onClick={() => openRecord(r.id)} disabled={busy !== null}>Open</button>
+                    {r.status === 'filed' ? (
+                      <a className={buttonGhost} href={apiUrl(`/itr/returns/${r.id}/json`)}>Download</a>
+                    ) : (
+                      <button className={buttonGhost} onClick={() => openRecord(r.id)} disabled={busy !== null}>Open</button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -444,6 +568,12 @@ export default function ItrPage() {
             ))}
           </div>
 
+          {/* ── Taxpayer ── */}
+          <div className={card} style={cardStyle}>
+            <h2 className={sectionTitle}>Taxpayer details</h2>
+            <TaxpayerEditor form={form} onChange={setForm} />
+          </div>
+
           {/* ── Income + regime ── */}
           <div className={card} style={cardStyle}>
             <h2 className={sectionTitle}>Income, deductions and regime</h2>
@@ -459,7 +589,7 @@ export default function ItrPage() {
                 </label>
               ))}
               <span className="text-[11px] text-tertiary">
-                Chapter VI-A deductions from the Form 16 only apply under the old regime.
+                Under the new regime only a few Form 16 deductions apply, such as the employer NPS contribution.
               </span>
             </div>
             <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
@@ -489,23 +619,6 @@ export default function ItrPage() {
                 onChange={(v) => setForm({ ...form, foreign: { ...form.foreign, tax_paid_abroad: num(v) } })}
               />
             </div>
-            {form.pan?.[3]?.toUpperCase() === 'H' && (
-              <div className="mt-6">
-                <h2 className={sectionTitle}>Karta (signs the HUF return)</h2>
-                <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-                  {([['name', 'Karta name'], ['pan', "Karta's own PAN"], ['father_name', "Karta's father's name"]] as const).map(([key, text]) => (
-                    <Field
-                      key={key} label={text} type="text"
-                      value={String(form.verification?.[key] ?? '')}
-                      onChange={(v) => setForm({
-                        ...form,
-                        verification: { ...form.verification, [key]: key === 'pan' ? v.toUpperCase() : v },
-                      })}
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
             <RowsEditor
               title="Tax deducted by banks and others (TDS)"
               hint="From Form 26AS, not counting your employer. Tax left out here is a refund you lose."
@@ -557,11 +670,19 @@ export default function ItrPage() {
                 <ul className="space-y-1 text-xs text-secondary">
                   {draft.form_reasons.map((r, i) => <li key={i}>{r}</li>)}
                 </ul>
+                {draft.blockers.length > 0 && (
+                  <>
+                    <h2 className={`mt-5 ${sectionTitle}`}>Needed before the JSON can be generated</h2>
+                    <ul className="space-y-1">
+                      {draft.blockers.map((b) => <li key={b} className="text-xs text-loss">{b}</li>)}
+                    </ul>
+                  </>
+                )}
                 {draft.warnings.length > 0 && (
                   <>
                     <h2 className={`mt-5 ${sectionTitle}`}>Warnings</h2>
                     <ul className="space-y-1">
-                      {draft.warnings.map((w, i) => <li key={i} className="text-xs text-gold">⚠ {w}</li>)}
+                      {draft.warnings.filter((w) => !draft.blockers.includes(w)).map((w, i) => <li key={i} className="text-xs text-gold">⚠ {w}</li>)}
                     </ul>
                   </>
                 )}

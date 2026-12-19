@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { Asset, AssetType, Transaction, Valuation, FDDetail, Goal, GoalAllocation, ReturnResult, OverviewReturns, BreakdownResponse, LotsResponse, PaginatedTransactions, AllocationResponse, GainersResponse, ImportantData, BulkReturnResponse, TaxSummaryResponse, UnrealisedResponse, HarvestResponse, PortfolioSnapshot, ItrReturnSummary, ItrReturnDetail, ItrDraft, ItrInput, ItrValidation, ItrForm16Upload } from '@/types'
+import { Asset, AssetType, Transaction, Valuation, FDDetail, Goal, GoalAllocation, ReturnResult, OverviewReturns, BreakdownResponse, LotsResponse, PaginatedTransactions, AllocationResponse, GainersResponse, ImportantData, BulkReturnResponse, TaxSummaryResponse, UnrealisedResponse, HarvestResponse, PortfolioSnapshot, ItrReturnSummary, ItrReturnDetail, ItrDraft, ItrInput, ItrValidation, ItrFiledImport, ItrForm16Upload } from '@/types'
 import { Member } from '@/constants'
 
 export class ApiError extends Error {
@@ -162,6 +162,14 @@ export const api = {
       // The instance default is application/json, which would make axios serialise
       // the FormData; the browser sets the multipart boundary once it is cleared.
       return client.post<ItrForm16Upload>(`/itr/returns/${id}/form16`, form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      }).then((r) => r.data)
+    },
+    importFiled: (memberId: number, file: File) => {
+      const form = new FormData()
+      form.append('file', file)
+      return client.post<ItrFiledImport>('/itr/filed', form, {
+        params: { member_id: memberId },
         headers: { 'Content-Type': 'multipart/form-data' },
       }).then((r) => r.data)
     },

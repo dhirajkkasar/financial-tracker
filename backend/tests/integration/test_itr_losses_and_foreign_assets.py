@@ -4,7 +4,7 @@ from datetime import date
 from app.models.asset import Asset, AssetClass, AssetType
 from app.models.tax_loss_carryforward import LossType, TaxLossCarryForward
 from app.models.transaction import Transaction, TransactionType
-from tests.factories import make_member
+from tests.factories import ITR_IDENTITY, make_member
 
 
 def _asset(db, m, kind, txns):
@@ -26,6 +26,7 @@ def _loss(db, m, fy, kind, amount, expires):
 
 def _assemble(client, m):
     r = client.post("/itr/returns", json={"member_id": m.id, "fy": "2025-26"}).json()
+    client.put(f"/itr/returns/{r['id']}/input", json=ITR_IDENTITY)
     resp = client.post(f"/itr/returns/{r['id']}/assemble")
     assert resp.status_code == 200, resp.text
     return r["id"], resp.json()

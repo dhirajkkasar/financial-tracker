@@ -379,6 +379,30 @@ export interface OtherIncomeInput {
   term_deposit_interest_override?: number | null
 }
 
+export interface ItrAddressInput {
+  line1?: string
+  building?: string
+  road?: string
+  line2?: string
+  city?: string
+  state_code?: string
+  pin?: number | null
+  mobile?: string | null
+  email?: string | null
+}
+
+export interface BankAccountInput {
+  bank_name?: string
+  account_number?: string
+  ifsc?: string
+  account_type?: string
+  is_refund_account?: boolean | string
+}
+
+export interface ItrFiledImport extends ItrReturnSummary {
+  warnings: string[]
+}
+
 export interface TdsCreditInput {
   deductor_name?: string
   tan?: string
@@ -443,7 +467,12 @@ export interface ItrInput {
   pan?: string
   name?: string
   dob?: string | null
-  address?: Record<string, unknown>
+  first_name?: string
+  middle_name?: string
+  last_name?: string
+  aadhaar?: string
+  address?: ItrAddressInput
+  bank_accounts?: BankAccountInput[]
   salary?: Form16SummaryInput[]
   other_income?: OtherIncomeInput
   foreign?: ForeignInput

@@ -107,7 +107,7 @@ async def upload_tax_statement(
     file: UploadFile = File(...),
     svc: ItrService = Depends(get_itr_service),
 ):
-    """Fill TDS, TCS and tax payments from a Form 26AS or challan receipt PDF."""
+    """Fill tax paid and income from a Form 26AS, AIS or challan receipt PDF."""
     inp, warnings = svc.attach_tax_statement(return_id, await file.read())
     return ItrForm16UploadResponse(input=inp, warnings=warnings)
 

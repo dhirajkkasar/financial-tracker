@@ -38,7 +38,7 @@ def test_return_input_accepts_schema_residential_status():
 
 def test_form16_summary_roundtrip():
     f = Form16SummaryIn(
-        employer_name="ACME", employer_tan="BLRA05499E",
+        employer_name="ACME", employer_tan="BLRA00000Z",
         employee_pan="ABCDE1234F", gross_salary=1200000.0, tds=90000.0,
     )
     assert f.model_dump()["gross_salary"] == 1200000.0

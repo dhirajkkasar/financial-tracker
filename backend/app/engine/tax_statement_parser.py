@@ -1,6 +1,6 @@
-"""Read the tax already paid from a Form 26AS or an income-tax challan receipt.
+"""Read a Form 26AS, an income-tax challan receipt or an Annual Information Statement.
 
-Both are text PDFs from government portals. Error messages never quote the file:
+All are text PDFs from government portals. Error messages never quote the file:
 it holds the taxpayer's PAN and address.
 """
 from __future__ import annotations
@@ -52,6 +52,25 @@ class ChallanReceipt:
     amount: float
 
 
+@dataclass
+class AnnualInformation:
+    """Income others reported to the tax department (AIS), each item counted once.
+
+    A starting point only: the AIS can repeat, misstate or miss income.
+    """
+
+    pan: str
+    fy_label: str
+    savings_interest: float = 0.0
+    deposit_interest: float = 0.0
+    other_interest: float = 0.0
+    refund_interest: float = 0.0
+    dividends: float = 0.0
+    sales: float = 0.0          # shares and mutual fund units sold
+    payers: dict[str, dict[str, float]] = field(default_factory=dict)    # kind -> {payer: amount}
+    warnings: list[str] = field(default_factory=list)
+
+
 def pdf_text(data: bytes) -> str:
     import pdfplumber
 
@@ -64,13 +83,15 @@ def pdf_text(data: bytes) -> str:
         ) from exc
 
 
-def parse_tax_statement(data: bytes) -> Form26AS | ChallanReceipt:
+def parse_tax_statement(data: bytes) -> Form26AS | ChallanReceipt | AnnualInformation:
     text = pdf_text(data)
     if re.search(r"Annual Tax Statement", text):
         return _parse_26as(text)
     if re.search(r"Challan Receipt", text, re.IGNORECASE):
         return _parse_challan(text)
-    raise ValueError("This is neither a Form 26AS nor an income tax challan receipt")
+    if re.search(r"Annual Information Statement", text):
+        return parse_ais(text)
+    raise ValueError("This is not a Form 26AS, an AIS or an income tax challan receipt")
 
 
 # ── Form 26AS ─────────────────────────────────────────────────────────────────
@@ -160,3 +181,92 @@ def _parse_challan(text: str) -> ChallanReceipt:
         serial=value("Challan No", r"(\d{1,5})\b"),
         amount=float(value(r"Amount \(in Rs\.\)", r"\D*([\d,]+(?:\.\d+)?)").replace(",", "")),
     )
+
+
+# ── Annual Information Statement ──────────────────────────────────────────────
+
+# "1 SFT-015 Dividend income (SFT-015) SOME COMPANY LIMITED (AAACX0000X.AZ000) 2 1,251"
+_AIS_ITEM = re.compile(r"^\d+ ([A-Z]{2,}-\S+) (.+) (\d+) ([\d,]+(?:\.\d+)?)$")
+_AIS_SOURCE = re.compile(
+    r"^(.*\((?:Section |SFT).*?\)+)(?: - (?:Savings|Term Deposit|Recurring Deposit|Others?))? (.+)$"
+)
+_AIS_ENTRY = re.compile(r"^\d+ .*\bActive$")
+# Reported again elsewhere (Form 16, Form 26AS), or not income at all.
+_AIS_EXPECTED = re.compile(r"TDS-(192|192A|Ann\..*)$")
+
+
+def _company(name: str) -> str:
+    """One spelling per company: the same payer appears under its TAN and its PAN."""
+    words = re.findall(r"[a-z0-9]+", re.sub(r"\([^()]*\d[^()]*\)?$", "", name).lower())
+    return "".join("limited" if w == "ltd" else w for w in words)
+
+
+def _ais_kind(code: str, description: str) -> str | None:
+    low = description.lower()
+    if "interest" in low and "refund" in low:
+        return "refund_interest"
+    if code == "SFT-016(SB)":
+        return "savings_interest"
+    if code.startswith("SFT-016") or code == "TDS-194A":
+        return "deposit_interest"
+    if code == "TDS-193":
+        return "other_interest"
+    if code in {"SFT-015", "TDS-194", "TDS-194K"}:
+        return "dividends"
+    if code.startswith(("SFT-17", "SFT-18")) and low.startswith("sale"):
+        return "sales"
+    return None
+
+
+def parse_ais(text: str) -> AnnualInformation:
+    pan = re.search(rf"\b{_PAN}\b", text)
+    year = re.search(r"Financial Year\s*(\d{4}-\d{2})", text)
+    if not (pan and year):
+        raise ValueError("Could not read this AIS")
+    out = AnnualInformation(pan[0], year[1])
+    # (kind, company) -> {"TDS": amount, "SFT": amount}
+    reported: dict[tuple[str, str], dict[str, float]] = {}
+    checking: tuple[str, str, float] | None = None      # payer, TDS/SFT, stated total
+    seen = 0.0
+    entries: set[str] = set()
+    names: dict[str, str] = {}
+
+    def close() -> None:
+        if checking and abs(checking[2] - seen) > 1:
+            out.warnings.append(f"{checking[0]}: the entries read from the AIS do not add up to its total; check them")
+
+    for line in map(str.strip, text.splitlines()):
+        if m := _AIS_ITEM.match(line):
+            close()
+            checking, seen = None, 0.0
+            entries.clear()
+            code, label, amount = m[1], m[2], _money(m[4])
+            description, payer = split.groups() if (split := _AIS_SOURCE.match(label)) else (label, label)
+            kind = _ais_kind(code, description)
+            if kind == "sales":
+                out.sales += amount
+            elif kind:
+                source = code[:3]
+                names.setdefault(_company(payer), re.sub(r"\s*\([^()]*\d[^()]*\)?$", "", payer))
+                by_source = reported.setdefault((kind, _company(payer)), {})
+                by_source[source] = by_source.get(source, 0.0) + amount
+                checking = (payer, source, amount)
+            elif amount and not _AIS_EXPECTED.match(code) and not description.lower().startswith("purchase"):
+                out.warnings.append(
+                    f"The AIS also lists Rs {amount:,.0f}: {label}. This app does not fill that in; check whether it is income"
+                )
+        elif checking and _AIS_ENTRY.match(line):
+            entry = line.split(" ", 1)[1]
+            if entry in entries:
+                out.warnings.append(f"{checking[0]}: the AIS lists the same entry twice; check it is not a duplicate")
+            entries.add(entry)
+            numbers = line.split()[:-1]
+            # A TDS entry ends "paid, deducted, deposited"; the others end with the amount.
+            seen += _money(numbers[-3] if checking[1] == "TDS" else numbers[-1])
+    close()
+    # A payer that deducts tax reports the same income twice, so take the larger report.
+    for (kind, company), by_source in reported.items():
+        amount = max(by_source.values())
+        setattr(out, kind, getattr(out, kind) + amount)
+        out.payers.setdefault(kind, {})[names[company]] = amount
+    return out

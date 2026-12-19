@@ -14,7 +14,7 @@ from typing import Optional
 
 from app.engine.itr.ay import ay_to_fy, fy_to_ay
 from app.engine.itr.identity import missing_facts
-from app.engine.itr.schedule_taxes_paid import merge_26as, merge_challan
+from app.engine.itr.schedule_taxes_paid import merge_26as, merge_ais, merge_challan
 from app.middleware.error_handler import NotFoundError, ValidationError
 from app.models.itr_return import ItrReturn
 from app.models.tax_loss_carryforward import LossType
@@ -193,8 +193,8 @@ class ItrService:
     # ── Form 26AS / challan receipts ──────────────────────────────────────────
 
     def attach_tax_statement(self, return_id: int, file_bytes: bytes) -> tuple[ReturnInput, list[str]]:
-        """Fill the tax already paid from a Form 26AS or a challan receipt PDF."""
-        from app.engine.tax_statement_parser import Form26AS, parse_tax_statement
+        """Fill the return from a Form 26AS, an AIS or a challan receipt PDF."""
+        from app.engine.tax_statement_parser import AnnualInformation, Form26AS, parse_tax_statement
 
         try:
             statement = parse_tax_statement(file_bytes)
@@ -212,11 +212,50 @@ class ItrService:
                 raise ValidationError(f"This document is not for FY {record.fy_label}")
             if isinstance(statement, Form26AS):
                 warnings = merge_26as(current, statement)
+            elif isinstance(statement, AnnualInformation):
+                warnings = merge_ais(current, statement)
+                warnings += self._portfolio_notes(uow, record, statement)
             else:
                 warnings = []
                 merge_challan(current, statement)
             uow.itr_returns.save_input(return_id, current.model_dump_json())
             return current, warnings
+
+    @staticmethod
+    def _portfolio_notes(uow, record: ItrReturn, ais) -> list[str]:
+        """Where the AIS and the portfolio disagree. Either one may be wrong."""
+        year = int(record.fy_label[:4])
+        start, end = date(year, 4, 1), date(year + 1, 3, 31)
+        sold = 0.0
+        dividends: dict[str, float] = {}
+        for a in uow.assets.list(active=None, member_ids=[record.member_id]):
+            if a.asset_type.value not in {"STOCK_IN", "MF", "GOLD", "SGB"}:
+                continue
+            for t in uow.transactions.list_by_asset(a.id):
+                if not start <= t.date <= end:
+                    continue
+                if t.type.value in {"SELL", "REDEMPTION", "SWITCH_OUT"}:
+                    sold += t.amount_inr / 100
+                elif t.type.value == "DIVIDEND":
+                    dividends[a.name] = dividends.get(a.name, 0.0) + t.amount_inr / 100
+        notes = []
+        own = sum(dividends.values())
+        if own and abs(own - ais.dividends) > 1:
+            notes.append(
+                f"The AIS reports Rs {ais.dividends:,.0f} of dividends but your portfolio has Rs {own:,.0f}. "
+                "Either may be wrong. Your portfolio's: "
+                + ", ".join(f"{name} Rs {v:,.0f}" for name, v in dividends.items())
+            )
+        reported = ais.sales
+        if not reported and not sold:
+            return notes
+        # Charges and rounding differ slightly between the two.
+        if abs(reported - sold) <= max(100, 0.005 * reported):
+            return notes + [f"Share and fund sales of Rs {reported:,.0f} in the AIS match your portfolio"]
+        return notes + [
+            f"The AIS reports Rs {reported:,.0f} of share and fund sales but your portfolio has Rs {sold:,.0f}: "
+            "check which one is right"
+        ]
 
     @staticmethod
     def _form16_mismatches(summary, pan: str, fy_label: str) -> list[str]:

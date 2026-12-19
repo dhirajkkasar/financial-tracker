@@ -9,8 +9,8 @@ import re
 from datetime import date
 
 from app.engine.itr.rounding import rupees
-from app.engine.tax_statement_parser import ChallanReceipt, Form26AS
-from app.schemas.itr_models import ChallanIn, ReturnInput, TcsCreditIn, TdsCreditIn
+from app.engine.tax_statement_parser import AnnualInformation, ChallanReceipt, Form26AS
+from app.schemas.itr_models import AisIncomeIn, ChallanIn, ReturnInput, TcsCreditIn, TdsCreditIn
 
 # Section as printed in Form 26AS -> the schema's code, and the head it belongs to.
 TDS_SECTIONS: dict[str, tuple[str, str]] = {
@@ -76,7 +76,19 @@ def problems(inp: ReturnInput) -> list[str]:
 
 
 def undeclared_income(inp: ReturnInput, interest: float, dividends: float) -> list[str]:
-    """Income deductors reported that the return does not declare in full."""
+    """Income reported by others that the return does not declare in full."""
+    if inp.ais:
+        ais = inp.ais
+        reported_interest = ais.savings_interest + ais.deposit_interest + ais.other_interest + ais.refund_interest
+        return [
+            f"The AIS reports Rs {reported:,.0f} of {label} but the return declares "
+            f"Rs {declared:,.0f}, Rs {reported - declared:,.0f} less. Declare it, or if the AIS is wrong "
+            "send feedback on it from the tax portal"
+            for label, reported, declared in (
+                ("interest", reported_interest, interest), ("dividends", ais.dividends, dividends)
+            )
+            if reported - declared > 1
+        ]
     out = []
     for label, sections, declared in (
         ("interest", _INTEREST, interest), ("dividends", _DIVIDEND, dividends)
@@ -137,6 +149,41 @@ def merge_26as(inp: ReturnInput, statement: Form26AS) -> list[str]:
         notes.append(
             f"Filled in Rs {dividends:,.0f} of dividends. Form 26AS may not list every company; check the AIS"
         )
+    return notes
+
+
+_AIS_FIELDS = {     # AIS total -> the cell it fills
+    "savings_interest": "savings_interest",
+    "deposit_interest": "term_deposit_interest_override",
+    "other_interest": "other_interest",
+    "refund_interest": "interest_on_it_refund",
+    "dividends": "dividends",
+}
+
+
+def merge_ais(inp: ReturnInput, statement: AnnualInformation) -> list[str]:
+    """Fill interest and dividends from the AIS; amounts the taxpayer typed stay."""
+    oi, earlier = inp.other_income, inp.ais or AisIncomeIn()
+    from_26as = sum(
+        t.gross_amount for t in inp.tds_credits if t.source == "26AS" and _section(t.section) in _DIVIDEND
+    )
+    notes = [
+        "The AIS can repeat, misstate or miss income. Check these figures against bank interest certificates "
+        "and your own dividend records"
+    ] if statement.payers else []
+    for name, payers in statement.payers.items():
+        notes.append(f"{name.replace('_', ' ').capitalize()}: " + ", ".join(f"{p} Rs {v:,.0f}" for p, v in payers.items()))
+    notes += statement.warnings
+    inp.ais = AisIncomeIn(**{name: getattr(statement, name) for name in _AIS_FIELDS})
+    for name, cell in _AIS_FIELDS.items():
+        current, reported, before = getattr(oi, cell), getattr(statement, name), getattr(earlier, name)
+        ours = not current or current == before or (name == "dividends" and current == from_26as)
+        if ours and (reported or before):
+            setattr(oi, cell, reported)
+        elif reported and abs(current - reported) > 1:
+            notes.append(
+                f"Kept the Rs {current:,.0f} you entered for {name.replace('_', ' ')}; the AIS reports Rs {reported:,.0f}"
+            )
     return notes
 
 

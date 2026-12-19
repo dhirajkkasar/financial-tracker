@@ -20,6 +20,7 @@ from app.models.itr_return import ItrReturn
 from app.models.tax_loss_carryforward import LossType
 from app.repositories.unit_of_work import IUnitOfWorkFactory, UnitOfWork
 from app.schemas.itr_models import ReturnInput
+from app.services.foreign_market_data import IForeignMarketData
 
 logger = logging.getLogger(__name__)
 
@@ -30,9 +31,11 @@ _SEED_BLOCKS = ("first_name", "middle_name", "last_name", "dob", "aadhaar", "add
 
 
 class ItrService:
-    def __init__(self, uow_factory: IUnitOfWorkFactory, tax_service=None):
+    def __init__(self, uow_factory: IUnitOfWorkFactory, tax_service=None,
+                 market_data: Optional[IForeignMarketData] = None):
         self._uow_factory = uow_factory
         self._tax_service = tax_service
+        self._market_data = market_data
 
     # ── prepare / read ─────────────────────────────────────────────────────────
 
@@ -282,6 +285,66 @@ class ItrService:
             ]
         return [h for h in found if h]
 
+    def fill_foreign_values(self, return_id: int) -> tuple[ReturnInput, list[str]]:
+        """Work out Schedule FA's peak and closing values from prices and SBI rates.
+
+        Fills blanks, and replaces what an earlier run filled; typed values stay.
+        """
+        from app.engine.itr.foreign_valuation import value_holding
+        from app.engine.itr.schedule_fa import calendar_year_window
+
+        if self._market_data is None:
+            raise RuntimeError("ItrService.fill_foreign_values requires market data")
+        record = self.get(return_id)
+        if record is None:
+            raise NotFoundError(f"ITR return {return_id} not found")
+        self._require_editable(record)
+        start, end = calendar_year_window(record.fy_label)
+        if date.today() <= end:
+            raise ValidationError(
+                f"Schedule FA needs the value on 31 December {end.year}, which has not passed yet"
+            )
+        holdings = self._foreign_holdings(record.member_id, record.fy_label)
+        inp = self.get_input(return_id)
+        if not holdings:
+            return inp, [f"No foreign shares were held in {end.year}"]
+        try:
+            rates = self._market_data.usd_rates()
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+
+        with self._uow_factory() as uow:
+            txns = {h["asset_id"]: uow.transactions.list_by_asset(h["asset_id"]) for h in holdings}
+        notes: list[str] = []
+        rows = inp.foreign.fa_asset_overrides
+        for h in holdings:
+            matches = [r for r in rows if _describes(r, h)]
+            if len(matches) > 1 or any(str(r.get("currency") or "INR").upper() != "INR" for r in matches):
+                notes.append(f"{h['name']}: left as you entered it")
+                continue
+            try:
+                market = self._market_data.history(h["identifier"] or h["name"], start)
+                value = value_holding(txns[h["asset_id"]], record.fy_label, market, rates)
+            except ValueError as exc:
+                notes.append(f"{h['name']}: {exc}. Enter its values by hand")
+                continue
+            if not matches:
+                matches = [{"asset": h["name"], "country": "UNITED STATES OF AMERICA"}]
+                rows.append(matches[0])
+            _fill_fa_row(matches[0], h, market, value)
+            notes.append(
+                f"{h['name']}: peak Rs {value.peak_inr:,.0f} on {value.peak_on:%d %b %Y}, "
+                f"closing Rs {value.closing_inr:,.0f}"
+            )
+            if value.dividends_inr:
+                notes.append(
+                    f"{h['name']}: about Rs {value.dividends_inr:,.0f} of dividends in {end.year}. They are taxable: "
+                    "enter the financial year's foreign dividends from your broker's statement"
+                )
+        with self._uow_factory() as uow:
+            uow.itr_returns.save_input(return_id, inp.model_dump_json())
+        return inp, notes
+
     def get_available_fys(self) -> list[str]:
         """Sorted FY labels that have a tax-rules config file."""
         config_dir = Path("app/config/tax_rates")
@@ -372,6 +435,29 @@ class ItrService:
             merged = ReturnInput.model_validate(_deep_merge(current, patch))
             uow.itr_returns.save_input(return_id, merged.model_dump_json())
             return merged
+
+
+def _describes(row: dict, holding: dict) -> bool:
+    """Is this Schedule FA row about this portfolio holding?"""
+    names = {str(row.get(k) or "").strip().lower() for k in ("asset", "entity", "name")} - {""}
+    return bool(names & {holding["name"].strip().lower(), holding["identifier"].strip().lower()})
+
+
+def _fill_fa_row(row: dict, holding: dict, market, value) -> None:
+    """Fill the row's blanks; ``derived`` lists what we filled, so a re-run may redo it."""
+    ours = set(row.get("derived") or [])
+    if str(row.get("entity") or "").strip().lower() in {holding["name"].lower(), holding["identifier"].lower()}:
+        ours.add("entity")       # a bare ticker is not the company's name
+    row["asset"] = row.get("asset") or holding["name"]
+    facts = {
+        "peak": round(value.peak_inr), "closing": round(value.closing_inr),
+        "gross_paid": round(value.dividends_inr),
+        "entity": market.name or holding["name"], "address": market.address, "zip_code": market.zip_code,
+        "nature": "EXCHANGE TRADED FUND" if market.is_fund else "LISTED FOREIGN COMPANY",
+    }
+    filled = [k for k, v in facts.items() if k in ours or not row.get(k)]
+    row.update({k: facts[k] for k in filled})
+    row["derived"] = filled
 
 
 def _fill_blanks(base: dict, source: dict) -> dict:

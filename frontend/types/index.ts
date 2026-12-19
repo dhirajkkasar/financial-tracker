@@ -448,6 +448,7 @@ export interface ForeignAssetOverride {
   peak?: number
   closing?: number
   gross_paid?: number
+  derived?: string[]        // cells the app filled; typing in one makes it yours
 }
 
 export interface ForeignInput {

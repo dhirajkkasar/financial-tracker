@@ -65,13 +65,19 @@ function foreignRows(form: ItrInput, draft: ItrDraft | null): ForeignAssetOverri
 }
 
 function ForeignAssetsEditor({
-  rows, onChange,
+  rows, notes, error, busy, onFill, onChange,
 }: {
   rows: ForeignAssetOverride[]
+  notes: string[]
+  error: string | null
+  busy: string | null
+  onFill: () => void
   onChange: (rows: ForeignAssetOverride[]) => void
 }) {
   const set = (i: number, patch: Partial<ForeignAssetOverride>) =>
-    onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)))
+    onChange(rows.map((r, j) => (j === i
+      ? { ...r, ...patch, derived: r.derived?.filter((k) => !(k in patch)) }
+      : r)))
   return (
     <div className="mt-6">
       <h2 className={sectionTitle}>Foreign assets (Schedule FA)</h2>
@@ -79,6 +85,19 @@ function ForeignAssetsEditor({
         Every foreign share held at any time in the calendar year ending in this FY, sold or not.
         Enter amounts in {'₹'} unless the row says otherwise. Found holdings appear after you assemble.
       </p>
+      <button className={`mb-4 ${button}`} onClick={onFill} disabled={busy !== null}>
+        {busy === 'foreign' ? 'Working out…' : 'Work out values'}
+      </button>
+      <p className="mb-3 text-xs text-tertiary">
+        Uses your holdings with each day&apos;s share price and SBI buying rate, once the calendar year has ended.
+        Only ticker symbols are sent out.
+      </p>
+      {error && <p role="alert" className="mb-3 text-xs text-loss">{error}</p>}
+      {notes.length > 0 && (
+        <ul className="mb-4 space-y-1">
+          {notes.map((n, i) => <li key={i} className="text-xs text-secondary">{n}</li>)}
+        </ul>
+      )}
       {rows.map((r, i) => (
         <div key={i} className="mb-4 grid grid-cols-2 gap-4 md:grid-cols-4">
           <Field label="Company" type="text" value={r.entity} onChange={(v) => set(i, { entity: v })} />
@@ -271,6 +290,7 @@ export default function ItrPage() {
   const [validation, setValidation] = useState<ItrValidation | null>(null)
   const [warnings, setWarnings] = useState<string[]>([])
   const [statementNotes, setStatementNotes] = useState<string[]>([])
+  const [foreignNotes, setForeignNotes] = useState<string[]>([])
   const [importNotes, setImportNotes] = useState<string[]>([])
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -313,6 +333,7 @@ export default function ItrPage() {
     setValidation(null)
     setWarnings([])
     setStatementNotes([])
+    setForeignNotes([])
     try {
       const detail = await api.itr.get(id)
       setRecord(detail)
@@ -372,6 +393,15 @@ export default function ItrPage() {
     } finally {
       setStatementNotes(notes)
     }
+  })
+
+  const onFillForeign = () => run('foreign', async () => {
+    if (!record) return
+    setForeignNotes([])
+    if (form) await api.itr.updateInput(record.id, form)
+    const result = await api.itr.fillForeignValues(record.id)
+    setForm(result.input)
+    setForeignNotes(result.warnings)
   })
 
   const onImportFiled = (file: File) => run('import', async () => {
@@ -681,6 +711,10 @@ export default function ItrPage() {
             />
             <ForeignAssetsEditor
               rows={foreignRows(form, draft)}
+              notes={foreignNotes}
+              error={error}
+              busy={busy}
+              onFill={onFillForeign}
               onChange={(rows) => setForm({ ...form, foreign: { ...form.foreign, fa_asset_overrides: rows } })}
             />
             <div className="mt-5 flex items-center gap-3">

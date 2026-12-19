@@ -172,6 +172,8 @@ export const api = {
         headers: { 'Content-Type': 'multipart/form-data' },
       }).then((r) => r.data)
     },
+    fillForeignValues: (id: number) =>
+      client.post<ItrForm16Upload>(`/itr/returns/${id}/foreign-values`).then((r) => r.data),
     importFiled: (memberId: number, file: File) => {
       const form = new FormData()
       form.append('file', file)

@@ -79,6 +79,7 @@ from app.services.valuation_service import ValuationService
 from app.services.fd_detail_service import FDDetailService
 from app.services.interest_rate_service import InterestRateService
 from app.services.important_data_service import ImportantDataService
+from app.services.foreign_market_data import ForeignMarketData
 from app.services.price_service import PriceService
 from app.services.snapshot_service import SnapshotService
 from app.services.tax_service import TaxService
@@ -186,6 +187,7 @@ def get_itr_service(db: Session = Depends(get_db)) -> ItrService:
     return ItrService(
         uow_factory=lambda: UnitOfWork(db),
         tax_service=TaxService(uow_factory=lambda: UnitOfWork(db), resolver=_tax_resolver),
+        market_data=ForeignMarketData(),
     )
 
 

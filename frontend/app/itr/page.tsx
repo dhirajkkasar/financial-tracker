@@ -647,6 +647,13 @@ export default function ItrPage() {
                 onChange={(v) => setForm({ ...form, other_income: { ...form.other_income, savings_interest: num(v) } })}
               />
               <Field
+                label="Deposit interest (blank = from portfolio)"
+                value={form.other_income?.term_deposit_interest_override ?? undefined}
+                onChange={(v) => setForm({ ...form, other_income: {
+                  ...form.other_income, term_deposit_interest_override: String(v).trim() === '' ? null : num(v),
+                } })}
+              />
+              <Field
                 label="Other interest"
                 value={form.other_income?.other_interest}
                 onChange={(v) => setForm({ ...form, other_income: { ...form.other_income, other_interest: num(v) } })}
@@ -670,7 +677,7 @@ export default function ItrPage() {
             <div className="mt-6">
               <h2 className={sectionTitle}>Tax already paid</h2>
               <label className={label}>
-                Form 26AS and challan receipt PDFs (read locally). They fill in the three lists below.
+                Form 26AS, AIS and challan receipt PDFs (read locally). The AIS fills in interest and dividends above; the others fill in the lists below.
               </label>
               <input
                 type="file"

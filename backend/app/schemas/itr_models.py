@@ -65,6 +65,16 @@ class OtherIncomeIn(BaseModel):
     dividend_quarters: dict[str, float] = Field(default_factory=dict)
 
 
+class AisIncomeIn(BaseModel):
+    """What the last uploaded AIS reported, to compare with what is declared."""
+
+    savings_interest: float = 0.0
+    deposit_interest: float = 0.0
+    other_interest: float = 0.0
+    refund_interest: float = 0.0
+    dividends: float = 0.0
+
+
 class ForeignIncomeIn(BaseModel):
     # Schedule FSI/TR1 are country-wise; this app targets one jurisdiction at a
     # time (the country the US-broker holdings sit in, by default).
@@ -122,6 +132,7 @@ class ReturnInput(BaseModel):
     bank_accounts: list[BankAccountIn] = Field(default_factory=list)
     salary: list[Form16SummaryIn] = Field(default_factory=list)
     other_income: OtherIncomeIn = Field(default_factory=OtherIncomeIn)
+    ais: Optional[AisIncomeIn] = None
     foreign: ForeignIncomeIn = Field(default_factory=ForeignIncomeIn)
     tds_credits: list[TdsCreditIn] = Field(default_factory=list)
     tcs_credits: list[TcsCreditIn] = Field(default_factory=list)

@@ -495,6 +495,11 @@ def assemble_draft(
     warnings.extend(
         schedule_taxes_paid.undeclared_income(inp, interest, dividends + foreign_dividends)
     )
+    if inp.ais and interest_detail["fd_interest"] - interest_detail["term_deposit_used"] > 1:
+        warnings.append(
+            f"Your portfolio shows Rs {interest_detail['fd_interest']:,.0f} of deposit interest but the return uses "
+            f"Rs {interest_detail['term_deposit_used']:,.0f}: check whether a bank left some out of the AIS"
+        )
     warnings.extend(blockers)
     has_foreign_assets = bool(foreign_assets or holdings)
     has_foreign_income = bool(inp.foreign.dividends)

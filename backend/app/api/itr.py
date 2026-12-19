@@ -112,6 +112,13 @@ async def upload_tax_statement(
     return ItrForm16UploadResponse(input=inp, warnings=warnings)
 
 
+@router.post("/returns/{return_id}/foreign-values", response_model=ItrForm16UploadResponse)
+def fill_foreign_values(return_id: int, svc: ItrService = Depends(get_itr_service)):
+    """Fill Schedule FA's peak and closing values from share prices and SBI rates."""
+    inp, notes = svc.fill_foreign_values(return_id)
+    return ItrForm16UploadResponse(input=inp, warnings=notes)
+
+
 @router.post("/returns/{return_id}/assemble", response_model=ItrDraftResponse)
 def assemble_return(return_id: int, svc: ItrService = Depends(get_itr_service)):
     """Assemble the ITR draft (gains + input) and persist it on the return."""

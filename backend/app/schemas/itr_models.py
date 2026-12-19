@@ -84,6 +84,7 @@ class TdsCreditIn(BaseModel):
     section: str = "194A"               # as printed in Form 26AS
     gross_amount: float = Field(default=0.0, ge=0)
     tds: float = Field(default=0.0, ge=0)
+    source: Literal["", "26AS"] = ""    # rows read from Form 26AS are replaced on re-upload
 
 
 class TcsCreditIn(BaseModel):
@@ -92,6 +93,7 @@ class TcsCreditIn(BaseModel):
     collector_name: str = ""
     tan: str = ""
     amount: float = Field(default=0.0, ge=0)
+    source: Literal["", "26AS"] = ""
 
 
 class ChallanIn(BaseModel):

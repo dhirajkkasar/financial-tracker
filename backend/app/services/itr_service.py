@@ -14,6 +14,7 @@ from typing import Optional
 
 from app.engine.itr.ay import ay_to_fy, fy_to_ay
 from app.engine.itr.identity import missing_facts
+from app.engine.itr.schedule_taxes_paid import merge_26as, merge_challan
 from app.middleware.error_handler import NotFoundError, ValidationError
 from app.models.itr_return import ItrReturn
 from app.models.tax_loss_carryforward import LossType
@@ -185,6 +186,34 @@ class ItrService:
                 current.salary.append(summary)
             uow.itr_returns.save_input(return_id, current.model_dump_json())
             return current, list(summary.warnings)
+
+    # ── Form 26AS / challan receipts ──────────────────────────────────────────
+
+    def attach_tax_statement(self, return_id: int, file_bytes: bytes) -> tuple[ReturnInput, list[str]]:
+        """Fill the tax already paid from a Form 26AS or a challan receipt PDF."""
+        from app.engine.tax_statement_parser import Form26AS, parse_tax_statement
+
+        try:
+            statement = parse_tax_statement(file_bytes)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        with self._uow_factory() as uow:
+            record = uow.itr_returns.get(return_id)
+            if record is None:
+                raise NotFoundError(f"ITR return {return_id} not found")
+            self._require_editable(record)
+            current = self._load_input(record)
+            if statement.pan != current.pan.strip().upper():
+                raise ValidationError("This document belongs to a different PAN than this return")
+            if statement.fy_label != record.fy_label:
+                raise ValidationError(f"This document is not for FY {record.fy_label}")
+            if isinstance(statement, Form26AS):
+                warnings = merge_26as(current, statement)
+            else:
+                warnings = []
+                merge_challan(current, statement)
+            uow.itr_returns.save_input(return_id, current.model_dump_json())
+            return current, warnings
 
     @staticmethod
     def _form16_mismatches(summary, pan: str, fy_label: str) -> list[str]:

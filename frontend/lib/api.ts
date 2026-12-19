@@ -165,6 +165,13 @@ export const api = {
         headers: { 'Content-Type': 'multipart/form-data' },
       }).then((r) => r.data)
     },
+    uploadTaxStatement: (id: number, file: File) => {
+      const form = new FormData()
+      form.append('file', file)
+      return client.post<ItrForm16Upload>(`/itr/returns/${id}/tax-statement`, form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      }).then((r) => r.data)
+    },
     importFiled: (memberId: number, file: File) => {
       const form = new FormData()
       form.append('file', file)

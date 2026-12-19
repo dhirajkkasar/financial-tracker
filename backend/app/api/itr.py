@@ -101,6 +101,17 @@ async def upload_form16(
     return ItrForm16UploadResponse(input=inp, warnings=warnings)
 
 
+@router.post("/returns/{return_id}/tax-statement", response_model=ItrForm16UploadResponse)
+async def upload_tax_statement(
+    return_id: int,
+    file: UploadFile = File(...),
+    svc: ItrService = Depends(get_itr_service),
+):
+    """Fill TDS, TCS and tax payments from a Form 26AS or challan receipt PDF."""
+    inp, warnings = svc.attach_tax_statement(return_id, await file.read())
+    return ItrForm16UploadResponse(input=inp, warnings=warnings)
+
+
 @router.post("/returns/{return_id}/assemble", response_model=ItrDraftResponse)
 def assemble_return(return_id: int, svc: ItrService = Depends(get_itr_service)):
     """Assemble the ITR draft (gains + input) and persist it on the return."""

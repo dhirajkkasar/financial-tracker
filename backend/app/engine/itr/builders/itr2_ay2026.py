@@ -26,6 +26,7 @@ from app.engine.itr.builders.common import (
     template,
 )
 from app.engine.itr.schema_loader import load_itr_schema
+from app.engine.itr.tax_compute import allowed_chapter_via, round_to_ten
 from app.schemas.itr_models import ReturnInput
 from app.services.itr_assembler import ReturnDraft
 
@@ -104,9 +105,11 @@ class Itr2Builder(ItrBuilder):
         self._form(body)
         self._part_a(body, input_doc)
         self._schedule_s(body, input_doc)
+        self._schedule_tds1(body, input_doc)
         self._schedule_os(body, draft, input_doc)
         self._schedule_cg(body, draft)
         self._schedule_112a(body, draft)
+        self._schedule_cyla(body, draft)
         self._schedule_si(body, draft)
         self._schedule_via(body, draft, input_doc)
         self._part_b_ti(body, draft, input_doc)
@@ -178,7 +181,7 @@ class Itr2Builder(ItrBuilder):
         }
         personal["SecondaryAdd"] = "N"
         personal["DOB"] = inp.dob or "1990-01-01"
-        personal["Status"] = "I"
+        personal["Status"] = "H" if inp.is_huf else "I"
 
         filing = body["PartA_GEN1"]["FilingStatus"]
         filing["ReturnFileSec"] = 11
@@ -215,9 +218,12 @@ class Itr2Builder(ItrBuilder):
             row["Salarys"] = {
                 **row["Salarys"],
                 "GrossSalary": round(f.gross_salary),
-                "Salary": round(f.gross_salary),
+                # GrossSalary is the total of 17(1) salary, perquisites and profits in lieu.
+                "Salary": max(
+                    0, round(f.gross_salary) - round(f.perquisites) - round(f.profits_in_lieu)
+                ),
                 "ValueOfPerquisites": round(f.perquisites),
-                "ProfitsinLieuOfSalary": 0,
+                "ProfitsinLieuOfSalary": round(f.profits_in_lieu),
                 "IncomeNotified89A": 0,
                 "IncomeNotifiedOther89A": 0,
             }
@@ -237,6 +243,28 @@ class Itr2Builder(ItrBuilder):
         schedule["ProfessionalTaxUs16iii"] = round(prof_tax)
         schedule["DeductionUS16"] = round(std_ded + prof_tax)
         schedule["TotIncUnderHeadSalaries"] = round(gross - exempt_10 - std_ded - prof_tax)
+
+    def _schedule_tds1(self, body: dict, inp: ReturnInput) -> None:
+        """Tax deducted from salary, one row per employer."""
+        rows = [
+            {
+                "EmployerOrDeductorOrCollectDetl": {
+                    "TAN": f.employer_tan,
+                    "EmployerOrDeductorOrCollecterName": f.employer_name or "NA",
+                },
+                "IncChrgSal": max(0, _r(
+                    f.gross_salary - f.exemptions_10 - f.standard_deduction - f.professional_tax
+                    if f.gross_salary else f.total_taxable_income
+                )),
+                "TotalTDSSal": _r(f.tds),
+            }
+            for f in inp.salary if f.tds and f.employer_tan
+        ]
+        if rows:
+            body["ScheduleTDS1"] = {
+                "TDSonSalary": rows,
+                "TotalTDSonSalaries": sum(r["TotalTDSSal"] for r in rows),
+            }
 
     # ── Schedule OS: other income ─────────────────────────────────────────────
 
@@ -278,6 +306,39 @@ class Itr2Builder(ItrBuilder):
     # ── Schedule CG ───────────────────────────────────────────────────────────
 
     @staticmethod
+    def _cg_net(draft: ReturnDraft) -> dict[str, int]:
+        """Signed net gain per bucket (gains less losses of the same bucket)."""
+        g = draft.gross or {}
+        net = g.get("net") or g
+        out = {k: _r(net.get(k, 0.0))
+               for k in ("stcg_111a", "stcg_slab", "ltcg_112a", "ltcg_other_12_5")}
+        # The 112A figure must tie to Schedule 112A (rule 134).
+        if (draft.schedule_112a or {}).get("rows"):
+            out["ltcg_112a"] = _r(draft.schedule_112a["balance"])
+        return out
+
+    @staticmethod
+    def _cg_sale(draft: ReturnDraft, bucket: str, net: int) -> tuple[int, int, int]:
+        """(consideration, cost, foreign-share consideration) behind a net gain."""
+        known = ((draft.gross or {}).get("sales") or {}).get(bucket) or {}
+        sale = max(_r(known.get("sale", 0.0)), net, 0)
+        return sale, sale - net, _r(known.get("foreign", 0.0))
+
+    def _income_after_current_losses(self, draft: ReturnDraft) -> dict[str, int]:
+        source = draft.cyl or {k: max(0, v) for k, v in self._cg_net(draft).items()}
+        return {k: _r(source.get(k, 0.0))
+                for k in ("stcg_111a", "stcg_slab", "ltcg_112a", "ltcg_other_12_5")}
+
+    def _special_rate_income(self, draft: ReturnDraft) -> dict[str, int]:
+        """What is left to tax at special rates after every set-off."""
+        b, tax = draft.buckets or {}, draft.tax or {}
+        return {
+            "stcg_111a": _r(tax.get("stcg_111a_taxable", b.get("stcg_111a", 0.0))),
+            "ltcg_112a": _r(tax.get("ltcg_112a_taxable", 0.0)),
+            "ltcg_other": _r(tax.get("ltcg_other_taxable", b.get("ltcg_other_12_5", 0.0))),
+        }
+
+    @staticmethod
     def _deduct_sec48(acquisition_cost: int) -> dict:
         return {
             "AquisitCost": acquisition_cost,
@@ -287,41 +348,29 @@ class Itr2Builder(ItrBuilder):
         }
 
     def _schedule_cg(self, body: dict, draft: ReturnDraft) -> None:
-        g = draft.gross or {}
-        stcg_111a = _r(g.get("stcg_111a", 0.0))
-        stcg_slab = _r(g.get("stcg_slab", 0.0))
-        # The 112A figure must tie to Schedule 112A (rule 134), so take it from
-        # the scrip-wise schedule rather than the summary's per-asset gain.
-        ltcg_112a = _r((draft.schedule_112a or {}).get("balance", 0))
-        ltcg_other = _r(g.get("ltcg_other_12_5", 0.0))
+        net = self._cg_net(draft)
+        stcg_111a, stcg_slab = net["stcg_111a"], net["stcg_slab"]
+        ltcg_112a, ltcg_other = net["ltcg_112a"], net["ltcg_other_12_5"]
 
         sched = body["ScheduleCGFor23"]
         stcg = sched["ShortTermCapGainFor23"]
         # 111A: listed equity / equity MF STCG at 20% ("1A" per the schema notes).
-        if stcg_111a:
+        sale, cost, _ = self._cg_sale(draft, "stcg_111a", stcg_111a)
+        if sale or cost:
             stcg["EquityMFonSTT"] = [{
                 "MFSectionCode": "1A",
                 "EquityMFonSTTDtls": {
-                    "FullConsideration": stcg_111a,
-                    "DeductSec48": self._deduct_sec48(0),
+                    "FullConsideration": sale,
+                    "DeductSec48": self._deduct_sec48(cost),
                     "BalanceCG": stcg_111a,
                     "LossSec94of7Or94of8": 0,
                     "CapgainonAssets": stcg_111a,
                 },
             }]
         # Slab-rate short-term gains: other assets.
-        if stcg_slab:
-            stcg["SaleOnOtherAssets"] = {
-                "FullValueConsdRecvUnqshr": 0,
-                "FairMrktValueUnqshr": 0,
-                "FullValueConsdSec50CA": 0,
-                "FullValueConsdOthUnqshr": 0,
-                "FullConsideration": stcg_slab,
-                "DeductSec48": self._deduct_sec48(0),
-                "BalanceCG": stcg_slab,
-                "LossSec94of7Or94of8": 0,
-                "CapgainonAssets": stcg_slab,
-            }
+        row = self._other_asset_row(draft, "stcg_slab", stcg_slab)
+        if row:
+            stcg["SaleOnOtherAssets"] = {**row, "LossSec94of7Or94of8": 0}
         stcg["TotalSTCG"] = stcg_111a + stcg_slab
 
         ltcg = sched["LongTermCapGain23"]
@@ -332,50 +381,81 @@ class Itr2Builder(ItrBuilder):
                 "DeductionUs54F": 0,
                 "CapgainonAssets": ltcg_112a,
             }
-        if ltcg_other:
-            ltcg["SaleofAssetNADtls"] = {
-                "SaleofAssetNA": {
-                    "FullValueConsdRecvUnqshr": 0,
-                    "FairMrktValueUnqshr": 0,
-                    "FullValueConsdSec50CA": 0,
-                    "FullValueConsdOthUnqshr": 0,
-                    "FullConsideration": ltcg_other,
-                    "DeductSec48": self._deduct_sec48(0),
-                    "BalanceCG": ltcg_other,
-                    "DeductionUs54F": 0,
-                    "CapgainonAssets": ltcg_other,
-                }
-            }
+        row = self._other_asset_row(draft, "ltcg_other_12_5", ltcg_other)
+        if row:
+            ltcg["SaleofAssetNADtls"] = {"SaleofAssetNA": {**row, "DeductionUs54F": 0}}
         ltcg["TotalLTCG"] = ltcg_112a + ltcg_other
 
-        total_gross = stcg_111a + stcg_slab + ltcg_112a + ltcg_other
-        sched["SumOfCGIncm"] = total_gross
-        sched["TotScheduleCGFor23"] = total_gross
+        after = self._income_after_current_losses(draft)
+        total = sum(after.values())
+        sched["SumOfCGIncm"] = total
+        sched["TotScheduleCGFor23"] = total
+        self._current_year_losses(sched["CurrYrLosses"], draft, after)
 
+    def _other_asset_row(self, draft: ReturnDraft, bucket: str, net: int) -> dict | None:
+        """A sale of assets with no section of their own.
+
+        Foreign shares go in the "unquoted shares" cells: they are not quoted on an
+        Indian exchange. Their market value is the price received.
+        """
+        sale, cost, foreign = self._cg_sale(draft, bucket, net)
+        if not (sale or cost):
+            return None
+        foreign = min(foreign, sale)
+        return {
+            "FullValueConsdRecvUnqshr": foreign,
+            "FairMrktValueUnqshr": foreign,
+            "FullValueConsdSec50CA": foreign,
+            "FullValueConsdOthUnqshr": sale - foreign,
+            "FullConsideration": sale,
+            "DeductSec48": self._deduct_sec48(cost),
+            "BalanceCG": net,
+            "CapgainonAssets": net,
+        }
+
+    def _current_year_losses(self, curr: dict, draft: ReturnDraft, after: dict) -> None:
+        """Table E: which class of loss was set off against which class of gain."""
         setoff = draft.setoff or {}
         created = (draft.carryforward or {}).get("created_this_year") or {}
-        stcl_on_stcg = _r(setoff.get("stcl_on_stcg", 0.0))
-        stcl_on_ltcg = _r(setoff.get("stcl_on_ltcg", 0.0))
-        ltcl_on_ltcg = _r(setoff.get("ltcl_on_ltcg", 0.0))
-        curr = sched["CurrYrLosses"]
-        curr["InLossSetOff"] = self._setoff_summary(stcl_on_stcg, stcl_on_ltcg + ltcl_on_ltcg)
-        curr["TotLossSetOff"] = self._setoff_summary(stcl_on_stcg, stcl_on_ltcg + ltcl_on_ltcg)
-        curr["LossRemainSetOff"] = self._setoff_summary(
-            _r(created.get("stcl", 0.0)), _r(created.get("ltcl", 0.0))
+        cross = setoff.get("cross") or {}
+        income = setoff.get("class_income") or {}
+        c20, capp = cross.get("stcg_111a") or {}, cross.get("stcg_slab") or {}
+        ltcl_left = created.get("ltcl", 0.0)
+        ltcg_after = after["ltcg_112a"] + after["ltcg_other_12_5"]
+
+        def used(c: dict) -> float:
+            return c.get("stcg", 0.0) + c.get("ltcg", 0.0)
+
+        curr["InLossSetOff"] = self._loss_row(
+            c20.get("loss", 0.0), capp.get("loss", 0.0), ltcl_left)
+        curr["TotLossSetOff"] = self._loss_row(used(c20), used(capp), 0.0)
+        curr["LossRemainSetOff"] = self._loss_row(
+            c20.get("left", 0.0), capp.get("left", 0.0), ltcl_left)
+        curr["InStcg20Per"].update(
+            CurrYearIncome=_r(income.get("stcg_111a", after["stcg_111a"])),
+            StclSetoffAppRate=_r(capp.get("stcg", 0.0)),
+            CurrYrCapGain=after["stcg_111a"],
         )
-        curr["InStcg20Per"]["CurrYearIncome"] = stcg_111a
-        curr["InStcg20Per"]["CurrYrCapGain"] = stcg_111a
-        curr["InLtcg12_5Per"]["CurrYearIncome"] = ltcg_112a + ltcg_other
-        curr["InLtcg12_5Per"]["CurrYrCapGain"] = ltcg_112a + ltcg_other
+        curr["InStcgAppRate"].update(
+            CurrYearIncome=_r(income.get("stcg_slab", after["stcg_slab"])),
+            StclSetoff20Per=_r(c20.get("stcg", 0.0)),
+            CurrYrCapGain=after["stcg_slab"],
+        )
+        curr["InLtcg12_5Per"].update(
+            CurrYearIncome=_r(income.get("ltcg", ltcg_after)),
+            StclSetoff20Per=_r(c20.get("ltcg", 0.0)),
+            StclSetoffAppRate=_r(capp.get("ltcg", 0.0)),
+            CurrYrCapGain=ltcg_after,
+        )
 
     @staticmethod
-    def _setoff_summary(stcl_20per: int, ltcl_12_5per: int) -> dict:
+    def _loss_row(stcl_20: float, stcl_app: float, ltcl: float) -> dict:
         return {
-            "StclSetoff20Per": stcl_20per,
+            "StclSetoff20Per": _r(stcl_20),
             "StclSetoff30Per": 0,
-            "StclSetoffAppRate": 0,
+            "StclSetoffAppRate": _r(stcl_app),
             "StclSetoffDTAARate": 0,
-            "LtclSetOff12_5Per": ltcl_12_5per,
+            "LtclSetOff12_5Per": _r(ltcl),
             "LtclSetOffDTAARate": 0,
         }
 
@@ -420,12 +500,10 @@ class Itr2Builder(ItrBuilder):
     # ── Schedule SI — income charged at special rates ─────────────────────────
 
     def _schedule_si(self, body: dict, draft: ReturnDraft) -> None:
-        g = draft.gross or {}
-        tax = draft.tax or {}
-        ltcg_112a = _r((draft.schedule_112a or {}).get("balance", 0))
-        ltcg_112a_taxable = _r(tax.get("ltcg_112a_taxable", 0.0))
-        stcg_111a = _r(g.get("stcg_111a", 0.0))
-        ltcg_other = _r(g.get("ltcg_other_12_5", 0.0))
+        special = self._special_rate_income(draft)
+        stcg_111a = special["stcg_111a"]
+        ltcg_112a_taxable = special["ltcg_112a"]
+        ltcg_other = special["ltcg_other"]
 
         lines = []
         if stcg_111a:
@@ -451,51 +529,66 @@ class Itr2Builder(ItrBuilder):
         si["TotSplRateInc"] = sum(l["SplRateInc"] for l in lines)
         si["TotSplRateIncTax"] = sum(l["SplRateIncTax"] for l in lines)
 
+    @staticmethod
+    def _other_sources(draft: ReturnDraft) -> int:
+        b = draft.buckets or {}
+        return _r(b.get("other_interest", 0.0)) + _r(
+            b.get("dividends", 0.0) + b.get("foreign_dividends", 0.0))
+
+    # ── Schedule CYLA ─────────────────────────────────────────────────────────
+
+    def _schedule_cyla(self, body: dict, draft: ReturnDraft) -> None:
+        """No house-property or other-source loss is supported, so nothing is set off."""
+        cg = self._income_after_current_losses(draft)
+        heads = {
+            "Salary": _r((draft.buckets or {}).get("salary", 0.0)),
+            "STCG20Per": cg["stcg_111a"],
+            "STCGAppRate": cg["stcg_slab"],
+            "LTCG12_5Per": cg["ltcg_112a"] + cg["ltcg_other_12_5"],
+            "OthSrcExclRaceHorse": self._other_sources(draft),
+        }
+        for head, income in heads.items():
+            body["ScheduleCYLA"][head] = {"IncCYLA": {
+                "IncOfCurYrUnderThatHead": income, "IncOfCurYrAfterSetOff": income,
+            }}
+
     # ── Part B-TI ─────────────────────────────────────────────────────────────
 
     def _part_b_ti(self, body: dict, draft: ReturnDraft, inp: ReturnInput) -> None:
-        g = draft.gross or {}
         b = draft.buckets or {}
         tax = draft.tax or {}
         setoff = draft.setoff or {}
         cf = draft.carryforward or {}
 
         salary = _r(b.get("salary", 0.0))
-        interest = _r(b.get("other_interest", 0.0))
-        dividends = _r(b.get("dividends", 0.0) + b.get("foreign_dividends", 0.0))
-        stcg_111a = _r(g.get("stcg_111a", 0.0))
-        stcg_slab = _r(g.get("stcg_slab", 0.0))
-        ltcg_112a = _r((draft.schedule_112a or {}).get("balance", 0))
-        ltcg_other = _r(g.get("ltcg_other_12_5", 0.0))
-        ltcg_112a_taxable = _r(tax.get("ltcg_112a_taxable", 0.0))
+        os_total = self._other_sources(draft)
+        # Capital gains arrive here after the year's own capital losses (Schedule CG).
+        cg_after = self._income_after_current_losses(draft)
+        stcg = cg_after["stcg_111a"] + cg_after["stcg_slab"]
+        ltcg = cg_after["ltcg_112a"] + cg_after["ltcg_other_12_5"]
+        cg_total = stcg + ltcg
+        special = self._special_rate_income(draft)
 
-        cg_total = stcg_111a + stcg_slab + ltcg_112a + ltcg_other
-        os_total = interest + dividends
-
-        applied_current = sum(
-            _r(setoff.get(k, 0.0))
-            for k in ("stcl_on_stcg", "stcl_on_ltcg", "ltcl_on_ltcg")
-        )
         applied_brought = _r(setoff.get("cf_stcl_used", 0.0)) + _r(setoff.get("cf_ltcl_used", 0.0))
         created = (cf.get("created_this_year") or {})
         carried_fwd = _r(created.get("stcl", 0.0)) + _r(created.get("ltcl", 0.0))
 
         total_ti = salary + cg_total + os_total
-        balance_after_setoff = total_ti - applied_current
-        gross_total_income = balance_after_setoff - applied_brought
+        gross_total_income = total_ti - applied_brought
         # Chapter VI-A is nil under the new regime (s.115BAC) and the engine reports
         # 0 there, so the form and the tax computation always agree.
         deductions = _r(tax.get("chapter_via_inr", 0.0))
+        total_income = _r(round_to_ten(gross_total_income - deductions))   # s.288A
 
         ti = body["PartB-TI"]
         ti["Salaries"] = salary
         ti["IncomeFromHP"] = 0
         cg = ti["CapGain"]
-        cg["ShortTerm"]["ShortTerm20Per"] = stcg_111a
-        cg["ShortTerm"]["ShortTermAppRate"] = stcg_slab
-        cg["ShortTerm"]["TotalShortTerm"] = stcg_111a + stcg_slab
-        cg["LongTerm"]["LongTerm12_5Per"] = ltcg_112a + ltcg_other
-        cg["LongTerm"]["TotalLongTerm"] = ltcg_112a + ltcg_other
+        cg["ShortTerm"]["ShortTerm20Per"] = cg_after["stcg_111a"]
+        cg["ShortTerm"]["ShortTermAppRate"] = cg_after["stcg_slab"]
+        cg["ShortTerm"]["TotalShortTerm"] = stcg
+        cg["LongTerm"]["LongTerm12_5Per"] = ltcg
+        cg["LongTerm"]["TotalLongTerm"] = ltcg
         cg["ShortTermLongTermTotal"] = cg_total
         cg["TotalCapGains"] = cg_total
 
@@ -503,16 +596,17 @@ class Itr2Builder(ItrBuilder):
         ti["IncFromOS"]["TotIncFromOS"] = os_total
 
         ti["TotalTI"] = total_ti
-        ti["CurrentYearLoss"] = applied_current
-        ti["BalanceAfterSetoffLosses"] = balance_after_setoff
+        # House-property and other-source losses only; neither is supported.
+        ti["CurrentYearLoss"] = 0
+        ti["BalanceAfterSetoffLosses"] = total_ti
         ti["BroughtFwdLossesSetoff"] = applied_brought
         ti["GrossTotalIncome"] = gross_total_income
-        ti["IncChargeTaxSplRate111A112"] = stcg_111a + ltcg_112a_taxable
+        ti["IncChargeTaxSplRate111A112"] = special["stcg_111a"] + special["ltcg_112a"]
         ti["DeductionsUnderScheduleVIA"] = deductions
-        ti["TotalIncome"] = gross_total_income - deductions
-        ti["IncChargeableTaxSplRates"] = stcg_111a + ltcg_112a_taxable + ltcg_other
+        ti["TotalIncome"] = total_income
+        ti["IncChargeableTaxSplRates"] = sum(special.values())
         ti["NetAgricultureIncomeOrOtherIncomeForRate"] = 0
-        ti["AggregateIncome"] = gross_total_income - deductions
+        ti["AggregateIncome"] = total_income
         ti["LossesOfCurrentYearCarriedFwd"] = carried_fwd
         ti["DeemedIncomeUs115JC"] = 0
 
@@ -529,15 +623,18 @@ class Itr2Builder(ItrBuilder):
         rebate = _r(tax.get("rebate_87a_inr", 0.0))
         surcharge = _r(tax.get("surcharge_inr", 0.0))
         cess = _r(tax.get("cess_inr", 0.0))
-        total = _r(tax.get("total_tax_inr", 0.0))
+        before_relief = _r(tax.get("surcharge_before_relief_inr", tax.get("surcharge_inr", 0.0)))
         relief, relief_90, relief_91 = _foreign_tax_relief(draft, tax)
-        gross = total + relief            # liability before the s.90/91 credit
+        # Added up from the rounded cells, so the form's own arithmetic holds.
+        gross = normal + special - rebate + surcharge + cess
+        total = max(0, gross - relief)
 
         tti = body["PartB_TTI"]
-        tti["Surcharge"] = surcharge
-        tti["HealthEduCess"] = cess
-        tti["TotalTaxPayablDeemedTotInc"] = total
-        tti["AssetOutIndiaFlag"] = "YES" if draft.foreign_assets else "NO"
+        # (The surcharge, cess and total directly under PartB_TTI are for alternate
+        # minimum tax, s.115JC, which does not apply: they stay 0.)
+        tti["AssetOutIndiaFlag"] = (
+            "YES" if draft.foreign_assets or draft.foreign_income else "NO"
+        )
 
         ctl = tti["ComputationOfTaxLiability"]
         tpo = ctl["TaxPayableOnTI"]
@@ -547,10 +644,13 @@ class Itr2Builder(ItrBuilder):
         tpo["TaxPayableOnTotInc"] = normal + special
         ctl["Rebate87A"] = rebate
         ctl["TaxPayableOnRebate"] = normal + special - rebate
+        ctl["SurchargeOnAboveCroreBeforeMarginal"] = before_relief
+        ctl["SurchargeOnAboveCrore"] = surcharge
         ctl["TotalSurcharge"] = surcharge
         ctl["EducationCess"] = cess
-        ctl["GrossTaxLiability"] = normal + special - rebate + surcharge
+        ctl["GrossTaxLiability"] = gross
         ctl["GrossTaxPayable"] = gross
+        ctl["GrossTaxPay"] = {"TaxInc17": gross, "TaxDeferred17": 0, "TaxDeferredPayableCY": 0}
         ctl["CreditUS115JD"] = 0
         ctl["TaxPayAfterCreditUs115JD"] = gross
         ctl["NetTaxLiability"] = total
@@ -562,10 +662,12 @@ class Itr2Builder(ItrBuilder):
             }
 
         taxes_paid = _r(sum(f.tds for f in inp.salary))
-        tti["TaxPaid"]["BalTaxPayable"] = max(0, total - taxes_paid)
-        tti["Refund"]["RefundDue"] = max(0, taxes_paid - total)
+        # Only salary TDS is known so far; other TDS, TCS and challans are not emitted.
+        tti["TaxPaid"]["TaxesPaid"].update(TDS=taxes_paid, TotalTaxesPaid=taxes_paid)
+        tti["TaxPaid"]["BalTaxPayable"] = _r(round_to_ten(max(0, total - taxes_paid)))   # s.288B
+        tti["Refund"]["RefundDue"] = _r(round_to_ten(max(0, taxes_paid - total)))
 
-    # ── Schedule VIA — Chapter VI-A deductions (old regime only) ──────────────
+    # ── Schedule VIA — Chapter VI-A deductions (those the regime allows) ──────────────
 
     def _schedule_via(self, body: dict, draft: ReturnDraft, inp: ReturnInput) -> None:
         from app.engine.itr.builders.common import (
@@ -574,10 +676,11 @@ class Itr2Builder(ItrBuilder):
         )
 
         applied = _r((draft.tax or {}).get("chapter_via_inr", 0.0))
-        declared = chapter_via_declared(inp.salary)
+        declared = allowed_chapter_via(
+            chapter_via_declared(inp.salary), inp.fy_label, (draft.tax or {}).get("regime", "new")
+        )
         if not applied or not declared:
-            # s.115BAC forgoes Chapter VI-A, so a claim under the new regime is not
-            # a claim: the schedule is omitted rather than emitted as all zeros.
+            # Nothing this regime allows: omit the schedule rather than emit zeros.
             body.pop("ScheduleVIA", None)
             return
         usr, allowed = chapter_via_blocks(
@@ -624,10 +727,12 @@ class Itr2Builder(ItrBuilder):
         from app.engine.itr.schedule_bfla import build_schedule_bfla
 
         body["ScheduleBFLA"] = build_schedule_bfla(
-            cyl=draft.cyl or {},
+            cyl=self._income_after_current_losses(draft),
             final=draft.buckets or {},
             setoff=draft.setoff or {},
             gross_total_income=body["PartB-TI"].get("GrossTotalIncome", 0),
+            salary=(draft.buckets or {}).get("salary", 0.0),
+            other_sources=self._other_sources(draft),
         )
 
     # ── Schedule FA ───────────────────────────────────────────────────────────
@@ -671,8 +776,12 @@ class Itr2Builder(ItrBuilder):
         decl = body["Verification"]["Declaration"]
         decl["AssesseeVerName"] = inp.verification.get("name") or inp.name or "NA"
         decl["FatherName"] = inp.verification.get("father_name") or "NA"
-        decl["AssesseeVerPAN"] = self._safe_pan(inp.pan)
-        body["Verification"]["Capacity"] = inp.verification.get("capacity") or "S"
+        decl["AssesseeVerPAN"] = self._safe_pan(
+            inp.verification.get("pan") or inp.pan
+        )
+        body["Verification"]["Capacity"] = (
+            "K" if inp.is_huf else inp.verification.get("capacity") or "S"
+        )
 
 
 @register_builder

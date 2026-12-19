@@ -98,7 +98,7 @@ Certificate under section 203 of the Income-tax Act, 1961 for tax deducted at so
 PART A
 
 Name and address of the Employer: Acme Technologies Private Limited, 5 Example Park, Pune 411001
-TAN of the Deductor: ZZZZ00000Z
+TAN of the Deductor: BLRA00000Z
 PAN of the Deductor: AAAAA0000A
 Name and address of the Employee: {NAME}, 1 Example Road, Pune 411002
 PAN of the Employee: {PAN}

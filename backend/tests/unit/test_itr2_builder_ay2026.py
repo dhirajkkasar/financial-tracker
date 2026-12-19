@@ -31,7 +31,7 @@ def _input(**kw):
             "state_code": "27", "email": "taxpayer@example.com", "mobile": "9876543210",
         },
         salary=[Form16SummaryIn(
-            employer_name="Acme Technologies", employer_tan="ZZZZ00000Z",
+            employer_name="Acme Technologies", employer_tan="BLRA00000Z",
             employer_address="Acme Park, Pune", gross_salary=2_000_000.0,
             exemptions_10=50_000.0, standard_deduction=75_000.0,
             professional_tax=2_500.0,
@@ -241,22 +241,23 @@ def test_part_b_ti_carries_gross_gains_and_ties_to_net():
 def test_part_b_tti_recomputes_to_the_same_total_as_tax_compute():
     draft, tax = _rich_draft()
     tti = _build(draft=draft)["ITR"]["ITR2"]["PartB_TTI"]
-    assert tti["TotalTaxPayablDeemedTotInc"] == round(tax.total_tax_inr)
     ctl = tti["ComputationOfTaxLiability"]
+    assert ctl["NetTaxLiability"] == round(tax.total_tax_inr)
     assert ctl["TaxPayableOnTI"]["TaxPayableOnTotInc"] == round(tax.normal_tax_inr) + round(
         tax.stcg_111a_tax_inr + tax.ltcg_112a_tax_inr + tax.ltcg_other_tax_inr
     )
     assert tti["AssetOutIndiaFlag"] == "NO"
 
 
-def test_part_b_ti_current_year_loss_reduces_gross_total_income():
+def test_part_b_ti_does_not_deduct_a_capital_loss_again():
+    # Schedule CG already nets it; CurrentYearLoss is for house-property/OS losses.
     draft, _ = _rich_draft(
         setoff={"stcl_on_stcg": 30_000.0, "stcl_on_ltcg": 0.0, "ltcl_on_ltcg": 0.0,
                 "cf_stcl_used": 0.0, "cf_ltcl_used": 0.0},
     )
     ti = _build(draft=draft)["ITR"]["ITR2"]["PartB-TI"]
-    assert ti["CurrentYearLoss"] == 30_000
-    assert ti["BalanceAfterSetoffLosses"] == ti["TotalTI"] - 30_000
+    assert ti["CurrentYearLoss"] == 0
+    assert ti["BalanceAfterSetoffLosses"] == ti["TotalTI"]
     assert ti["GrossTotalIncome"] == ti["BalanceAfterSetoffLosses"]
 
 
@@ -314,7 +315,7 @@ def test_foreign_assets_populate_schedule_fa_and_the_flag():
     doc = _build(draft=draft)
     body = doc["ITR"]["ITR2"]
     row = body["ScheduleFA"]["DtlsForeignEquityDebtInterest"][0]
-    assert row["CountryCodeExcludingIndia"] == "1"
+    assert row["CountryCodeExcludingIndia"] == "2"
     assert row["ClosingBalance"] == 140_000
     assert body["PartB_TTI"]["AssetOutIndiaFlag"] == "YES"
     _assert_schema_valid(doc)
@@ -350,7 +351,7 @@ def test_foreign_income_populates_fsi_tr1_and_the_credit():
 
     row = body["ScheduleFSI"]["ScheduleFSIDtls"][0]
     assert row["CountryName"] == "UNITED STATES OF AMERICA"
-    assert row["CountryCodeExcludingIndia"] == "1"
+    assert row["CountryCodeExcludingIndia"] == "2"
     assert row["IncOthSrc"] == {
         "IncFrmOutsideInd": 100_000, "TaxPaidOutsideInd": 15_000,
         "TaxPayableinInd": 30_000, "TaxReliefinInd": 15_000,

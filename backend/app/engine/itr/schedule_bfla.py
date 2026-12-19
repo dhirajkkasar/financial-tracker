@@ -5,7 +5,8 @@ brought forward, BFLA says where it landed: per head, the income after current
 year losses (CYLA), the brought-forward loss set off against it, and what is left.
 
 Only the capital-gains heads the app can produce are populated (STCG @ 20 % /
-app-rate, LTCG @ 12.5 %); salary/HP b/f loss and the DTAARate heads stay zero.
+app-rate, LTCG @ 12.5 %) can absorb a loss; salary and other sources pass through
+unchanged, and the house-property and DTAARate heads stay zero.
 The CFL↔BFLA validation tie (CBDT rules 234/235) compares
 ``ScheduleCFL.AdjTotBFLossInBFLA`` with ``ScheduleBFLA.TotalBFLossSetOff``.
 """
@@ -42,6 +43,8 @@ def build_schedule_bfla(
     final: dict,
     setoff: dict,
     gross_total_income: float,
+    salary: float = 0.0,
+    other_sources: float = 0.0,
 ) -> dict:
     """Return a complete, schema-valid ``ScheduleBFLA`` node.
 
@@ -54,8 +57,12 @@ def build_schedule_bfla(
 
     return {
         "Salary": {"IncBFLA": {
-            "IncOfCurYrUndHeadFromCYLA": 0,
-            "IncOfCurYrAfterSetOffBFLosses": 0,
+            "IncOfCurYrUndHeadFromCYLA": _r(salary),
+            "IncOfCurYrAfterSetOffBFLosses": _r(salary),
+        }},
+        "OthSrcExclRaceHorse": {"IncBFLA": {
+            "IncOfCurYrUndHeadFromCYLA": _r(other_sources),
+            "IncOfCurYrAfterSetOffBFLosses": _r(other_sources),
         }},
         "STCG20Per": {"IncBFLA": _head(cyl.get("stcg_111a", 0.0), final.get("stcg_111a", 0.0))},
         "STCG30Per": {"IncBFLA": _zero_inc_bfla()},

@@ -125,7 +125,7 @@ def test_foreign_asset_generates_a_schedule_fa(client, db):
 
     document = client.get(f"/itr/returns/{r['id']}/json").json()["ITR"]["ITR2"]
     row = document["ScheduleFA"]["DtlsForeignEquityDebtInterest"][0]
-    assert row["CountryCodeExcludingIndia"] == "1"
+    assert row["CountryCodeExcludingIndia"] == "2"
     assert row["ClosingBalance"] == 140_000
     assert document["PartB_TTI"]["AssetOutIndiaFlag"] == "YES"
 
@@ -151,6 +151,7 @@ def test_foreign_dividends_generate_fsi_tr1_and_the_credit(client, db):
         "foreign": {
             "country": "UNITED STATES OF AMERICA", "tin": "123-45-6789",
             "dividends": 100_000.0, "tax_paid_abroad": 15_000.0,
+            "fa_asset_overrides": [{"entity": "Acme Inc", "peak": 50_000.0, "closing": 40_000.0}],
         },
     })
     assert client.post(f"/itr/returns/{r['id']}/assemble").status_code == 200

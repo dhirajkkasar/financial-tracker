@@ -124,13 +124,16 @@ income_tax:
       rate_pct: 25
       cap_pct_for_capital_gains: 15
     - income_above_inr: 50000000
-      rate_pct: 37
+      rate_pct: 25   # s.115BAC caps surcharge at 25%
       cap_pct_for_capital_gains: 15
   cess_pct: 4
   rebate_87a:
     # New regime: Rs 12L threshold, Rs 60,000 max rebate (unchanged for FY 2026-27).
     income_threshold_inr: 1200000
     max_rebate_inr: 60000
+  # Chapter VI-A sections still allowed under s.115BAC (schema section names):
+  # employer NPS contribution, 80CCD(2), and Agnipath, 80CCH.
+  new_regime_chapter_via: [Section80CCDEmployer, AnyOthSec80CCH]
   itr_rates:
     stcg_111a_rate_pct: 20.0
     ltcg_112a_rate_pct: 12.5

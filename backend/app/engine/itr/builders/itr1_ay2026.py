@@ -33,6 +33,7 @@ from app.engine.itr.builders.common import (
     zero,
 )
 from app.engine.itr.schema_loader import load_itr_schema
+from app.engine.itr.tax_compute import allowed_chapter_via
 from app.schemas.itr_models import ReturnInput
 from app.services.itr_assembler import ReturnDraft
 
@@ -213,15 +214,13 @@ class Itr1Builder(ItrBuilder):
     def _chapter_via(self, ti: dict, draft: ReturnDraft, inp: ReturnInput) -> int:
         """Fill both Chapter VI-A blocks; return the deduction the form reports.
 
-        Under the new regime (s.115BAC) Chapter VI-A is simply not available, so a
-        Form 16 claim is not a claim — the blocks stay at the skeleton's zeros. In
-        the old regime the sections are reported as declared, and the total must be
-        what the tax computation actually allowed: a mismatch means the claim could
+        Only the sections the regime allows are reported (s.115BAC keeps very few);
+        with none, the blocks stay at the skeleton's zeros. The total must be what the tax computation actually allowed: a mismatch means the claim could
         not be given in full, which must be fixed rather than filed.
         """
-        if (draft.tax or {}).get("regime", "new") != "old":
-            return 0
-        declared = chapter_via_declared(inp.salary)
+        declared = allowed_chapter_via(
+            chapter_via_declared(inp.salary), inp.fy_label, (draft.tax or {}).get("regime", "new")
+        )
         if not declared:
             return 0
         applied = rupees((draft.tax or {}).get("chapter_via_inr", 0.0))

@@ -379,14 +379,30 @@ export interface OtherIncomeInput {
   term_deposit_interest_override?: number | null
 }
 
+/** A foreign holding the portfolio found for Schedule FA. */
+export interface ForeignHolding {
+  asset_id: number
+  name: string
+  identifier: string
+  units_opening: number
+  units_closing: number
+  first_acquired: string
+  initial_inr: number
+  gross_proceeds_inr: number
+}
+
 export interface ForeignAssetOverride {
+  asset?: string            // portfolio asset this row describes
   country: string
   entity: string
+  address?: string
+  zip_code?: string
   currency?: string
   fx_rate?: number | null
   initial?: number
   peak?: number
   closing?: number
+  gross_paid?: number
 }
 
 export interface ForeignInput {
@@ -448,6 +464,8 @@ export interface ItrDraft {
   cyl: Record<string, number>
   foreign_assets: unknown[]
   foreign_income: unknown[]
+  foreign_holdings: ForeignHolding[]
+  blockers: string[]         // subset of warnings; generation is refused until resolved
   regime_comparison: ItrRegimeComparison
   warnings: string[]
 }

@@ -9,8 +9,8 @@ from app.engine.income_tax import (
     compute_capital_gains_tax,
     compute_income_tax,
 )
-from app.engine.lot_engine import _STCG_DAYS, EQUITY_STCG_DAYS, match_lots_fifo
-from app.engine.lot_engine import match_lots, compute_lot_unrealised
+from app.engine.lot_engine import _STCG_DAYS, EQUITY_STCG_DAYS, compute_lot_unrealised
+from app.engine.lot_helper import LotHelper
 from app.engine.tax_engine import (
     TaxRuleResolver,
     parse_fy,
@@ -19,7 +19,6 @@ from app.engine.tax_engine import (
 )
 from app.models.tax_loss_carryforward import LossType
 from app.repositories.unit_of_work import IUnitOfWorkFactory
-from app.services.returns.strategies.market_based import LOT_TYPES, SELL_TYPES, _Lot, _Sell
 from app.services.tax.strategies.base import AssetTaxGainsResult, TaxStrategyRegistry
 
 logger = logging.getLogger(__name__)
@@ -71,13 +70,21 @@ class TaxService:
 
     # ── Carry-forward tracking ──────────────────────────────────────────────────
 
-    def _get_carryforwards(self, uow, member_id: int | None) -> dict[LossType, list[dict]]:
-        """Get carry-forward losses grouped by type."""
+    def _get_carryforwards(
+        self, uow, member_id: int | None, fy_label: str
+    ) -> dict[LossType, list[dict]]:
+        """Losses brought forward *into* ``fy_label``, grouped by type.
+
+        This year's own loss, later years' losses and expired ones are not
+        available for set-off here. (FY labels sort chronologically.)
+        """
         if member_id is None:
             return {LossType.STCL: [], LossType.LTCL: []}
         records = uow.tax_loss_carryforwards.list_by_member(member_id)
         result = {LossType.STCL: [], LossType.LTCL: []}
         for r in records:
+            if r.fy_label >= fy_label or r.expires_fy_label < fy_label:
+                continue
             result[r.loss_type].append({
                 "fy_label": r.fy_label,
                 "amount_inr": r.amount_inr,
@@ -139,7 +146,12 @@ class TaxService:
 
         with self._uow_factory() as uow:
             total_income = self._get_member_total_income(uow, member_id, fy_label)
-            carryforwards = self._get_carryforwards(uow, member_id)
+            carryforwards = self._get_carryforwards(uow, member_id, fy_label)
+            # Set-off below consumes these in place; the ITR applies them itself.
+            carryforward_opening = {
+                lt.value.lower(): [dict(cf) for cf in rows if cf["remaining_inr"] > 0]
+                for lt, rows in carryforwards.items()
+            }
 
             for asset in uow.assets.list(active=None, member_ids=member_ids):
                 atype = asset.asset_type.value
@@ -159,7 +171,7 @@ class TaxService:
         # Separate FD/RD (interest income) from capital gains assets
         interest_results = [r for r in all_results if r.asset_type in {"FD", "RD"}]
         cg_results = [r for r in all_results if r.asset_type not in {"FD", "RD"}
-                      and (r.st_gain != 0.0 or r.lt_gain != 0.0)]
+                      and (r.st_gain or r.lt_gain or r.st_sale_value or r.lt_sale_value)]
 
         # ── Aggregate raw gains/losses ───────────────────────────────────────────
         total_st_gain = sum(r.st_gain for r in cg_results)
@@ -195,20 +207,19 @@ class TaxService:
         ltcg_after_ltcl = ltcg_after_stcl - ltcl_used_on_ltcg
         ltcl_remaining = lt_loss - ltcl_used_on_ltcg
 
-        # Step 4: Absorb carry-forward STCL against remaining STCG, then LTCG
+        # Step 4: carry-forward STCL against STCG; LTCL against LTCG (its only use);
+        # then whatever STCL is left against LTCG.
         cf_stcl_absorbed_stcg, stcg_final = self._absorb_carryforward_in_memory(
             carryforwards, LossType.STCL, stcg_after_stcl
         )
+        cf_ltcl_absorbed, ltcg_final = self._absorb_carryforward_in_memory(
+            carryforwards, LossType.LTCL, ltcg_after_ltcl
+        )
         cf_stcl_absorbed_ltcg, ltcg_final = self._absorb_carryforward_in_memory(
-            carryforwards, LossType.STCL, stcg_final
+            carryforwards, LossType.STCL, ltcg_final
         )
 
-        # Step 5: Absorb carry-forward LTCL against remaining LTCG
-        cf_ltgl_absorbed, ltcg_final = self._absorb_carryforward_in_memory(
-            carryforwards, LossType.LTCL, ltcg_final
-        )
-
-        # Step 6: Record new carry-forwards for unabsorbed current losses
+        # Step 5: Record new carry-forwards for unabsorbed current losses
         if member_id is not None:
             with self._uow_factory() as uow:
                 if stcl_remaining > 0:
@@ -256,9 +267,9 @@ class TaxService:
         # ── Build per-asset breakdown ───────────────────────────────────────────
         stcg_assets = []
         for r in cg_results:
-            if r.st_gain == 0:
+            if r.st_gain == 0 and not r.st_sale_value:
                 continue
-            is_slab = r.has_slab and r.st_gain != 0
+            is_slab = r.has_slab
             if is_slab:
                 rate = self._get_marginal_slab_rate(total_income, income_tax_config)
             else:
@@ -269,6 +280,7 @@ class TaxService:
                 "asset_name": r.asset_name,
                 "asset_type": r.asset_type,
                 "gain": r.st_gain,
+                "sale_value": r.st_sale_value,
                 "tax_estimate": tax,
                 "is_slab": is_slab,
                 "tax_rate_pct": rate,
@@ -280,7 +292,7 @@ class TaxService:
         )
         ltcg_assets = []
         for r in cg_results:
-            if r.lt_gain == 0:
+            if r.lt_gain == 0 and not r.lt_sale_value:
                 continue
             tax = 0.0
             if r.ltcg_exempt_eligible and exemption_used > 0 and exempt_eligible_lt > 0:
@@ -296,6 +308,7 @@ class TaxService:
                 "asset_name": r.asset_name,
                 "asset_type": r.asset_type,
                 "gain": r.lt_gain,
+                "sale_value": r.lt_sale_value,
                 "tax_estimate": tax,
                 "is_slab": r.ltcg_slab,
                 "tax_rate_pct": None if r.ltcg_slab else (tax / r.lt_gain * 100 if r.lt_gain > 0 else None),
@@ -374,6 +387,7 @@ class TaxService:
                 "ltcl_carryforward_remaining": ltcl_remaining,
             },
             "carryforward_balances": cf_summary,
+            "carryforward_opening": carryforward_opening,
         }
 
     # ── Helper methods ───────────────────────────────────────────────────────────
@@ -506,29 +520,6 @@ class TaxService:
         asset_id = asset.id
         asset_type = asset.asset_type.value
         transactions = uow.transactions.list_by_asset(asset_id)
-        lots, sells = [], []
-        for t in sorted(transactions, key=lambda x: x.date):
-            ttype = t.type.value if hasattr(t.type, "value") else str(t.type)
-            if ttype in LOT_TYPES and t.units:
-                is_bonus = ttype == "BONUS"
-                price = 0.0 if is_bonus else (abs(t.amount_inr / 100.0) / t.units if t.units else 0)
-                lots.append(_Lot(
-                    lot_id=t.lot_id or str(t.id),
-                    buy_date=t.date,
-                    units=t.units,
-                    buy_price_per_unit=0.0 if is_bonus else (price or t.price_per_unit),
-                    buy_amount_inr=0.0 if is_bonus else abs(t.amount_inr / 100.0),
-                ))
-            elif ttype in SELL_TYPES and t.units:
-                sells.append(
-                    _Sell(
-                        date=t.date,
-                        units=t.units,
-                        amount_inr=abs(t.amount_inr / 100.0),
-                        lot_id=t.lot_id or str(t.id),
-                    )
-                )
-
         # Resolve per-lot: use buy_date to get correct stcg_days for each lot
         if self._resolver is not None:
             fy_label = self._current_fy_label()
@@ -540,7 +531,9 @@ class TaxService:
             stcg_days = rule.stcg_days
         else:
             stcg_days = _STCG_DAYS.get(asset_type, EQUITY_STCG_DAYS)
-        matched = match_lots(lots, sells, stcg_days=stcg_days)
+        helper = LotHelper(stcg_days=stcg_days)
+        lots, sells = helper.build_lots_sells(transactions)
+        matched = helper.match(lots, sells)
 
         sold_units: dict[str, float] = {}
         for m in matched:

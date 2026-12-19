@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import io
 import re
+from datetime import datetime
 from typing import Optional
 
 from app.schemas.itr_models import Form16SummaryIn
@@ -118,10 +119,132 @@ def _find_period(text: str) -> tuple[Optional[str], Optional[str]]:
     )
     if m:
         return m.group(1), m.group(2)
+    m = re.search(r"(\d{2}-[A-Z][a-z]{2}-\d{4})\s+(\d{2}-[A-Z][a-z]{2}-\d{4})", text)
+    if m:
+        return tuple(  # type: ignore[return-value]
+            datetime.strptime(d, "%d-%b-%Y").date().isoformat() for d in m.groups()
+        )
     dates = re.findall(r"\d{4}-\d{2}-\d{2}", text)
     if len(dates) >= 2:
         return dates[0], dates[1]
     return None, None
+
+
+# ── Government (TRACES) layout ────────────────────────────────────────────────
+# Labels wrap around their own value ("Value of perquisites under section 17(2)
+# (as per Form No. 12BA,\n(b) 480000.00\nwherever applicable)"), so an amount is a
+# number with paise, read from the stretch between one label and the next.
+
+_PAISE = re.compile(r"(?<![\d.])\d[\d,]*\.\d{2}(?!\d)")
+_TRACES_MARK = re.compile(r"provisions contained in section 17\(1\)", re.IGNORECASE)
+
+_VIA_SECTIONS: list[tuple[str, str]] = [   # first match wins: specific before general
+    (r"80CCD\s*\(1B\)", "Section80CCD1B"),
+    (r"80CCD\s*\(2\)", "Section80CCDEmployer"),
+    (r"80CCD\s*\(1\)", "Section80CCDEmployeeOrSE"),
+    (r"80CCH", "AnyOthSec80CCH"),
+    (r"80CCC", "Section80CCC"),
+    (r"80C\b", "Section80C"),
+    (r"80D\b", "Section80D"),
+    (r"80E\b", "Section80E"),
+    (r"80G\b", "Section80G"),
+    (r"80TTA", "Section80TTA"),
+]
+
+
+def _between(text: str, start: str, stop: str) -> Optional[list[float]]:
+    """Amounts between two label patterns; ``None`` when there are none."""
+    m = re.search(start + r"(.*?)" + stop, text, re.IGNORECASE | re.DOTALL)
+    found = [float(n.replace(",", "")) for n in _PAISE.findall(m.group(1))] if m else []
+    return found or None
+
+
+def _traces_chapter_via(text: str, warnings: list[str]) -> dict[str, float]:
+    m = re.search(
+        r"10\.\s*Deductions under Chapter VI-A(.*?)Aggregate of deductible amount(.*?)"
+        r"12\.\s*Total taxable income",
+        text, re.IGNORECASE | re.DOTALL,
+    )
+    if not m:
+        warnings.append("Could not parse 'Deductions under Chapter VI-A' from Form 16")
+        return {}
+    claims: dict[str, float] = {}
+    rows = re.split(r"\n(?=(?:\(\w\) )?(?:Total )?(?:Deductions? |Amount Deductible|of amount))", m.group(1))
+    for row in rows:
+        amounts = _PAISE.findall(row)
+        if not amounts or re.search(r"Total deduction under section 80C", row, re.IGNORECASE):
+            continue
+        amount = float(amounts[-1].replace(",", ""))   # the deductible column is last
+        key = next((k for p, k in _VIA_SECTIONS if re.search(p, row)), None)
+        if amount and key:
+            claims[key] = claims.get(key, 0.0) + amount
+    stated = _PAISE.findall(m.group(2))
+    if not stated or abs(float(stated[0].replace(",", "")) - sum(claims.values())) > 1:
+        warnings.append(
+            "The Chapter VI-A deductions read from Form 16 do not add up to its total — check them"
+        )
+    return claims
+
+
+def _parse_traces(text: str, warnings: list[str]) -> dict[str, object]:
+    def amount(label: str, start: str, stop: str, *, required: bool = True) -> float:
+        found = _between(text, start, stop)
+        if found is None:
+            if required:
+                warnings.append(f"Could not parse '{label}' from Form 16")
+            return 0.0
+        return found[0]
+
+    salary = amount("Salary under section 17(1)", r"contained in section 17\(1\)", r"Value of perquisites")
+    perquisites = amount("Perquisites under section 17(2)", r"perquisites under section 17\(2\)", r"Profits in lieu")
+    profits = amount("Profits in lieu under section 17(3)", r"in lieu of salary under section 17\(3\)", r"\(d\) Total")
+    gross = amount("Gross Salary", r"\(d\) Total", r"\(e\) Reported")
+    others = amount("Salary from other employers", r"from other employer\(s\)", r"2\. Less", required=False)
+    exempt = amount("Exemptions under section 10", r"Total amount of exemption claimed under section 10", r"Total amount of salary received")
+    standard = amount("Standard deduction under section 16(ia)", r"section 16\(ia\)", r"\n")
+    entertainment = amount("Entertainment allowance", r"section 16\(ii\)", r"\n", required=False)
+    professional = amount("Tax on employment under section 16(iii)", r"section 16\(iii\)", r"\n")
+    head = amount("Income chargeable under the head Salaries", r"chargeable under the head .Salaries.", r"7\. Add")
+    house = amount("House property", r"from house property reported by", r"\(b\) Income under", required=False)
+    other = amount("Other sources", r"Other Sources offered for TDS", r"\n", required=False)
+    taxable = amount("Total taxable income", r"12\. Total taxable income", r"\n")
+
+    # The form states its own arithmetic: a misread figure breaks it.
+    if abs(salary + perquisites + profits - gross) > 1:
+        warnings.append("Form 16 salary parts 17(1) + 17(2) + 17(3) do not add up to Gross Salary — check them")
+    if abs(gross - exempt - standard - entertainment - professional + others - head) > 1:
+        warnings.append("Form 16 figures do not add up to 'Income chargeable under Salaries' — check them")
+    if others:
+        warnings.append(f"Form 16 includes Rs {others:,.0f} from other employer(s) — attach their Form 16 too")
+    if entertainment:
+        warnings.append("Form 16 has an entertainment allowance deduction, which is not supported — add it by hand")
+    if house or other:
+        warnings.append("Form 16 includes other income you reported to the employer — enter it under other income")
+
+    # Part A total: paid, deducted, deposited.
+    m = re.search(r"Total \(Rs\.\)\s+([\d,.]+)\s+([\d,.]+)\s+([\d,.]+)", text)
+    tds = float(m.group(2).replace(",", "")) if m else 0.0
+    if not m:
+        warnings.append("Could not parse 'Total amount of tax deducted' from Form 16")
+    elif m.group(2) != m.group(3):
+        warnings.append("Form 16 shows less tax deposited than deducted — check Form 26AS before claiming it")
+
+    name = re.search(r"Name and address of the Employer/[^\n]*\n([^\n]+)", text)
+    opted = re.search(r"opting out of taxation u/s 115BAC\(1A\)\?\s*(Yes|No)", text, re.IGNORECASE)
+    return {
+        "employer_name": name.group(1).strip() if name else "",
+        "employer_address": "",
+        "gross_salary": gross,
+        "perquisites": perquisites,
+        "profits_in_lieu": profits,
+        "exemptions_10": exempt,
+        "standard_deduction": standard,
+        "professional_tax": professional,
+        "total_taxable_income": taxable,
+        "tds": tds,
+        "chapter_via": _traces_chapter_via(text, warnings),
+        "opted_out_115bac": bool(opted and opted.group(1).lower() == "yes"),
+    }
 
 
 def _split_name_address(blob: Optional[str]) -> tuple[str, str]:
@@ -154,6 +277,14 @@ def parse_form16_text(text: str) -> Form16SummaryIn:
         "period_from": period_from,
         "period_to": period_to,
     }
+
+    if _TRACES_MARK.search(text):
+        for value, label in ((employer_tan, "TAN of the Deductor"), (employee_pan, "PAN of the Employee")):
+            if not value:
+                warnings.append(f"Could not parse '{label}' from Form 16")
+        values.update(_parse_traces(text, warnings))
+        values["warnings"] = warnings
+        return Form16SummaryIn(**values)  # type: ignore[arg-type]
 
     for attr, labels in _MONEY_FIELDS:
         amount = _find_amount(text, labels)

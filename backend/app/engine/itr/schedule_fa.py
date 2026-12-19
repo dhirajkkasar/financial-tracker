@@ -1,12 +1,10 @@
 """Schedule FA (foreign assets) — pure builder.
 
 The Common Offline Utility identifies a foreign jurisdiction by the Income Tax
-Department's own numeric country code (``CountryCodeExcludingIndia``) — which is
-the **international dialing code**, not ISO-3166 (the United States is ``"1"``,
-not ``840``). Those codes have no name→code map in the schema, so we keep an
-explicit list for the jurisdictions this app supports and validate every code
-against the bundled schema enum at build time: a name we do not know fails loudly
-rather than emitting a guessed code the utility would reject.
+Department's own numeric country code (``CountryCodeExcludingIndia``). Those are
+mostly international dialing codes, with exceptions that matter: the United States
+is ``"2"`` because ``"1"`` is Canada. A wrong-but-valid code passes schema
+validation, so names and codes are read from the list in the bundled schema.
 
 Schedule FA reports the **calendar year** that ends within the financial year, so
 an FY 2025-26 return covers 2025-01-01 .. 2025-12-31.
@@ -16,58 +14,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
+from functools import lru_cache
 
 from app.engine.itr.schema_loader import load_itr_schema
 
-# name -> ITD dialing code. Every code here is verified to be in the bundled
-# schema enum (see tests/unit/test_itr_schedule_fa.py::test_supported_codes_are_in_the_schema_enum).
-_SUPPORTED: dict[str, str] = {
-    "UNITED STATES OF AMERICA": "1",
-    "CANADA": "1",
-    "RUSSIA": "7",
-    "EGYPT": "20",
-    "GREECE": "30",
-    "NETHERLANDS": "31",
-    "BELGIUM": "32",
-    "FRANCE": "33",
-    "SWITZERLAND": "41",
-    "AUSTRIA": "43",
-    "UNITED KINGDOM": "44",
-    "DENMARK": "45",
-    "SWEDEN": "46",
-    "NORWAY": "47",
-    "POLAND": "48",
-    "GERMANY": "49",
-    "BRAZIL": "55",
-    "MALAYSIA": "60",
-    "AUSTRALIA": "61",
-    "INDONESIA": "62",
-    "PHILIPPINES": "63",
-    "NEW ZEALAND": "64",
-    "SINGAPORE": "65",
-    "THAILAND": "66",
-    "JAPAN": "81",
-    "SOUTH KOREA": "82",
-    "VIETNAM": "84",
-    "CHINA": "86",
-    "TURKEY": "90",
-    "PAKISTAN": "92",
-    "SRI LANKA": "94",
-    "NIGERIA": "234",
-    "KENYA": "254",
-    "LUXEMBOURG": "352",
-    "IRELAND": "353",
-    "FINLAND": "358",
-    "CZECH REPUBLIC": "420",
-    "HONG KONG": "852",
-    "BANGLADESH": "880",
-    "TAIWAN": "886",
-    "UNITED ARAB EMIRATES": "971",
-    "ISRAEL": "972",
-    "QATAR": "974",
-    "NEPAL": "977",
-    "SAUDI ARABIA": "966",
-    "KUWAIT": "965",
+# Everyday names -> the official list's spelling.
+_ALIASES: dict[str, str] = {
+    "CZECH REPUBLIC": "CZECHIA",
+    "RUSSIA": "RUSSIAN FEDERATION",
+    "SOUTH KOREA": "KOREA (REPUBLIC OF)",
+    "UNITED KINGDOM": "UNITED KINGDOM OF GREAT BRITAIN AND NORTHERN IRELAND",
+    "UNITED STATES": "UNITED STATES OF AMERICA",
+    "US": "UNITED STATES OF AMERICA",
+    "USA": "UNITED STATES OF AMERICA",
+    "VIETNAM": "VIET NAM",
 }
 
 DEFAULT_NATURE = "LISTED FOREIGN COMPANY"
@@ -85,35 +45,33 @@ def calendar_year_window(fy_label: str) -> tuple[date, date]:
     return date(year, 1, 1), date(year, 12, 31)
 
 
-def _country_enum(ay_label: str) -> set[str]:
-    schema = load_itr_schema(ay_label, "ITR-2")
-    return set(schema["definitions"]["CountryCodeExcludingIndia"]["enum"])
+@lru_cache(maxsize=None)
+def _country_codes(ay_label: str) -> dict[str, str]:
+    """Official name -> code, read from the bundled schema's own description."""
+    node = load_itr_schema(ay_label, "ITR-2")["definitions"]["CountryCodeExcludingIndia"]
+    allowed = set(node["enum"])
+    codes = {}
+    for entry in node["description"].split(";"):
+        code, _, name = entry.partition(":")
+        if code.strip() in allowed:
+            codes[" ".join(name.split()).upper()] = code.strip()
+    return codes
+
+
+def canonical_country_name(name: str, *, ay_label: str = "2026-27") -> str:
+    """The official spelling to put in ``CountryName``."""
+    key = " ".join((name or "").split()).upper()
+    key = _ALIASES.get(key, key)
+    if key not in _country_codes(ay_label):
+        raise ValueError(
+            f"Unsupported foreign country {name!r} — use the name from the ITR country list"
+        )
+    return key
 
 
 def country_code(name: str, *, ay_label: str = "2026-27") -> str:
-    """The ITD dialing code for a supported country name (never ISO-guessed)."""
-    key = (name or "").strip().upper()
-    code = _SUPPORTED.get(key)
-    if code is None:
-        raise ValueError(
-            f"Unsupported foreign country {name!r} — add it to schedule_fa._SUPPORTED "
-            f"with its ITD dialing code"
-        )
-    enum = _country_enum(ay_label)
-    if code not in enum:
-        raise ValueError(
-            f"ITD country code {code!r} for {name!r} is not in the AY {ay_label} "
-            f"schema enum"
-        )
-    return code
-
-
-def canonical_country_name(name: str) -> str:
-    """The upper-cased display name to put in ``CountryName``."""
-    key = (name or "").strip().upper()
-    if key not in _SUPPORTED:
-        raise ValueError(f"Unsupported foreign country {name!r}")
-    return key
+    """The ITD country code. Mostly dialing codes, but not always: the USA is 2."""
+    return _country_codes(ay_label)[canonical_country_name(name, ay_label=ay_label)]
 
 
 @dataclass
@@ -142,7 +100,7 @@ def build_schedule_fa(
     details = []
     for row in rows:
         details.append({
-            "CountryName": canonical_country_name(row.country),
+            "CountryName": canonical_country_name(row.country, ay_label=ay_label),
             "CountryCodeExcludingIndia": country_code(row.country, ay_label=ay_label),
             "NameOfEntity": row.entity or "NA",
             "AddressOfEntity": row.address or DEFAULT_ADDRESS,

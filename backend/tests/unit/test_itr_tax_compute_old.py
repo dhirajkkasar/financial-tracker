@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from app.engine.income_tax import load_income_tax_config
-from app.engine.itr.tax_compute import IncomeBuckets, compare_regimes, compute_return_tax
+from app.engine.itr.tax_compute import IncomeBuckets, allowed_chapter_via, compare_regimes, compute_return_tax
 
 CFG = Path("app/config/tax_rates")
 
@@ -60,17 +60,16 @@ def test_old_regime_is_dearer_than_new_at_the_same_income():
 
 
 def test_old_rebate_offsets_tax_on_special_rate_gains():
-    # Rs 4L of 111A gain (tax 80,000) with total income <= Rs 5L: the OLD rebate
-    # applies to the whole liability, so 80,000 - 12,500 + 4% cess = 70,200.
+    # Rs 4L of 111A gain, nothing else: the unused 2.5L exemption leaves 1.5L taxed
+    # at 20% = 30,000. The OLD rebate applies to all of it: 17,500 + 4% cess.
     old = compute_return_tax(IncomeBuckets(stcg_111a=400_000), "2025-26", regime="old")
     assert old.rebate_87a_inr == 12_500
-    assert old.total_tax_inr == 70_200
+    assert old.total_tax_inr == 18_200
 
-    # The NEW rebate only touches non-special-rate tax, of which there is none.
-    new = compute_return_tax(IncomeBuckets(stcg_111a=400_000), "2025-26")
+    # The NEW rebate only touches slab tax, of which there is none.
+    new = compute_return_tax(IncomeBuckets(stcg_111a=500_000), "2025-26")
     assert new.rebate_87a_inr == 0.0
-    assert new.total_tax_inr == 83_200      # 80,000 + 4% cess
-    assert old.total_tax_inr < new.total_tax_inr
+    assert new.total_tax_inr == 20_800      # (5L - 4L exemption) @ 20% + cess
 
 
 def test_old_rebate_stops_above_five_lakh_total_income():
@@ -94,12 +93,11 @@ def test_chapter_via_reduces_old_regime_income():
     assert tax.total_tax_inr == 85_800
 
 
-def test_the_new_regime_forgoes_chapter_via():
-    tax = compute_return_tax(
-        IncomeBuckets(salary=1_000_000), "2025-26", regime="new", chapter_via_inr=150_000
-    )
-    assert tax.chapter_via_inr == 0.0
-    assert tax.normal_income == 1_000_000
+def test_the_new_regime_allows_only_the_surviving_sections():
+    claim = {"Section80C": 150_000.0, "Section80CCDEmployer": 60_000.0, "AnyOthSec80CCH": 5_000.0}
+    assert allowed_chapter_via(claim, "2025-26", "new") == {
+        "Section80CCDEmployer": 60_000.0, "AnyOthSec80CCH": 5_000.0}
+    assert allowed_chapter_via(claim, "2025-26", "old") == claim
 
 
 def test_deductions_cannot_exceed_the_income_they_come_out_of():
@@ -123,15 +121,18 @@ def test_comparison_picks_the_cheaper_regime_and_its_saving():
 
 
 def test_comparison_can_favour_the_old_regime():
-    # Rs 4L of 111A gain: the old rebate bites (70,200) where the new one cannot.
-    result = compare_regimes(IncomeBuckets(stcg_111a=400_000), "2025-26")
-    assert result["better"] == "old"
-    assert result["saving_inr"] == 13_000
-
-
-def test_comparison_applies_deductions_only_to_the_old_regime():
+    # 5L of salary income is free in both; a big 80C claim only helps the old one.
     result = compare_regimes(
-        IncomeBuckets(salary=1_000_000), "2025-26", chapter_via_inr=150_000
+        IncomeBuckets(salary=400_000, stcg_111a=100_000), "2025-26",
+        chapter_via={"Section80C": 150_000.0},
+    )
+    assert result["old"]["total_tax_inr"] < result["new"]["total_tax_inr"]
+    assert result["better"] == "old"
+
+
+def test_comparison_applies_80c_only_to_the_old_regime():
+    result = compare_regimes(
+        IncomeBuckets(salary=1_000_000), "2025-26", chapter_via={"Section80C": 150_000.0}
     )
     assert result["old"]["normal_income"] == 850_000
     assert result["new"]["normal_income"] == 1_000_000

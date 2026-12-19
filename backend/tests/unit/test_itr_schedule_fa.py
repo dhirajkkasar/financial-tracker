@@ -5,27 +5,20 @@ import pytest
 
 from app.engine.itr.schedule_fa import (
     ForeignAssetRow,
-    _SUPPORTED,
-    _country_enum,
     build_schedule_fa,
     calendar_year_window,
     country_code,
 )
 
 
-def test_us_maps_to_dialing_code_one_not_iso_840():
-    assert country_code("UNITED STATES OF AMERICA") == "1"
-    assert country_code("united states of america") == "1"   # case-insensitive
+def test_us_is_two_because_one_is_canada():
+    assert country_code("UNITED STATES OF AMERICA") == "2"
+    assert country_code("united states of america") == "2"   # case-insensitive
 
 
 def test_unknown_country_is_refused():
     with pytest.raises(ValueError):
         country_code("ATLANTIS")
-
-
-def test_supported_codes_are_in_the_schema_enum():
-    enum = _country_enum("2026-27")
-    assert set(_SUPPORTED.values()) <= enum
 
 
 def test_calendar_year_window_is_the_year_ending_in_the_fy():
@@ -43,7 +36,7 @@ def test_fa_row_carries_every_required_field():
     row = fa["DtlsForeignEquityDebtInterest"][0]
     assert row == {
         "CountryName": "UNITED STATES OF AMERICA",
-        "CountryCodeExcludingIndia": "1",
+        "CountryCodeExcludingIndia": "2",
         "NameOfEntity": "Acme Inc",
         "AddressOfEntity": "1 Example St, Wilmington",
         "ZipCode": "19801",

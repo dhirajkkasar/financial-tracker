@@ -167,16 +167,37 @@ class TestGoldFetcher:
             identifier="SGBJUN29II"
         )
         mock_response = MagicMock()
-        mock_response.json.return_value = {
-            "priceInfo": {"lastPrice": 6500.0}
-        }
+        mock_response.json.return_value = {"data": [
+            {"symbol": "SGBAUG28", "ltP": "7000", "prevClose": "7010"},
+            {"symbol": "SGBJUN29II", "ltP": "6,500.50", "prevClose": "6510"},
+        ]}
 
-        with patch("app.services.price_feed.httpx.get", return_value=mock_response):
-            fetcher = GoldFetcher()
-            result = fetcher.fetch(asset)
-        assert result is not None
-        assert abs(result.price_inr - 6500.0) < 0.01
+        with patch("app.services.price_feed.httpx.get", return_value=mock_response) as get:
+            result = GoldFetcher().fetch(asset)
+        assert get.call_args.args[0].endswith("/api/sovereign-gold-bonds")
+        assert get.call_args.kwargs["follow_redirects"] is True
+        assert result.price_inr == 6500.5
         assert result.source == "NSE_SGB"
+
+    @pytest.mark.parametrize("last", ["0", "-", "", None])
+    def test_untraded_sgb_uses_the_previous_close(self, last):
+        asset = make_mock_asset(
+            asset_type=AssetType.GOLD, name="SGBJUN29II", identifier="SGBJUN29II"
+        )
+        response = MagicMock()
+        response.json.return_value = {"data": [
+            {"symbol": "SGBJUN29II", "ltP": last, "prevClose": "6510"}]}
+        with patch("app.services.price_feed.httpx.get", return_value=response):
+            assert GoldFetcher().fetch(asset).price_inr == 6510
+
+    def test_sgb_missing_from_the_nse_list_returns_none(self):
+        asset = make_mock_asset(
+            asset_type=AssetType.GOLD, name="SGBJUN29II", identifier="SGBJUN29II"
+        )
+        response = MagicMock()
+        response.json.return_value = {"data": []}
+        with patch("app.services.price_feed.httpx.get", return_value=response):
+            assert GoldFetcher().fetch(asset) is None
 
     def test_fetch_physical_gold_22k_from_goodreturns(self):
         """Physical gold (22K) should scrape goodreturns.in and parse HTML."""

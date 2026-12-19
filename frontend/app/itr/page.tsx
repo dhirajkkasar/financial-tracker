@@ -4,7 +4,7 @@ import { api, apiUrl } from '@/lib/api'
 import { maskPan } from '@/lib/formatters'
 import { usePrivateMoney } from '@/hooks/usePrivateMoney'
 import { useMembers } from '@/context/MemberContext'
-import { ItrDraft, ItrInput, ItrReturnDetail, ItrReturnSummary, ItrValidation } from '@/types'
+import { ForeignAssetOverride, ItrDraft, ItrInput, ItrReturnDetail, ItrReturnSummary, ItrValidation } from '@/types'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { ErrorBanner } from '@/components/ui/ErrorBanner'
 import { StatCard } from '@/components/ui/StatCard'
@@ -42,6 +42,59 @@ function Field({
 
 function Money({ value, fmt }: { value: number; fmt: (n: number) => string }) {
   return <span className="font-mono">{fmt(value)}</span>
+}
+
+// ── Schedule FA ───────────────────────────────────────────────────────────────
+
+/** One editable row per foreign holding: those already saved, plus any the portfolio found. */
+function foreignRows(form: ItrInput, draft: ItrDraft | null): ForeignAssetOverride[] {
+  const saved = form.foreign?.fa_asset_overrides ?? []
+  const known = new Set(
+    saved.flatMap((r) => [r.asset, r.entity]).filter(Boolean).map((k) => k!.trim().toLowerCase()),
+  )
+  const found = (draft?.foreign_holdings ?? []).filter(
+    (h) => ![h.name, h.identifier].some((k) => k && known.has(k.trim().toLowerCase())),
+  )
+  return [
+    ...saved,
+    ...found.map((h) => ({ asset: h.name, country: 'UNITED STATES OF AMERICA', entity: h.name })),
+  ]
+}
+
+function ForeignAssetsEditor({
+  rows, onChange,
+}: {
+  rows: ForeignAssetOverride[]
+  onChange: (rows: ForeignAssetOverride[]) => void
+}) {
+  const set = (i: number, patch: Partial<ForeignAssetOverride>) =>
+    onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)))
+  return (
+    <div className="mt-6">
+      <h2 className={sectionTitle}>Foreign assets (Schedule FA)</h2>
+      <p className="mb-3 text-xs text-secondary">
+        Every foreign share held at any time in the calendar year ending in this FY, sold or not.
+        Enter amounts in {'₹'} unless the row says otherwise. Found holdings appear after you assemble.
+      </p>
+      {rows.map((r, i) => (
+        <div key={i} className="mb-4 grid grid-cols-2 gap-4 md:grid-cols-4">
+          <Field label="Company" type="text" value={r.entity} onChange={(v) => set(i, { entity: v })} />
+          <Field label="Country" type="text" value={r.country} onChange={(v) => set(i, { country: v })} />
+          <Field label="Company address" type="text" value={r.address} onChange={(v) => set(i, { address: v })} />
+          <Field label="ZIP code" type="text" value={r.zip_code} onChange={(v) => set(i, { zip_code: v })} />
+          <Field label={`Peak value (${r.currency ?? 'INR'})`} value={r.peak} onChange={(v) => set(i, { peak: num(v) })} />
+          <Field label={`Closing value, 31 Dec (${r.currency ?? 'INR'})`} value={r.closing} onChange={(v) => set(i, { closing: num(v) })} />
+          <Field label={`Dividends received (${r.currency ?? 'INR'})`} value={r.gross_paid} onChange={(v) => set(i, { gross_paid: num(v) })} />
+        </div>
+      ))}
+      <button
+        className={buttonGhost}
+        onClick={() => onChange([...rows, { country: 'UNITED STATES OF AMERICA', entity: '' }])}
+      >
+        Add foreign asset
+      </button>
+    </div>
+  )
 }
 
 // ── Page ──────────────────────────────────────────────────────────────────────
@@ -145,6 +198,9 @@ export default function ItrPage() {
 
   const onAssemble = () => run('assemble', async () => {
     if (!record) return
+    // Save first: the draft is built from the stored input, and reloading it below
+    // would otherwise discard unsaved edits.
+    if (form) await api.itr.updateInput(record.id, form)
     setDraft(await api.itr.assemble(record.id))
     setValidation(null)
     const detail = await api.itr.get(record.id)
@@ -347,6 +403,27 @@ export default function ItrPage() {
                 onChange={(v) => setForm({ ...form, foreign: { ...form.foreign, tax_paid_abroad: num(v) } })}
               />
             </div>
+            {form.pan?.[3]?.toUpperCase() === 'H' && (
+              <div className="mt-6">
+                <h2 className={sectionTitle}>Karta (signs the HUF return)</h2>
+                <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+                  {([['name', 'Karta name'], ['pan', "Karta's own PAN"], ['father_name', "Karta's father's name"]] as const).map(([key, text]) => (
+                    <Field
+                      key={key} label={text} type="text"
+                      value={String(form.verification?.[key] ?? '')}
+                      onChange={(v) => setForm({
+                        ...form,
+                        verification: { ...form.verification, [key]: key === 'pan' ? v.toUpperCase() : v },
+                      })}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+            <ForeignAssetsEditor
+              rows={foreignRows(form, draft)}
+              onChange={(rows) => setForm({ ...form, foreign: { ...form.foreign, fa_asset_overrides: rows } })}
+            />
             <div className="mt-5 flex items-center gap-3">
               <button className={button} onClick={onSaveInput} disabled={busy !== null}>
                 {busy === 'save' ? 'Saving…' : 'Save input'}
@@ -438,6 +515,8 @@ export default function ItrPage() {
                     </button>
                   </div>
                 </div>
+                {/* Repeated here: the page-top banner is out of sight from these buttons. */}
+                {error && <p role="alert" className="mb-3 whitespace-pre-line text-xs text-loss">{error}</p>}
 
                 {validation && (
                   validation.ok ? (

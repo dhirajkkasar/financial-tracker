@@ -19,7 +19,7 @@ to offset tax on special-rate gains), and Chapter VI-A deductions are allowed.
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 import yaml
@@ -88,31 +88,6 @@ def load_itr_rates(fy_label: str, config_dir: Path = DEFAULT_CONFIG_DIR) -> ItrR
     block = ((raw or {}).get("income_tax") or {}).get("itr_rates") or {}
     known = ItrRates.__dataclass_fields__
     return ItrRates(**{k: float(v) for k, v in block.items() if k in known})
-
-
-def chapter_via_declared(salary: list) -> dict[str, float]:
-    """Sum the Chapter VI-A claims declared across Form 16s."""
-    declared: dict[str, float] = {}
-    for f in salary or []:
-        for key, amount in (getattr(f, "chapter_via", None) or {}).items():
-            declared[key] = declared.get(key, 0.0) + float(amount or 0.0)
-    return declared
-
-
-def allowed_chapter_via(
-    declared: dict[str, float], fy_label: str, regime: str,
-    config_dir: Path = DEFAULT_CONFIG_DIR,
-) -> dict[str, float]:
-    """The declared Chapter VI-A sections a regime allows.
-
-    The old regime allows all of them; s.115BAC keeps only a short list.
-    """
-    if regime == "old":
-        return dict(declared)
-    path = config_dir / f"{fy_label}.yaml"
-    raw = yaml.safe_load(path.read_text()) if path.exists() else {}
-    keep = ((raw or {}).get("income_tax") or {}).get("new_regime_chapter_via") or []
-    return {k: v for k, v in declared.items() if k in keep}
 
 
 # ── Surcharge helpers ─────────────────────────────────────────────────────────
@@ -207,7 +182,7 @@ def compute_return_tax(
     """Whole-return tax for a financial year under the new or old regime.
 
     ``chapter_via_inr`` is the Chapter VI-A deduction this regime allows (see
-    ``allowed_chapter_via``); it can never exceed the income it is deducted from.
+    ``itr.deductions``); it can never exceed the income it is deducted from.
     """
     if regime not in ("new", "old"):
         raise ValueError(f"Unknown tax regime {regime!r} — expected 'new' or 'old'")
@@ -308,22 +283,23 @@ def compare_regimes(
     *,
     config_dir: Path = DEFAULT_CONFIG_DIR,
     chapter_via: dict[str, float] | None = None,
+    salary: dict[str, float] | None = None,
     ftc_inr: float = 0.0,
     resident: bool = True,
     individual: bool = True,
 ) -> dict:
     """Both regimes' liability for the same facts, and which is cheaper.
 
-    ``chapter_via`` is the claim by section; each regime deducts what it allows, so
-    the comparison reflects the real trade-off (higher slabs versus deductions). ``ftc_inr`` is the foreign tax credit
-    already worked out for the return; it is offered to both regimes and each caps
-    it at its own liability, so the chosen regime's side ties to the filed figure.
+    ``chapter_via`` and ``salary`` give each regime's own figure (``{"new": ..., "old": ...}``),
+    so the comparison reflects the real trade-off. ``ftc_inr`` is the foreign tax
+    credit already worked out for the return; it is offered to both regimes and each
+    caps it at its own liability, so the chosen regime's side ties to the filed figure.
     """
     def _tax(regime: str) -> ItrTaxComputation:
-        allowed = allowed_chapter_via(chapter_via or {}, fy_label, regime, config_dir)
+        own = replace(buckets, salary=salary[regime]) if salary else buckets
         return compute_return_tax(
-            buckets, fy_label, regime=regime, config_dir=config_dir,
-            chapter_via_inr=sum(allowed.values()), ftc_inr=ftc_inr, resident=resident,
+            own, fy_label, regime=regime, config_dir=config_dir,
+            chapter_via_inr=(chapter_via or {}).get(regime, 0.0), ftc_inr=ftc_inr, resident=resident,
             individual=individual,
         )
 

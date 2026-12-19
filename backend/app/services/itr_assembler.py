@@ -16,11 +16,10 @@ from app.engine.itr.ay import fy_to_ay
 from app.engine.itr.foreign_holdings import FOREIGN_ASSET_TYPES
 from app.engine.itr.form_selector import FormSelectionInput, select_form
 from app.engine.itr.schedule_112a import Schedule112ALot, build_schedule_112a
-from app.engine.itr import schedule_taxes_paid
+from app.engine.itr import deductions, schedule_taxes_paid
+from app.engine.itr.salary import new_regime_exemption, salary_parts
 from app.engine.itr.tax_compute import (
     IncomeBuckets,
-    allowed_chapter_via,
-    chapter_via_declared,
     compare_regimes,
     compute_return_tax,
 )
@@ -64,23 +63,23 @@ class ReturnDraft:
 # ── Income composition ────────────────────────────────────────────────────────
 
 def taxable_salary(inp: ReturnInput) -> float:
-    """Sum the salary income across Form 16s (net of 10/16 deductions).
+    """Salary income across Form 16s, as the chosen regime taxes it."""
+    return float(salary_parts(inp, inp.regime).net)
 
-    Built from its parts: a Form 16's "total taxable income" is already net of
-    Chapter VI-A, so it is only a fallback when the parts are missing.
-    """
-    total = 0.0
+
+def _salary_warnings(inp: ReturnInput) -> list[str]:
+    out = []
     for f in inp.salary:
-        if f.gross_salary:
-            total += (
-                f.gross_salary
-                - f.exemptions_10
-                - f.standard_deduction
-                - f.professional_tax
+        who = f.employer_name or "An employer"
+        dropped = f.exemptions_10 - new_regime_exemption(f)
+        if inp.regime == "new" and dropped > 0:
+            out.append(
+                f"{who}: Rs {dropped:,.0f} of the Form 16's exemptions is not allowed under the new regime. "
+                "If part of it is gratuity, leave encashment or similar, enter that part"
             )
-        else:
-            total += f.total_taxable_income
-    return total
+        elif inp.regime == "old" and f.gross_salary and not f.opted_out_115bac and not f.exemptions_10:
+            out.append(f"{who}: the Form 16 shows no exemptions; add HRA or LTA if you can claim them")
+    return out
 
 
 def other_interest_total(inp: ReturnInput, summary: dict) -> tuple[float, dict]:
@@ -413,6 +412,7 @@ def assemble_draft(
 
     if not inp.salary:
         warnings.append("No Form 16 attached — salary is taken as zero")
+    warnings.extend(_salary_warnings(inp))
 
     gains, losses, sales = _bucket_gains(summary, warnings)
     # Opening balances: the summary's closing ones have already been set off.
@@ -454,8 +454,8 @@ def assemble_draft(
     # with it (the two always agree when there is no foreign income). When the
     # whole-liability cap bites, record the allowed figure on the row so Schedule
     # FSI, Schedule TR1 and Part B-TTI all report the same credit.
-    declared = chapter_via_declared(inp.salary)
-    chapter_via = sum(allowed_chapter_via(declared, inp.fy_label, inp.regime).values())
+    allowed = {regime: sum(deductions.allowed_for(inp, regime).values()) for regime in ("new", "old")}
+    chapter_via = allowed[inp.regime]
     resident = inp.residential_status != "NRI"
     tax0 = compute_return_tax(
         buckets, inp.fy_label, regime=inp.regime, chapter_via_inr=chapter_via,
@@ -478,15 +478,17 @@ def assemble_draft(
     # offered to both sides (each caps it at its own liability), so the chosen
     # regime's figure ties to `tax` above.
     regime_comparison = compare_regimes(
-        buckets, inp.fy_label, chapter_via=declared, ftc_inr=tax.ftc_inr, resident=resident, individual=not inp.is_huf,
+        buckets, inp.fy_label, chapter_via=allowed,
+        salary={regime: salary_parts(inp, regime).net for regime in ("new", "old")}, ftc_inr=tax.ftc_inr, resident=resident, individual=not inp.is_huf,
     )
-    forgone = sum(declared.values()) - chapter_via
-    if forgone and inp.regime != "old" and regime_comparison["better"] == "old":
+    forgone = allowed["old"] - allowed["new"]
+    if forgone > 0 and inp.regime == "new" and regime_comparison["better"] == "old":
         warnings.append(
-            f"The Form 16 claims Rs {forgone:,.0f} of Chapter VI-A deductions, "
-            f"which the new regime forgoes — the old regime would cost "
+            f"The new regime forgoes Rs {forgone:,.0f} of Chapter VI-A deductions: the old regime would cost "
             f"Rs {regime_comparison['saving_inr']:,.0f} less"
         )
+    if inp.regime == "old":
+        warnings.extend(deductions.notes(inp))
 
     normal_income = salary + interest + dividends + foreign_dividends
     total_income = normal_income + sum(stcg_net.values()) + sum(ltcg_net.values())

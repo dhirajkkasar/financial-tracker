@@ -43,7 +43,7 @@ def test_taxable_salary_prefers_total_and_derives_otherwise():
         gross_salary=2_000_000.0, exemptions_10=50_000.0,
         standard_deduction=75_000.0, professional_tax=2_500.0,
     )]))
-    assert derived == 1_872_500.0
+    assert derived == 1_875_000.0
 
 
 def test_buckets_split_by_rate_class():
@@ -364,8 +364,8 @@ def test_a_form16_chapter_via_claim_reduces_the_old_regime_income():
         ),
         _no_gains(),
     )
-    assert d.tax["chapter_via_inr"] == 150_000
-    assert d.tax["normal_income"] == 1_210_000 - 150_000
+    assert d.tax["chapter_via_inr"] == 160_000      # with 80TTA on savings interest
+    assert d.tax["normal_income"] == 1_210_000 - 160_000
 
 
 def test_the_new_regime_forgoes_the_chapter_via_claim():
@@ -397,7 +397,7 @@ def test_forgoing_a_chapter_via_claim_that_would_have_paid_off_is_flagged():
         summary,
     )
     assert d.regime_comparison["better"] == "old"
-    assert d.regime_comparison["old"]["chapter_via_inr"] == 200_000
+    assert d.regime_comparison["old"]["chapter_via_inr"] == 160_000     # 80C limit + 80TTA
     assert any("Chapter VI-A" in w for w in d.warnings)
 
 

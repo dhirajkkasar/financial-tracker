@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 
 from app.engine.income_tax import load_income_tax_config
-from app.engine.itr.tax_compute import IncomeBuckets, allowed_chapter_via, compare_regimes, compute_return_tax
+from app.engine.itr.deductions import limit_claims
+from app.engine.itr.tax_compute import IncomeBuckets, compare_regimes, compute_return_tax
 
 CFG = Path("app/config/tax_rates")
 
@@ -95,9 +96,9 @@ def test_chapter_via_reduces_old_regime_income():
 
 def test_the_new_regime_allows_only_the_surviving_sections():
     claim = {"Section80C": 150_000.0, "Section80CCDEmployer": 60_000.0, "AnyOthSec80CCH": 5_000.0}
-    assert allowed_chapter_via(claim, "2025-26", "new") == {
+    assert limit_claims(claim, "2025-26", "new") == {
         "Section80CCDEmployer": 60_000.0, "AnyOthSec80CCH": 5_000.0}
-    assert allowed_chapter_via(claim, "2025-26", "old") == claim
+    assert limit_claims(claim, "2025-26", "old") == claim
 
 
 def test_deductions_cannot_exceed_the_income_they_come_out_of():
@@ -124,7 +125,7 @@ def test_comparison_can_favour_the_old_regime():
     # 5L of salary income is free in both; a big 80C claim only helps the old one.
     result = compare_regimes(
         IncomeBuckets(salary=400_000, stcg_111a=100_000), "2025-26",
-        chapter_via={"Section80C": 150_000.0},
+        chapter_via={"old": 150_000.0},
     )
     assert result["old"]["total_tax_inr"] < result["new"]["total_tax_inr"]
     assert result["better"] == "old"
@@ -132,7 +133,7 @@ def test_comparison_can_favour_the_old_regime():
 
 def test_comparison_applies_80c_only_to_the_old_regime():
     result = compare_regimes(
-        IncomeBuckets(salary=1_000_000), "2025-26", chapter_via={"Section80C": 150_000.0}
+        IncomeBuckets(salary=1_000_000), "2025-26", chapter_via={"old": 150_000.0}
     )
     assert result["old"]["normal_income"] == 850_000
     assert result["new"]["normal_income"] == 1_000_000

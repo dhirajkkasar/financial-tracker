@@ -25,16 +25,16 @@ from app.engine.itr.builders.base import ItrBuilder, register_builder
 from app.engine.itr.builders.common import (
     build_skeleton,
     chapter_via_blocks,
-    chapter_via_declared,
     mobile,
     rupees,
     safe_pan,
     state_code,
     zero,
 )
-from app.engine.itr import identity, schedule_taxes_paid
+from app.engine.itr import deductions, identity, schedule_taxes_paid
+from app.engine.itr.salary import salary_parts
 from app.engine.itr.schema_loader import load_itr_schema
-from app.engine.itr.tax_compute import allowed_chapter_via, round_to_ten
+from app.engine.itr.tax_compute import round_to_ten
 from app.schemas.itr_models import ReturnInput
 from app.services.itr_assembler import ReturnDraft
 
@@ -77,6 +77,8 @@ class Itr1Builder(ItrBuilder):
         self._tax_computation(body, draft)
         self._tax_paid(body, draft, input_doc)
         self._ltcg_112a(body, draft)
+        if (draft.tax or {}).get("regime") == "old":
+            body.update(deductions.schedules(input_doc))
         self._verification(body, input_doc)
         return doc
 
@@ -176,14 +178,7 @@ class Itr1Builder(ItrBuilder):
         buckets = draft.buckets or {}
         ti = body["ITR1_IncomeDeductions"]
 
-        gross = sum(f.gross_salary for f in inp.salary)
-        exempt_10 = sum(f.exemptions_10 for f in inp.salary)
-        std_ded = sum(f.standard_deduction for f in inp.salary)
-        prof_tax = sum(f.professional_tax for f in inp.salary)
-
-        salary = rupees(gross)
-        net_salary = rupees(gross - exempt_10)
-        deduction_us16 = rupees(std_ded + prof_tax)
+        pay = salary_parts(inp, (draft.tax or {}).get("regime", "new"))
         income_from_sal = rupees(buckets.get("salary", 0.0))
         other_src = rupees(
             buckets.get("other_interest", 0.0) + buckets.get("dividends", 0.0)
@@ -193,22 +188,22 @@ class Itr1Builder(ItrBuilder):
 
         total_chap_via = self._chapter_via(ti, draft, inp)
 
-        ti["Salary"] = salary
-        ti["GrossSalary"] = salary
+        ti["Salary"] = pay.gross
+        ti["GrossSalary"] = pay.gross
         # AllwncExemptUs10 is a detail block with its own total, not a number, and
         # it is optional — so it only appears when the Form 16 reports exemptions.
-        if exempt_10:
+        if pay.exempt:
             node = zero(self._schema, self._schema["definitions"]["ITR1_IncomeDeductions"]
                         ["properties"]["AllwncExemptUs10"])
-            node["TotalAllwncExemptUs10"] = rupees(exempt_10)
+            node["TotalAllwncExemptUs10"] = pay.exempt
             ti["AllwncExemptUs10"] = node
         else:
             ti.pop("AllwncExemptUs10", None)
-        ti["NetSalary"] = net_salary
-        ti["DeductionUs16ia"] = rupees(min(std_ded, 75_000.0))
+        ti["NetSalary"] = pay.gross - pay.exempt
+        ti["DeductionUs16ia"] = pay.standard
         ti["EntertainmentAlw16ii"] = 0
-        ti["ProfessionalTaxUs16iii"] = rupees(min(prof_tax, 5_000.0))
-        ti["DeductionUs16"] = deduction_us16
+        ti["ProfessionalTaxUs16iii"] = pay.professional
+        ti["DeductionUs16"] = pay.standard + pay.professional
         ti["IncomeFromSal"] = income_from_sal
         ti["IncomeOthSrc"] = other_src
         ti["GrossTotIncome"] = gross_tot
@@ -216,24 +211,17 @@ class Itr1Builder(ItrBuilder):
         ti["TotalIncome"] = max(0, gross_tot + ltcg_112a - total_chap_via)
 
     def _chapter_via(self, ti: dict, draft: ReturnDraft, inp: ReturnInput) -> int:
-        """Fill both Chapter VI-A blocks; return the deduction the form reports.
-
-        Only the sections the regime allows are reported (s.115BAC keeps very few);
-        with none, the blocks stay at the skeleton's zeros. The total must be what the tax computation actually allowed: a mismatch means the claim could
-        not be given in full, which must be fixed rather than filed.
-        """
-        declared = allowed_chapter_via(
-            chapter_via_declared(inp.salary), inp.fy_label, (draft.tax or {}).get("regime", "new")
-        )
-        if not declared:
+        """Fill both Chapter VI-A blocks; return the deduction the form reports."""
+        tax = draft.tax or {}
+        applied = rupees(tax.get("chapter_via_inr", 0.0))
+        regime = tax.get("regime", "new")
+        if not applied and not deductions.allowed_for(inp, regime):
             return 0
-        applied = rupees((draft.tax or {}).get("chapter_via_inr", 0.0))
         node = self._schema["definitions"]["DeductUndChapVIAType"]
-        usr, allowed = chapter_via_blocks(
-            self._schema, node, node, declared, applied, form="ITR-1"
+        ti["UsrDeductUndChapVIA"], ti["DeductUndChapVIA"] = chapter_via_blocks(
+            self._schema, self._schema["definitions"]["UsrDeductUndChapVIAType"], node, inp, regime, applied,
+            form="ITR-1",
         )
-        ti["UsrDeductUndChapVIA"] = usr
-        ti["DeductUndChapVIA"] = allowed
         return applied
 
     # ── Part B-TTI: tax ───────────────────────────────────────────────────────

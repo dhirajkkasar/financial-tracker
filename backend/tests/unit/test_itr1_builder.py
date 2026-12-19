@@ -119,36 +119,36 @@ def test_salary_and_other_income_lines():
     assert ti["AllwncExemptUs10"] == {"TotalAllwncExemptUs10": 50_000}
     assert ti["NetSalary"] == 1_950_000
     assert ti["DeductionUs16ia"] == 75_000
-    assert ti["ProfessionalTaxUs16iii"] == 2_500
-    assert ti["DeductionUs16"] == 77_500
-    assert ti["IncomeFromSal"] == 1_872_500
+    assert ti["ProfessionalTaxUs16iii"] == 0      # not deductible under s.115BAC
+    assert ti["DeductionUs16"] == 75_000
+    assert ti["IncomeFromSal"] == 1_875_000
     assert ti["IncomeOthSrc"] == 10_000
-    assert ti["GrossTotIncome"] == 1_882_500
+    assert ti["GrossTotIncome"] == 1_885_000
     # No 112A gain, and no Chapter VI-A claim in the new regime.
-    assert ti["GrossTotIncomeIncLTCG112A"] == 1_882_500
-    assert ti["TotalIncome"] == 1_882_500
+    assert ti["GrossTotIncomeIncLTCG112A"] == 1_885_000
+    assert ti["TotalIncome"] == 1_885_000
     assert ti["DeductUndChapVIA"]["TotalChapVIADeductions"] == 0
 
 
 def test_tax_computation_and_refund_lines():
     body = _body(_build())
-    # Hand-checked new-regime tax on 18,82,500: 20,000 (4-8L @5%) + 40,000
-    # (8-12L @10%) + 60,000 (12-16L @15%) + 56,500 (16-18.825L @20%) = 176,500.
+    # Hand-checked new-regime tax on 18,85,000: 20,000 (4-8L @5%) + 40,000
+    # (8-12L @10%) + 60,000 (12-16L @15%) + 57,000 (16-18.85L @20%) = 177,000.
     tc = body["ITR1_TaxComputation"]
     assert tc["Rebate87A"] == 0
-    assert tc["TotalTaxPayable"] == 176_500
-    assert tc["TaxPayableOnRebate"] == 176_500
-    assert tc["EducationCess"] == 7_060
-    assert tc["GrossTaxLiability"] == 183_560
-    assert tc["NetTaxLiability"] == 183_560
+    assert tc["TotalTaxPayable"] == 177_000
+    assert tc["TaxPayableOnRebate"] == 177_000
+    assert tc["EducationCess"] == 7_080
+    assert tc["GrossTaxLiability"] == 184_080
+    assert tc["NetTaxLiability"] == 184_080
     assert tc["TotalIntrstPay"] == 0
-    assert tc["TotTaxPlusIntrstPay"] == 183_560
+    assert tc["TotTaxPlusIntrstPay"] == 184_080
 
     paid = body["TaxPaid"]["TaxesPaid"]
     assert paid["TDS"] == 150_000
     assert paid["TotalTaxesPaid"] == 150_000
     # TDS falls short of the liability, so there is a balance payable and no refund.
-    assert body["TaxPaid"]["BalTaxPayable"] == 33_560
+    assert body["TaxPaid"]["BalTaxPayable"] == 34_080
     assert body["Refund"]["RefundDue"] == 0
 
 
@@ -208,7 +208,7 @@ def test_a_112a_gain_within_the_exemption_is_reported():
     assert body["LTCG112A"] == {
         "TotSaleCnsdrn": 60_000, "TotCstAcqisn": 50_000, "LongCap112A": 10_000,
     }
-    assert body["ITR1_IncomeDeductions"]["GrossTotIncomeIncLTCG112A"] == 1_892_500
+    assert body["ITR1_IncomeDeductions"]["GrossTotIncomeIncLTCG112A"] == 1_895_000
 
 
 # ── Chapter VI-A (old regime) ─────────────────────────────────────────────────
@@ -226,9 +226,9 @@ def test_old_regime_chapter_via_reaches_the_form_and_the_tax():
     ti = body["ITR1_IncomeDeductions"]
     assert ti["UsrDeductUndChapVIA"]["Section80C"] == 150_000
     assert ti["DeductUndChapVIA"]["Section80C"] == 150_000
-    assert ti["DeductUndChapVIA"]["TotalChapVIADeductions"] == 150_000
+    assert ti["DeductUndChapVIA"]["TotalChapVIADeductions"] == 160_000    # with 80TTA on savings interest
     # The deduction is what the tax engine actually applied, so TotalIncome agrees.
-    assert ti["TotalIncome"] == 1_882_500 - draft.tax["chapter_via_inr"]
+    assert ti["TotalIncome"] == 1_907_500 - draft.tax["chapter_via_inr"]
     assert body["FilingStatus"]["OptOutNewTaxRegime"] == "Y"
     _assert_valid(_build(draft, inp))
 

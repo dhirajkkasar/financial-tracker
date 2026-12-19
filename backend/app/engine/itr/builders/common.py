@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from app.engine.itr.rounding import rupees
-from app.engine.itr.tax_compute import chapter_via_declared  # noqa: F401  (re-exported for the builders)
+from app.engine.itr import deductions
 
 # Sample values for the literal regex patterns found in the official schema.
 # Anything not listed falls back to "X", which fails validation on purpose so
@@ -169,39 +169,26 @@ def chapter_via_block(
     return block, sorted(unknown)
 
 
-
-
 def chapter_via_blocks(
-    schema: dict,
-    usr_node: Any,
-    allowed_node: Any,
-    declared: dict[str, float],
-    applied: int,
-    *,
-    form: str,
+    schema: dict, usr_node: Any, allowed_node: Any, inp, regime: str, applied: int, *, form: str,
 ) -> tuple[dict, dict]:
     """The ``(UsrDeductUndChapVIA, DeductUndChapVIA)`` pair for one return.
 
-    ``declared`` is the taxpayer's section-wise claim (schema section names); the
-    user block reports it as claimed and the allowed block reports what is
-    deductible. This builder does not model the per-section statutory limits, so
-    the two agree by construction and the *only* check is that they agree with the
-    figure the tax computation actually applied. If they do not — the claim
-    exceeded the income it comes from — that is a filing that cannot be made, so
-    it is refused rather than silently rounded to fit.
+    The first is the claim, the second what is deductible after each section's limit
+    and the income available. The second must equal the deduction the tax
+    computation applied, or the return would contradict itself.
     """
-    usr, unknown_usr = chapter_via_block(schema, usr_node, declared)
-    allowed, unknown_allowed = chapter_via_block(schema, allowed_node, declared)
-    unknown = sorted(set(unknown_usr) | set(unknown_allowed))
-    if unknown:
+    within_limits = deductions.allowed_for(inp, regime)
+    claimed = deductions.claims(inp)
+    if regime == "new":
+        claimed = {k: v for k, v in claimed.items() if k in within_limits}
+    usr, unknown_usr = chapter_via_block(schema, usr_node, claimed)
+    allowed, unknown_allowed = chapter_via_block(schema, allowed_node, deductions.fit(within_limits, applied))
+    if unknown := sorted(set(unknown_usr) | set(unknown_allowed)):
+        raise ValueError(f"Unrecognised Chapter VI-A section name(s) for {form}: " + ", ".join(unknown))
+    total = allowed.get("TotalChapVIADeductions", 0)
+    if total != applied:
         raise ValueError(
-            f"Unrecognised Chapter VI-A section name(s) for {form}: "
-            + ", ".join(unknown)
-        )
-    claimed = usr.get("TotalChapVIADeductions", 0)
-    if claimed != applied or allowed.get("TotalChapVIADeductions", 0) != applied:
-        raise ValueError(
-            f"Chapter VI-A claim of Rs {claimed:,} exceeds what is allowable "
-            f"here (Rs {applied:,} was applied) — review the deduction before filing"
+            f"Chapter VI-A deductions of Rs {total:,} are allowable but the tax used Rs {applied:,} — assemble again"
         )
     return usr, allowed

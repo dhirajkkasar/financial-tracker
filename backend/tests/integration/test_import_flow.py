@@ -212,7 +212,7 @@ class TestPPFImport:
 
     def test_ppf_import_returns_200(self, client, db):
         from app.models.asset import Asset, AssetType, AssetClass
-        asset = Asset(name="PPF - SBI", identifier="32256576916",
+        asset = Asset(name="PPF - SBI", identifier="10000000001",
                       asset_type=AssetType.PPF, asset_class=AssetClass.DEBT, currency="INR")
         db.add(asset); db.commit()
         resp = self._post_ppf(client)
@@ -220,7 +220,7 @@ class TestPPFImport:
 
     def test_ppf_import_writes_two_transactions(self, client, db):
         from app.models.asset import Asset, AssetType, AssetClass
-        asset = Asset(name="PPF - SBI", identifier="32256576916",
+        asset = Asset(name="PPF - SBI", identifier="10000000001",
                       asset_type=AssetType.PPF, asset_class=AssetClass.DEBT, currency="INR")
         db.add(asset); db.commit()
         preview = self._post_ppf(client).json()
@@ -232,7 +232,7 @@ class TestPPFImport:
 
     def test_ppf_import_creates_valuation(self, client, db):
         from app.models.asset import Asset, AssetType, AssetClass
-        asset = Asset(name="PPF - SBI", identifier="32256576916",
+        asset = Asset(name="PPF - SBI", identifier="10000000001",
                       asset_type=AssetType.PPF, asset_class=AssetClass.DEBT, currency="INR")
         db.add(asset); db.commit()
         preview = self._post_ppf(client).json()
@@ -242,7 +242,7 @@ class TestPPFImport:
 
     def test_ppf_reimport_is_idempotent(self, client, db):
         from app.models.asset import Asset, AssetType, AssetClass
-        asset = Asset(name="PPF - SBI", identifier="32256576916",
+        asset = Asset(name="PPF - SBI", identifier="10000000001",
                       asset_type=AssetType.PPF, asset_class=AssetClass.DEBT, currency="INR")
         db.add(asset); db.commit()
         first_preview = self._post_ppf(client).json(); client.post(f"/import/commit-file/{first_preview['preview_id']}")
@@ -257,14 +257,14 @@ class TestPPFImport:
         assert resp.status_code == 200
 
 
-EPF_MEMBER_ID = "BGBNG00268580000306940"
+EPF_MEMBER_ID = "BGBNG00000000000000001"
 
 
 class TestEPFImport:
     def _make_epf_asset(self, db):
         from app.models.asset import Asset, AssetType, AssetClass
         asset = Asset(
-            name="EPF — AMAZON DEVELOPMENT CENTRE (INDIA) PRIVATE LIMITED",
+            name="EPF — ACME TEST (INDIA) PRIVATE LIMITED",
             identifier=EPF_MEMBER_ID,
             asset_type=AssetType.EPF,
             asset_class=AssetClass.DEBT,

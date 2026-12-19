@@ -36,7 +36,7 @@ def _prepared(client, member_id: int):
 
 
 def test_assemble_builds_draft_from_portfolio_and_input(client, db):
-    m = make_member(db, pan="ABCDE1234F", name="Dhiraj")
+    m = make_member(db, pan="ABCDE1234F", name="Asha")
     _seed_equity(db, m.id)  # long-term -> Schedule 112A
     r = _prepared(client, m.id)
     client.put(f"/itr/returns/{r['id']}/input", json={

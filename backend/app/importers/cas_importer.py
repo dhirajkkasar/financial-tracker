@@ -163,7 +163,7 @@ class CASImporter(BaseImporter):
         self, line: str, folio: str, isin: str, scheme_name: Optional[str]
     ) -> Optional[ParsedTransaction]:
         """Parse a transaction line like:
-        27-Jan-2026 SIP Purchase-BSE - Instalment No - 18/348 Online 9,999.50 524.055 19.081 16,784.565
+        27-Jan-2026 SIP Purchase-BSE - Instalment No - 1/12 Online 999.95 50.000 19.999 100.000
         """
         date_match = self.DATE_LINE_PATTERN.match(line)
         if not date_match:

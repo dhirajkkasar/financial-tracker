@@ -21,19 +21,19 @@ class TestZerodhaImporter:
 
     def test_parse_maps_buy_correctly(self, importer, tradebook_bytes):
         result = importer.parse(tradebook_bytes)
-        # First row: TCS buy 3 @ 3427
+        # First row: TCS buy 2 @ 3000
         tcs = result.transactions[0]
         assert tcs.asset_name == "TCS"
         assert tcs.isin == "INE467B01029"
         assert tcs.txn_type == "BUY"
-        assert tcs.units == 3.0
-        assert tcs.price_per_unit == 3427.0
-        assert tcs.amount_inr == -10281.0  # negative = outflow = 3*3427
+        assert tcs.units == 2.0
+        assert tcs.price_per_unit == 3000.0
+        assert tcs.amount_inr == -6000.0  # negative = outflow = 2*3000
         assert tcs.asset_type == "STOCK_IN"
 
     def test_parse_maps_sell_correctly(self, importer, tradebook_bytes):
         result = importer.parse(tradebook_bytes)
-        # Row 4 (index 3): ADANIENT sell 1 @ 3213
+        # Row 4 (index 3): ADANIENT sell 2 @ 3100
         sells = [t for t in result.transactions if t.txn_type == "SELL"]
         assert len(sells) > 0
         adani = sells[0]

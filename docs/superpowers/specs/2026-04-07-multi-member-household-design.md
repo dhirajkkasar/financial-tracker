@@ -177,7 +177,7 @@ A `MemberContext` React context holds:
 ### Multi-select dropdown (header)
 
 - Lives in the top nav/header — persistent across all pages
-- Shows member name + masked PAN (e.g. "Dhiraj - XXXX1234F")
+- Shows member name + masked PAN (e.g. "Asha - XXXX1234F")
 - Multi-select checkboxes
 - Selecting none = selecting all (household view)
 - Selection persisted to `localStorage` for page refresh survival

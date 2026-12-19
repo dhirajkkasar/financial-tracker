@@ -25,7 +25,7 @@ def db_session():
 
 @pytest.fixture
 def setup_members(db_session):
-    m1 = Member(pan="ABCDE1234F", name="Dhiraj", is_default=True)
+    m1 = Member(pan="ABCDE1234F", name="Asha", is_default=True)
     m2 = Member(pan="FGHIJ5678K", name="Spouse")
     db_session.add_all([m1, m2])
     db_session.flush()

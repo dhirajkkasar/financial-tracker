@@ -3,11 +3,12 @@ Unit tests for backend/cli.py — all HTTP calls are mocked via requests_mock.
 TDD: write failing tests first, then implement cli.py to make them pass.
 """
 import sys
+from pathlib import Path
 import pytest
 import requests_mock as req_mock_module
 
 # Make cli.py importable from backend root
-sys.path.insert(0, "/Users/dhirajkasar/Documents/workspace/financial-tracker/backend")
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import cli  # noqa: E402 — imported after sys.path patch
 
@@ -60,7 +61,7 @@ class TestImportPPF:
         requests_mock.post(f"{BASE}/import/commit-file/p1", json={
             "inserted": 5, "skipped": 1, "valuation_created": True,
             "valuation_value": 150000.0, "valuation_date": "2026-03-25",
-            "account_number": "32256576916", "errors": []
+            "account_number": "10000000001", "errors": []
         })
         result = cli.cmd_import_ppf(str(csv), member_id=1)
         assert requests_mock.request_history[0].path == "/api/import/preview-file"
@@ -73,7 +74,7 @@ class TestImportPPF:
         requests_mock.post(f"{BASE}/import/commit-file/p2", json={
             "inserted": 3, "skipped": 0, "valuation_created": True,
             "valuation_value": 200000.0, "valuation_date": "2026-03-25",
-            "account_number": "32256576916", "errors": []
+            "account_number": "10000000001", "errors": []
         })
         cli.cmd_import_ppf(str(csv), member_id=1)
         out = capsys.readouterr().out

@@ -183,9 +183,9 @@ def test_resolve_member_creates_member_when_none_exist(capsys):
     with patch("quick_start._api") as mock_api:
         mock_api.side_effect = [
             [],  # GET /members → empty
-            {"id": 1, "pan": "ABCDE1234F", "name": "Dhiraj"},  # POST /members
+            {"id": 1, "pan": "ABCDE1234F", "name": "Asha"},  # POST /members
         ]
-        with patch("builtins.input", side_effect=["ABCDE1234F", "Dhiraj"]):
+        with patch("builtins.input", side_effect=["ABCDE1234F", "Asha"]):
             import quick_start
             members, single_id = quick_start._resolve_member()
     assert single_id == 1
@@ -204,7 +204,7 @@ def test_resolve_member_auto_selects_single_member(capsys):
 
 def test_resolve_member_returns_none_for_multi_member(capsys):
     two_members = [
-        {"id": 1, "pan": "AAAAA1111A", "name": "Dhiraj"},
+        {"id": 1, "pan": "AAAAA1111A", "name": "Asha"},
         {"id": 2, "pan": "BBBBB2222B", "name": "Priya"},
     ]
     with patch("quick_start._api", return_value=two_members):
@@ -218,7 +218,7 @@ def test_resolve_member_returns_none_for_multi_member(capsys):
 
 def test_ask_member_returns_correct_member_id():
     members = [
-        {"id": 10, "pan": "AAAAA1111A", "name": "Dhiraj"},
+        {"id": 10, "pan": "AAAAA1111A", "name": "Asha"},
         {"id": 20, "pan": "BBBBB2222B", "name": "Priya"},
     ]
     with patch("builtins.input", return_value="2"):
@@ -229,7 +229,7 @@ def test_ask_member_returns_correct_member_id():
 
 def test_ask_member_retries_on_invalid_input():
     members = [
-        {"id": 10, "pan": "AAAAA1111A", "name": "Dhiraj"},
+        {"id": 10, "pan": "AAAAA1111A", "name": "Asha"},
         {"id": 20, "pan": "BBBBB2222B", "name": "Priya"},
     ]
     with patch("builtins.input", side_effect=["0", "abc", "1"]):
@@ -370,7 +370,7 @@ def test_section_file_prompts_member_when_multi_member():
     import quick_start
     mock_import = MagicMock()
     members = [
-        {"id": 1, "pan": "AAAAA1111A", "name": "Dhiraj"},
+        {"id": 1, "pan": "AAAAA1111A", "name": "Asha"},
         {"id": 2, "pan": "BBBBB2222B", "name": "Priya"},
     ]
     # answers: has investments? y, member=1, file path, another? n
@@ -684,7 +684,7 @@ def test_section_manual_prompts_member_when_multi_member():
     import quick_start
     mock_add = MagicMock()
     members = [
-        {"id": 1, "pan": "AAAAA1111A", "name": "Dhiraj"},
+        {"id": 1, "pan": "AAAAA1111A", "name": "Asha"},
         {"id": 2, "pan": "BBBBB2222B", "name": "Priya"},
     ]
     # has investments? y, member=2, add another? n

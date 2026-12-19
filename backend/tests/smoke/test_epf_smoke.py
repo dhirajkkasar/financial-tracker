@@ -11,8 +11,8 @@ def test_epf_parser_real_pdf():
     if not path.exists():
         pytest.skip("EPF passbook PDF fixture not available — place your real EPF PDF here to run this smoke test")
     result = EPFPDFImporter().parse(path.read_bytes())
-    assert result.member_id == "BGBNG00268580000306940"
-    assert result.establishment_name == "AMAZON DEVELOPMENT CENTRE (INDIA) PRIVATE LIMITED"
+    assert len(result.member_id) == 22
+    assert result.establishment_name
     assert result.print_date is not None
     assert len(result.errors) == 0
 
@@ -39,5 +39,5 @@ def test_epf_parser_real_pdf():
 
     # All transactions belong to the EPF asset
     for t in result.transactions:
-        assert t.asset_identifier == "BGBNG00268580000306940"
+        assert t.asset_identifier == result.member_id
         assert t.asset_type == "EPF"

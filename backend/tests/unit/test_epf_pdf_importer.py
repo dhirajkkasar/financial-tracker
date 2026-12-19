@@ -9,12 +9,12 @@ class TestEPFPDFImporter:
     def test_parse_extracts_member_id(self):
         # Member ID is now in asset_identifier of transactions
         assert PARSED_EPF.transactions
-        assert PARSED_EPF.transactions[0].asset_identifier == "BGBNG00268580000306940"
+        assert PARSED_EPF.transactions[0].asset_identifier == "BGBNG00000000000000001"
 
     def test_parse_extracts_establishment_name(self):
         # Establishment name is now in asset_name of transactions
         assert PARSED_EPF.transactions
-        assert "AMAZON DEVELOPMENT CENTRE" in PARSED_EPF.transactions[0].asset_name
+        assert "ACME TEST" in PARSED_EPF.transactions[0].asset_name
 
     def test_parse_extracts_print_date(self):
         from datetime import date
@@ -29,8 +29,8 @@ class TestEPFPDFImporter:
 
     def test_parse_all_transactions_have_epf_identifier(self):
         for txn in PARSED_EPF.transactions:
-            assert txn.asset_identifier == "BGBNG00268580000306940"
-            assert "AMAZON DEVELOPMENT CENTRE" in txn.asset_name
+            assert txn.asset_identifier == "BGBNG00000000000000001"
+            assert "ACME TEST" in txn.asset_name
 
     def test_parse_all_transactions_have_epf_asset_type(self):
         for txn in PARSED_EPF.transactions:

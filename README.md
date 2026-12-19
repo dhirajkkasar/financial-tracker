@@ -159,7 +159,7 @@ Each household member is identified by PAN. A member must exist before any data 
 
 ```bash
 # Add a member (required once per PAN before importing)
-fintrack add-member --pan ABCDE1234F --member-name "Dhiraj"
+fintrack add-member --pan ABCDE1234F --member-name "Asha"
 fintrack add-member --pan XYZAB5678G --member-name "Spouse"
 ```
 

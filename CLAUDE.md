@@ -41,7 +41,7 @@ cd backend
 fintrack quick-start
 
 # Member management (must exist before any import)
-fintrack add-member --pan ABCDE1234F --member-name "Dhiraj"
+fintrack add-member --pan ABCDE1234F --member-name "Asha"
 
 # All import commands require --pan (resolved to member_id via GET /api/members)
 fintrack import ppf <file> --pan ABCDE1234F
@@ -162,7 +162,7 @@ Hash must be **stable across re-imports** — never include internal DB IDs in t
 - Most list endpoints accept optional `?member_ids=1,2` (comma-separated); omit = all members
 - Tax endpoints (`/api/tax/summary`, `/api/tax/unrealised`, `/api/tax/harvest-opportunities`) require `?member_id=<id>` (single, per-PAN)
 - Snapshots are stored per-member; listing returns date-aggregated totals
-- **CLI:** `add-member --pan ABCDE1234F --member-name "Dhiraj"`; all import commands require `--pan <PAN>`; `resolve_or_create_member(pan)` looks up via `GET /api/members` and prompts for a name to create one if not found
+- **CLI:** `add-member --pan ABCDE1234F --member-name "Asha"`; all import commands require `--pan <PAN>`; `resolve_or_create_member(pan)` looks up via `GET /api/members` and prompts for a name to create one if not found
 - **Frontend:** Global `MemberSelector` multi-select in header (persisted to localStorage); tax page has independent single-select picker
 
 ### Asset Types

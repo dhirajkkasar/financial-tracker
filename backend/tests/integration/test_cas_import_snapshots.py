@@ -64,7 +64,7 @@ def redeemed_asset(db):
 
 
 def _make_snapshot(isin, asset_name, closing_units, nav=89.3756,
-                   market_value=2375687.37, total_cost=1655390.87):
+                   market_value=44687.80, total_cost=30000.00):
     return ParsedFundSnapshot(
         isin=isin,
         asset_name=asset_name,
@@ -90,7 +90,7 @@ class TestCasSnapshotCommit:
                 _make_snapshot(
                     isin="INF879O01027",
                     asset_name="Parag Parikh Flexi Cap Fund",
-                    closing_units=26580.939,
+                    closing_units=500.000,
                 )
             ],
         )
@@ -100,10 +100,10 @@ class TestCasSnapshotCommit:
         repo = CasSnapshotRepository(db)
         saved = repo.get_latest_by_asset_id(active_asset.id)
         assert saved is not None
-        assert abs(saved.closing_units - 26580.939) < 0.001
+        assert abs(saved.closing_units - 500.000) < 0.001
         assert saved.date == date(2026, 3, 18)
-        assert saved.market_value_inr == round(2375687.37 * 100)
-        assert saved.total_cost_inr == round(1655390.87 * 100)
+        assert saved.market_value_inr == round(44687.80 * 100)
+        assert saved.total_cost_inr == round(30000.00 * 100)
 
     def test_commit_marks_redeemed_fund_inactive(self, db, redeemed_asset):
         from app.importers.base import ImportResult
@@ -147,7 +147,7 @@ class TestCasSnapshotCommit:
                 _make_snapshot(
                     isin="INF879O01027",
                     asset_name="Parag Parikh Flexi Cap Fund",
-                    closing_units=26580.939,
+                    closing_units=500.000,
                 )
             ],
         )
@@ -172,7 +172,7 @@ class TestCasSnapshotCommit:
         snap2 = _make_snapshot(
             isin="INF879O01027",
             asset_name="Parag Parikh Flexi Cap Fund",
-            closing_units=26580.939,
+            closing_units=500.000,
         )
 
         processor.process(active_asset, ImportResult(source="cas", snapshots=[snap1]), UnitOfWork(db))
@@ -182,7 +182,7 @@ class TestCasSnapshotCommit:
         assert len(all_snaps) == 2
 
         latest = CasSnapshotRepository(db).get_latest_by_asset_id(active_asset.id)
-        assert abs(latest.closing_units - 26580.939) < 0.001
+        assert abs(latest.closing_units - 500.000) < 0.001
 
     def test_commit_skips_snapshot_for_unknown_isin(self, db):
         from app.importers.base import ImportResult
@@ -218,7 +218,7 @@ class TestCasSnapshotCommit:
                 _make_snapshot(
                     isin="INF879O01027",
                     asset_name="Parag Parikh Flexi Cap Fund",
-                    closing_units=26580.939,
+                    closing_units=500.000,
                 )
             ],
         )

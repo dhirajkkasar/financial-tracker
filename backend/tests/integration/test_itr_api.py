@@ -4,7 +4,7 @@ from pathlib import Path
 from fpdf import FPDF
 
 
-def _member(client, pan="ABCDE1234F", name="Dhiraj"):
+def _member(client, pan="ABCDE1234F", name="Asha"):
     return client.post("/members", json={"pan": pan, "name": name}).json()
 
 

@@ -108,16 +108,16 @@ def repo(db_session):
 
 
 def test_create_member(repo, db_session):
-    member = repo.create(pan="ABCDE1234F", name="Dhiraj")
+    member = repo.create(pan="ABCDE1234F", name="Asha")
     db_session.flush()
     assert member.id is not None
     assert member.pan == "ABCDE1234F"
-    assert member.name == "Dhiraj"
+    assert member.name == "Asha"
     assert member.is_default is False
 
 
 def test_list_members(repo, db_session):
-    repo.create(pan="ABCDE1234F", name="Dhiraj")
+    repo.create(pan="ABCDE1234F", name="Asha")
     repo.create(pan="FGHIJ5678K", name="Spouse")
     db_session.flush()
     members = repo.list_all()
@@ -126,16 +126,16 @@ def test_list_members(repo, db_session):
 
 
 def test_get_by_pan(repo, db_session):
-    repo.create(pan="ABCDE1234F", name="Dhiraj")
+    repo.create(pan="ABCDE1234F", name="Asha")
     db_session.flush()
     found = repo.get_by_pan("ABCDE1234F")
     assert found is not None
-    assert found.name == "Dhiraj"
+    assert found.name == "Asha"
     assert repo.get_by_pan("XXXXX0000X") is None
 
 
 def test_get_default(repo, db_session):
-    repo.create(pan="ABCDE1234F", name="Dhiraj", is_default=True)
+    repo.create(pan="ABCDE1234F", name="Asha", is_default=True)
     repo.create(pan="FGHIJ5678K", name="Spouse")
     db_session.flush()
     default = repo.get_default()
@@ -326,7 +326,7 @@ git commit -m "feat: add member_id FK to assets, important_data, portfolio_snaps
 
 - [x] **Step 1: Generate migration**
 
-Run: `cd /Users/dhirajkasar/Documents/workspace/financial-tracker/backend && uv run alembic revision --autogenerate -m "add members table and member_id FKs"`
+Run: `cd /path/to/financial-tracker/backend && uv run alembic revision --autogenerate -m "add members table and member_id FKs"`
 
 - [x] **Step 2: Edit the generated migration to add data backfill**
 
@@ -371,7 +371,7 @@ def upgrade() -> None:
     if not pan or not name:
         raise RuntimeError(
             "Set DEFAULT_MEMBER_PAN and DEFAULT_MEMBER_NAME env vars before running this migration. "
-            "Example: DEFAULT_MEMBER_PAN=ABCDE1234F DEFAULT_MEMBER_NAME=Dhiraj uv run alembic upgrade head"
+            "Example: DEFAULT_MEMBER_PAN=ABCDE1234F DEFAULT_MEMBER_NAME=Asha uv run alembic upgrade head"
         )
 
     conn = op.get_bind()
@@ -464,22 +464,22 @@ def client(db_session):
 
 
 def test_create_member(client):
-    resp = client.post("/members", json={"pan": "ABCDE1234F", "name": "Dhiraj"})
+    resp = client.post("/members", json={"pan": "ABCDE1234F", "name": "Asha"})
     assert resp.status_code == 201
     data = resp.json()
     assert data["pan"] == "ABCDE1234F"
-    assert data["name"] == "Dhiraj"
+    assert data["name"] == "Asha"
     assert "id" in data
 
 
 def test_create_duplicate_pan(client):
-    client.post("/members", json={"pan": "ABCDE1234F", "name": "Dhiraj"})
+    client.post("/members", json={"pan": "ABCDE1234F", "name": "Asha"})
     resp = client.post("/members", json={"pan": "ABCDE1234F", "name": "Other"})
     assert resp.status_code == 409
 
 
 def test_list_members(client):
-    client.post("/members", json={"pan": "ABCDE1234F", "name": "Dhiraj"})
+    client.post("/members", json={"pan": "ABCDE1234F", "name": "Asha"})
     client.post("/members", json={"pan": "FGHIJ5678K", "name": "Spouse"})
     resp = client.get("/members")
     assert resp.status_code == 200
@@ -655,7 +655,7 @@ def db_session():
 
 @pytest.fixture
 def setup_members(db_session):
-    m1 = Member(pan="ABCDE1234F", name="Dhiraj", is_default=True)
+    m1 = Member(pan="ABCDE1234F", name="Asha", is_default=True)
     m2 = Member(pan="FGHIJ5678K", name="Spouse")
     db_session.add_all([m1, m2])
     db_session.flush()
@@ -1110,7 +1110,7 @@ def db_session():
 
 
 def test_upsert_with_member_id(db_session):
-    m = Member(pan="ABCDE1234F", name="Dhiraj", is_default=True)
+    m = Member(pan="ABCDE1234F", name="Asha", is_default=True)
     db_session.add(m)
     db_session.flush()
 
@@ -1121,7 +1121,7 @@ def test_upsert_with_member_id(db_session):
 
 
 def test_list_aggregated_by_member_ids(db_session):
-    m1 = Member(pan="ABCDE1234F", name="Dhiraj", is_default=True)
+    m1 = Member(pan="ABCDE1234F", name="Asha", is_default=True)
     m2 = Member(pan="FGHIJ5678K", name="Spouse")
     db_session.add_all([m1, m2])
     db_session.flush()
@@ -1772,7 +1772,7 @@ import { MemberProvider } from '@/contexts/MemberContext';
 - [ ] **Step 5: Commit**
 
 ```bash
-cd /Users/dhirajkasar/Documents/workspace/financial-tracker
+cd /path/to/financial-tracker
 git add frontend/contexts/MemberContext.tsx frontend/lib/api.ts frontend/constants/index.ts frontend/app/layout.tsx
 git commit -m "feat: add MemberContext, members API, and MemberProvider"
 ```
@@ -1873,13 +1873,13 @@ import MemberSelector from '@/components/ui/MemberSelector';
 
 - [ ] **Step 3: Verify in browser**
 
-Run: `cd /Users/dhirajkasar/Documents/workspace/financial-tracker/frontend && npm run dev`
+Run: `cd /path/to/financial-tracker/frontend && npm run dev`
 Check: Member dropdown appears in header with checkboxes
 
 - [ ] **Step 4: Commit**
 
 ```bash
-cd /Users/dhirajkasar/Documents/workspace/financial-tracker
+cd /path/to/financial-tracker
 git add frontend/components/ui/MemberSelector.tsx frontend/app/TabNavClient.tsx
 git commit -m "feat: add MemberSelector multi-select dropdown in header"
 ```
@@ -1950,7 +1950,7 @@ Toggle the member dropdown — all pages should refetch data for selected member
 - [ ] **Step 4: Commit**
 
 ```bash
-cd /Users/dhirajkasar/Documents/workspace/financial-tracker
+cd /path/to/financial-tracker
 git add frontend/lib/api.ts frontend/hooks/
 git commit -m "feat: thread member_ids from context through all data-fetching hooks"
 ```
@@ -2022,7 +2022,7 @@ Navigate to Tax page. Single-select dropdown should appear. Changing it should r
 - [ ] **Step 5: Commit**
 
 ```bash
-cd /Users/dhirajkasar/Documents/workspace/financial-tracker
+cd /path/to/financial-tracker
 git add frontend/lib/api.ts frontend/app/tax/
 git commit -m "feat: tax page uses independent single-select member picker"
 ```
@@ -2046,7 +2046,7 @@ Common issues:
 
 - [ ] **Step 3: Run frontend build**
 
-Run: `cd /Users/dhirajkasar/Documents/workspace/financial-tracker/frontend && npm run build`
+Run: `cd /path/to/financial-tracker/frontend && npm run build`
 
 - [ ] **Step 4: Fix any TypeScript errors**
 
@@ -2062,7 +2062,7 @@ git commit -m "fix: update existing tests and types for multi-member support"
 ## Task 17: Update CLAUDE.md
 
 **Files:**
-- Modify: `/Users/dhirajkasar/Documents/workspace/financial-tracker/CLAUDE.md`
+- Modify: `/path/to/financial-tracker/CLAUDE.md`
 
 - [ ] **Step 1: Add Member to the relevant sections**
 

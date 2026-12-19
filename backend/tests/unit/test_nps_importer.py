@@ -112,7 +112,7 @@ class TestNPSImporter:
 
 Subscriber Details
 
-PRAN,'330333338391
+PRAN,'110000000001
 
 Transaction Details
 

@@ -7,16 +7,16 @@ from app.importers.ppf_csv_importer import PPFCSVImporter, _make_txn_id
 MINI_CSV = b""",,,,,,,
 Mr. Test User,State Bank of India,,,,,,
 test@email.com,Branch Details,,,,,,
-Date of Statement               :       25-03-2026,Branch Code                  :         13547,,,,,,
+Date of Statement               :       25-03-2026,Branch Code                  :         00001,,,,,,
 "Clear Balance                     :       12,543.00CR",Branch Email                  :         test@sbi.co.in,,,,,,
 Uncleared Amount              :       0.00,Branch Phone                 :        0000000000,,,,,,
-Lien                                     :       0.00,Account No                     :        32256576916,,,,,,
+Lien                                     :       0.00,Account No                     :        10000000001,,,,,,
 Interest Rate                       :       7.10 % p.a.,Product                           :        PPF Account,,,,,,
-Account Open Date            :       29/03/2012,IFSC Code                      :       SBIN0013547,,,,,,
+Account Open Date            :       29/03/2012,IFSC Code                      :       SBIN0000001,,,,,,
 Date,Details,,,Ref No./Cheque No,Debit,Credit,Balance
 31/03/2013,INTEREST CREDIT - WITHIN SBI ,,,,-,543.00,"12,543.00"
-09/10/2012,CASH DEPOSIT SELF AT 13547 SUS ROAD PASHAN - CASH ,,,,-,"10,000.00","12,000.00"
-29/03/2012,CASH DEPOSIT SELF AT 13547 SUS ROAD PASHAN - CASH ,,,,-,"2,000.00","2,000.00"
+09/10/2012,CASH DEPOSIT SELF AT 00001 TEST ROAD - CASH ,,,,-,"10,000.00","12,000.00"
+29/03/2012,CASH DEPOSIT SELF AT 00001 TEST ROAD - CASH ,,,,-,"2,000.00","2,000.00"
 """
 
 
@@ -33,7 +33,7 @@ class TestPPFCSVImporter:
     def test_extracts_account_number(self):
         # Account number is now in asset_identifier of transactions
         assert self.result.transactions
-        assert self.result.transactions[0].asset_identifier == "32256576916"
+        assert self.result.transactions[0].asset_identifier == "10000000001"
 
     def test_derives_bank_name_from_ifsc(self):
         # Bank name is derived and used in asset_name
@@ -71,7 +71,7 @@ class TestPPFCSVImporter:
 
     def test_all_transactions_have_correct_identifier(self):
         for txn in self.result.transactions:
-            assert txn.asset_identifier == "32256576916"
+            assert txn.asset_identifier == "10000000001"
 
     def test_all_transactions_have_correct_asset_name(self):
         for txn in self.result.transactions:
@@ -86,14 +86,14 @@ class TestPPFCSVImporter:
         assert len(ids) == len(set(ids))
 
     def test_txn_id_is_stable(self):
-        expected = _make_txn_id("32256576916", "INTEREST", date(2013, 3, 31), 54300,
+        expected = _make_txn_id("10000000001", "INTEREST", date(2013, 3, 31), 54300,
                                 12543.0, "INTEREST CREDIT - WITHIN SBI")
         interest = next(t for t in self.result.transactions if t.txn_type == "INTEREST")
         assert interest.txn_id == expected
 
     def test_contribution_txn_id_stable(self):
-        expected = _make_txn_id("32256576916", "CONTRIBUTION", date(2012, 3, 29), 200000,
-                                2000.0, "CASH DEPOSIT SELF AT 13547 SUS ROAD PASHAN - CASH")
+        expected = _make_txn_id("10000000001", "CONTRIBUTION", date(2012, 3, 29), 200000,
+                                2000.0, "CASH DEPOSIT SELF AT 00001 TEST ROAD - CASH")
         march_txn = next(
             t for t in self.result.transactions
             if t.txn_type == "CONTRIBUTION" and t.date == date(2012, 3, 29)
@@ -108,14 +108,14 @@ class TestPPFCSVImporterErrors:
         assert any("account number" in e.lower() for e in result.errors)
 
     def test_missing_transaction_table_returns_error(self):
-        csv = b"Account No  :  32256576916,,,,,,\n"
+        csv = b"Account No  :  10000000001,,,,,,\n"
         result = PPFCSVImporter().parse(csv)
         assert any("transaction table" in e.lower() for e in result.errors)
 
     def test_no_transactions_returns_error(self):
         csv = (
-            b"Account No  :  32256576916,,,,,,\n"
-            b"IFSC Code  :  SBIN0013547,,,,,,\n"
+            b"Account No  :  10000000001,,,,,,\n"
+            b"IFSC Code  :  SBIN0000001,,,,,,\n"
             b"Date,Details,,,Ref No./Cheque No,Debit,Credit,Balance\n"
         )
         result = PPFCSVImporter().parse(csv)

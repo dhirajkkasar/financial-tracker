@@ -21,16 +21,16 @@ def repo(db_session):
 
 
 def test_create_member(repo, db_session):
-    member = repo.create(pan="ABCDE1234F", name="Dhiraj")
+    member = repo.create(pan="ABCDE1234F", name="Asha")
     db_session.flush()
     assert member.id is not None
     assert member.pan == "ABCDE1234F"
-    assert member.name == "Dhiraj"
+    assert member.name == "Asha"
     assert member.is_default is False
 
 
 def test_list_members(repo, db_session):
-    repo.create(pan="ABCDE1234F", name="Dhiraj")
+    repo.create(pan="ABCDE1234F", name="Asha")
     repo.create(pan="FGHIJ5678K", name="Spouse")
     db_session.flush()
     members = repo.list_all()
@@ -39,16 +39,16 @@ def test_list_members(repo, db_session):
 
 
 def test_get_by_pan(repo, db_session):
-    repo.create(pan="ABCDE1234F", name="Dhiraj")
+    repo.create(pan="ABCDE1234F", name="Asha")
     db_session.flush()
     found = repo.get_by_pan("ABCDE1234F")
     assert found is not None
-    assert found.name == "Dhiraj"
+    assert found.name == "Asha"
     assert repo.get_by_pan("XXXXX0000X") is None
 
 
 def test_get_default(repo, db_session):
-    repo.create(pan="ABCDE1234F", name="Dhiraj", is_default=True)
+    repo.create(pan="ABCDE1234F", name="Asha", is_default=True)
     repo.create(pan="FGHIJ5678K", name="Spouse")
     db_session.flush()
     default = repo.get_default()

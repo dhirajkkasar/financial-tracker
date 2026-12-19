@@ -38,22 +38,22 @@ def client(db_session):
 
 
 def test_create_member(client):
-    resp = client.post("/members", json={"pan": "ABCDE1234F", "name": "Dhiraj"})
+    resp = client.post("/members", json={"pan": "ABCDE1234F", "name": "Asha"})
     assert resp.status_code == 201
     data = resp.json()
     assert data["pan"] == "ABCDE1234F"
-    assert data["name"] == "Dhiraj"
+    assert data["name"] == "Asha"
     assert "id" in data
 
 
 def test_create_duplicate_pan(client):
-    client.post("/members", json={"pan": "ABCDE1234F", "name": "Dhiraj"})
+    client.post("/members", json={"pan": "ABCDE1234F", "name": "Asha"})
     resp = client.post("/members", json={"pan": "ABCDE1234F", "name": "Other"})
     assert resp.status_code == 409
 
 
 def test_list_members(client):
-    client.post("/members", json={"pan": "ABCDE1234F", "name": "Dhiraj"})
+    client.post("/members", json={"pan": "ABCDE1234F", "name": "Asha"})
     client.post("/members", json={"pan": "FGHIJ5678K", "name": "Spouse"})
     resp = client.get("/members")
     assert resp.status_code == 200

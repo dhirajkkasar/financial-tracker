@@ -52,7 +52,7 @@ IFSC_BANK_MAP = {
 
 
 def _parse_inr_amount(s: str) -> Optional[float]:
-    """Parse Indian number format like '1,50,000.00', '543.00', '10,73,203.00CR',
+    """Parse Indian number format like '1,50,000.00', '543.00', '1,00,000.00CR',
     debit markers ('Dr'/'DB' suffix), parenthesised negatives, or leading '-'."""
     if not s or not s.strip() or s.strip() == "-":
         return None

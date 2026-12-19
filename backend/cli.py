@@ -3,16 +3,16 @@ Portfolio CLI — wraps the backend REST API for data loading and updates.
 
 Usage (server must be running):
   # All import/add commands require --pan. Pass --member-name only when creating a new member.
-  python cli.py import ppf <file> --pan ABCDE1234F [--member-name "Dhiraj"]
-  python cli.py import epf <file> --pan ABCDE1234F [--member-name "Dhiraj"]
-  python cli.py import cas <file> --pan ABCDE1234F [--member-name "Dhiraj"]
-  python cli.py import nps <file> --pan ABCDE1234F [--member-name "Dhiraj"]
-  python cli.py import zerodha <file> --pan ABCDE1234F [--member-name "Dhiraj"]
-  python cli.py import fidelity-lots --open open.csv --closed closed.csv --ticker AMZN --pan ABCDE1234F [--member-name "Dhiraj"]
-  python cli.py import ibkr <file> --pan ABCDE1234F [--member-name "Dhiraj"]
+  python cli.py import ppf <file> --pan ABCDE1234F [--member-name "Asha"]
+  python cli.py import epf <file> --pan ABCDE1234F [--member-name "Asha"]
+  python cli.py import cas <file> --pan ABCDE1234F [--member-name "Asha"]
+  python cli.py import nps <file> --pan ABCDE1234F [--member-name "Asha"]
+  python cli.py import zerodha <file> --pan ABCDE1234F [--member-name "Asha"]
+  python cli.py import fidelity-lots --open open.csv --closed closed.csv --ticker AMZN --pan ABCDE1234F [--member-name "Asha"]
+  python cli.py import ibkr <file> --pan ABCDE1234F [--member-name "Asha"]
 
   # Register a member explicitly (optional — any import/add command can also create one)
-  python cli.py add-member --pan ABCDE1234F --member-name "Dhiraj"
+  python cli.py add-member --pan ABCDE1234F --member-name "Asha"
 
   python cli.py add fd   --name "HDFC FD" --pan ABCDE1234F --bank HDFC --principal 500000 --rate 7.1 --start 2024-01-15 --maturity 2025-01-15 --compounding QUARTERLY
   python cli.py add rd   --name "SBI RD"  --pan ABCDE1234F --bank SBI  --installment 10000 --rate 6.5 --start 2024-01-01 --maturity 2026-01-01 --compounding QUARTERLY

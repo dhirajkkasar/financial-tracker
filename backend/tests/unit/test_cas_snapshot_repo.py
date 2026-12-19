@@ -47,17 +47,17 @@ class TestCasSnapshotRepository:
         snap = repo.create(
             asset_id=mf_asset.id,
             date=date(2026, 3, 18),
-            closing_units=26580.939,
+            closing_units=500.000,
             nav_price_inr=8937,   # 89.37 INR in paise
-            market_value_inr=237568737,   # 2,375,687.37 INR in paise
-            total_cost_inr=165539087,     # 1,655,390.87 INR in paise
+            market_value_inr=4468780,   # 44,687.80 INR in paise
+            total_cost_inr=3000000,     # 30,000.00 INR in paise
         )
         assert snap.id is not None
         assert snap.asset_id == mf_asset.id
-        assert snap.closing_units == 26580.939
+        assert snap.closing_units == 500.000
         assert snap.nav_price_inr == 8937
-        assert snap.market_value_inr == 237568737
-        assert snap.total_cost_inr == 165539087
+        assert snap.market_value_inr == 4468780
+        assert snap.total_cost_inr == 3000000
         assert snap.date == date(2026, 3, 18)
 
     def test_get_latest_returns_most_recent(self, db, mf_asset):
@@ -73,15 +73,15 @@ class TestCasSnapshotRepository:
         repo.create(
             asset_id=mf_asset.id,
             date=date(2026, 3, 18),
-            closing_units=26580.939,
+            closing_units=500.000,
             nav_price_inr=8937,
-            market_value_inr=237568737,
-            total_cost_inr=165539087,
+            market_value_inr=4468780,
+            total_cost_inr=3000000,
         )
         latest = repo.get_latest_by_asset_id(mf_asset.id)
         assert latest is not None
         assert latest.date == date(2026, 3, 18)
-        assert abs(latest.closing_units - 26580.939) < 0.001
+        assert abs(latest.closing_units - 500.000) < 0.001
 
     def test_get_latest_returns_none_when_no_snapshot(self, db, mf_asset):
         repo = CasSnapshotRepository(db)

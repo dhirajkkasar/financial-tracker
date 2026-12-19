@@ -57,18 +57,18 @@ class TestCASImporter:
     def test_snapshot_fields_for_active_fund(self):
         hdfc = next((s for s in PARSED_CAS.snapshots if "HDFC Multi Cap" in s.asset_name), None)
         assert hdfc is not None
-        assert abs(hdfc.closing_units - 17292.257) < 0.001
+        assert abs(hdfc.closing_units - 1000.000) < 0.001
         assert abs(hdfc.nav_price_inr - 18.505) < 0.001
-        assert abs(hdfc.market_value_inr - 319993.22) < 0.01
-        assert abs(hdfc.total_cost_inr - 340000.00) < 0.01
+        assert abs(hdfc.market_value_inr - 18505.00) < 0.01
+        assert abs(hdfc.total_cost_inr - 17000.00) < 0.01
 
     def test_snapshot_fields_for_parag_parikh(self):
         pp = next((s for s in PARSED_CAS.snapshots if "Parag Parikh Flexi Cap" in s.asset_name), None)
         assert pp is not None
-        assert abs(pp.closing_units - 26580.939) < 0.001
+        assert abs(pp.closing_units - 500.000) < 0.001
         assert abs(pp.nav_price_inr - 89.3756) < 0.0001
-        assert abs(pp.market_value_inr - 2375687.37) < 0.01
-        assert abs(pp.total_cost_inr - 1655390.87) < 0.01
+        assert abs(pp.market_value_inr - 44687.80) < 0.01
+        assert abs(pp.total_cost_inr - 30000.00) < 0.01
 
     def test_snapshot_zero_units_for_redeemed_fund(self):
         redeemed = [s for s in PARSED_CAS.snapshots if s.closing_units == 0.0]

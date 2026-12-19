@@ -25,7 +25,7 @@ def db_session():
 
 
 def test_upsert_with_member_id(db_session):
-    m = Member(pan="ABCDE1234F", name="Dhiraj", is_default=True)
+    m = Member(pan="ABCDE1234F", name="Asha", is_default=True)
     db_session.add(m)
     db_session.flush()
 
@@ -36,7 +36,7 @@ def test_upsert_with_member_id(db_session):
 
 
 def test_list_aggregated_by_member_ids(db_session):
-    m1 = Member(pan="ABCDE1234F", name="Dhiraj", is_default=True)
+    m1 = Member(pan="ABCDE1234F", name="Asha", is_default=True)
     m2 = Member(pan="FGHIJ5678K", name="Spouse")
     db_session.add_all([m1, m2])
     db_session.flush()

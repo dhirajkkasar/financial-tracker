@@ -73,9 +73,9 @@ def seed(db):
     # -------------------------------------------------------------------------
     # Transfer-in from previous employer (Nov 2022)
     # -------------------------------------------------------------------------
-    _add_txn(db, aid, "CONTRIBUTION", date(2022, 11, 25), -1112001.0,
+    _add_txn(db, aid, "CONTRIBUTION", date(2022, 11, 25), -500000.0,
              notes="Transfer In - Employee Share")
-    _add_txn(db, aid, "CONTRIBUTION", date(2022, 11, 25), -904786.0,
+    _add_txn(db, aid, "CONTRIBUTION", date(2022, 11, 25), -400000.0,
              notes="Transfer In - Employer Share")
 
     # -------------------------------------------------------------------------
@@ -89,8 +89,8 @@ def seed(db):
              notes="Pension Contribution (EPS)")
 
     # -------------------------------------------------------------------------
-    # Monthly contributions Nov 2022 – Apr 2025 (₹27k/₹25.75k/₹1.25k)
-    # Wage increase from May 2025: ₹38.87k/₹37.62k/₹1.25k
+    # Monthly contributions Nov 2022 – Apr 2025 (₹24k/₹22k/₹1.25k)
+    # Wage increase from May 2025: ₹30k/₹28.75k/₹1.25k
     # -------------------------------------------------------------------------
     # Phase 1: Nov 2022 – Apr 2025
     phase1_months = []
@@ -112,8 +112,8 @@ def seed(db):
             phase1_months.append(date(year, month, last_day))
 
     for d in phase1_months:
-        _add_txn(db, aid, "CONTRIBUTION", d, -27000.0, notes="Employee Share")
-        _add_txn(db, aid, "CONTRIBUTION", d, -25750.0, notes="Employer Share")
+        _add_txn(db, aid, "CONTRIBUTION", d, -24000.0, notes="Employee Share")
+        _add_txn(db, aid, "CONTRIBUTION", d, -22000.0, notes="Employer Share")
         _add_txn(db, aid, "CONTRIBUTION", d, -1250.0,  notes="Pension Contribution (EPS)")
 
     # Phase 2: May 2025 – Mar 2026 (after wage revision)
@@ -127,37 +127,37 @@ def seed(db):
             phase2_months.append(date(year, month, 28 if month == 2 else 30 if month in (4,6,9,11) else 31))
 
     for d in phase2_months:
-        _add_txn(db, aid, "CONTRIBUTION", d, -38870.0, notes="Employee Share")
-        _add_txn(db, aid, "CONTRIBUTION", d, -37620.0, notes="Employer Share")
+        _add_txn(db, aid, "CONTRIBUTION", d, -30000.0, notes="Employee Share")
+        _add_txn(db, aid, "CONTRIBUTION", d, -28750.0, notes="Employer Share")
         _add_txn(db, aid, "CONTRIBUTION", d, -1250.0,  notes="Pension Contribution (EPS)")
 
     # -------------------------------------------------------------------------
     # Annual interest entries
     # -------------------------------------------------------------------------
     # FY 2022-23 (8.15%)
-    _add_txn(db, aid, "INTEREST", date(2023, 3, 31), 39720.0,
+    _add_txn(db, aid, "INTEREST", date(2023, 3, 31), 30000.0,
              notes="Employee Interest")
-    _add_txn(db, aid, "INTEREST", date(2023, 3, 31), 32591.0,
+    _add_txn(db, aid, "INTEREST", date(2023, 3, 31), 25000.0,
              notes="Employer Interest")
     _add_txn(db, aid, "INTEREST", date(2023, 3, 31), 0.0,
              notes="EPS Interest")
 
     # FY 2023-24 (8.25%)
-    _add_txn(db, aid, "INTEREST", date(2024, 3, 31), 122874.0,
+    _add_txn(db, aid, "INTEREST", date(2024, 3, 31), 70000.0,
              notes="Employee Interest")
-    _add_txn(db, aid, "INTEREST", date(2024, 3, 31), 103302.0,
+    _add_txn(db, aid, "INTEREST", date(2024, 3, 31), 60000.0,
              notes="Employer Interest")
     _add_txn(db, aid, "INTEREST", date(2024, 3, 31), 0.0,
              notes="EPS Interest")
 
     # FY 2024-25 (8.25%) — with TDS
-    _add_txn(db, aid, "INTEREST", date(2025, 3, 31), 159741.0,
+    _add_txn(db, aid, "INTEREST", date(2025, 3, 31), 100000.0,
              notes="Employee Interest")
-    _add_txn(db, aid, "INTEREST", date(2025, 3, 31), 137317.0,
+    _add_txn(db, aid, "INTEREST", date(2025, 3, 31), 90000.0,
              notes="Employer Interest")
     _add_txn(db, aid, "INTEREST", date(2025, 3, 31), 0.0,
              notes="EPS Interest")
-    _add_txn(db, aid, "INTEREST", date(2025, 3, 31), -660.0,
+    _add_txn(db, aid, "INTEREST", date(2025, 3, 31), -500.0,
              notes="TDS Deduction")
 
     # -------------------------------------------------------------------------

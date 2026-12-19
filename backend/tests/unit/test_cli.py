@@ -739,6 +739,33 @@ class TestItrCommands:
         cli.cmd_itr_assemble(ITR_PAN, "2025-26")
         assert "No Form 16" in capsys.readouterr().out
 
+    def test_assemble_prints_the_regime_comparison(self, requests_mock, capsys):
+        _mock_lookup(requests_mock)
+        requests_mock.post(f"{BASE}/itr/returns/7/assemble", json={
+            "form": "ITR1",
+            "tax": {"normal_income": 1_882_500.0, "total_tax_inr": 183_560.0, "regime": "new"},
+            "regime_comparison": {
+                "new": {"total_tax_inr": 183_560.0},
+                "old": {"total_tax_inr": 193_440.0},
+                "better": "new",
+                "saving_inr": 9_880.0,
+            },
+            "warnings": [],
+        })
+        cli.cmd_itr_assemble(ITR_PAN, "2025-26")
+        out = capsys.readouterr().out
+        assert "new" in out and "old" in out
+        assert "9,880" in out
+
+    def test_assemble_tolerates_a_draft_without_a_comparison(self, requests_mock, capsys):
+        # An older/hand-rolled draft must not crash the command.
+        _mock_lookup(requests_mock)
+        requests_mock.post(f"{BASE}/itr/returns/7/assemble", json={
+            "form": "ITR2", "tax": {"total_tax_inr": 1.0}, "warnings": [],
+        })
+        cli.cmd_itr_assemble(ITR_PAN, "2025-26")
+        assert "Assembled return 7" in capsys.readouterr().out
+
     def test_generate_calls_endpoint(self, requests_mock):
         _mock_lookup(requests_mock)
         requests_mock.post(f"{BASE}/itr/returns/7/generate", json=ITR_SUMMARY)

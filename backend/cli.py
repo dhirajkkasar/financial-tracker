@@ -820,6 +820,12 @@ def cmd_itr_assemble(pan: str, fy: str) -> dict:
     print(f"✓ Assembled return {return_id} — form={draft['form']}, "
           f"income ₹{tax.get('normal_income', 0):,.0f}, "
           f"tax ₹{tax.get('total_tax_inr', 0):,.0f}")
+    comparison = draft.get("regime_comparison") or {}
+    if comparison.get("better"):
+        new_tax = (comparison.get("new") or {}).get("total_tax_inr", 0)
+        old_tax = (comparison.get("old") or {}).get("total_tax_inr", 0)
+        print(f"  regime: {comparison['better']} cheaper — new ₹{new_tax:,.0f} vs "
+              f"old ₹{old_tax:,.0f} (saves ₹{comparison.get('saving_inr', 0):,.0f})")
     for warning in draft.get("warnings") or []:
         print(f"  ⚠ {warning}")
     return draft

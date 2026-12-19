@@ -30,7 +30,7 @@ def _input(**kw) -> ReturnInput:
         member_id=1, fy_label="2025-26", ay_label="2026-27",
         pan="ABCPE1234F", name="Test Taxpayer", dob="1985-04-12",
         salary=[Form16SummaryIn(
-            employer_name="Acme Ltd", gross_salary=2_000_000.0,
+            employer_name="Acme Ltd", employer_tan="BLRA00000Z", gross_salary=2_000_000.0,
             exemptions_10=50_000.0, standard_deduction=75_000.0,
             professional_tax=2_500.0, tds=150_000.0,
         )],
@@ -154,7 +154,7 @@ def test_tax_computation_and_refund_lines():
 
 def test_a_refund_when_tds_exceeds_the_liability():
     draft, inp = _draft_and_input(salary=[Form16SummaryIn(
-        gross_salary=2_000_000.0, standard_deduction=75_000.0, tds=250_000.0,
+        employer_tan="BLRA00000Z", gross_salary=2_000_000.0, standard_deduction=75_000.0, tds=250_000.0,
     )])
     body = _body(_build(draft, inp))
     liability = body["ITR1_TaxComputation"]["TotTaxPlusIntrstPay"]
@@ -164,7 +164,7 @@ def test_a_refund_when_tds_exceeds_the_liability():
 
     # ...and the reverse when TDS falls short.
     draft2, inp2 = _draft_and_input(salary=[Form16SummaryIn(
-        gross_salary=2_000_000.0, standard_deduction=75_000.0, tds=1_000.0,
+        employer_tan="BLRA00000Z", gross_salary=2_000_000.0, standard_deduction=75_000.0, tds=1_000.0,
     )])
     body2 = _body(_build(draft2, inp2))
     assert body2["Refund"]["RefundDue"] == 0
@@ -217,7 +217,7 @@ def test_old_regime_chapter_via_reaches_the_form_and_the_tax():
     draft, inp = _draft_and_input(
         regime="old",
         salary=[Form16SummaryIn(
-            gross_salary=2_000_000.0, exemptions_10=50_000.0,
+            employer_tan="BLRA00000Z", gross_salary=2_000_000.0, exemptions_10=50_000.0,
             standard_deduction=75_000.0, professional_tax=2_500.0, tds=150_000.0,
             chapter_via={"Section80C": 150_000.0},
         )],
@@ -236,7 +236,7 @@ def test_old_regime_chapter_via_reaches_the_form_and_the_tax():
 def test_the_new_regime_shows_no_chapter_via_deduction():
     draft, inp = _draft_and_input(
         salary=[Form16SummaryIn(
-            gross_salary=2_000_000.0, standard_deduction=75_000.0,
+            employer_tan="BLRA00000Z", gross_salary=2_000_000.0, standard_deduction=75_000.0,
             chapter_via={"Section80C": 150_000.0},
         )],
     )
@@ -253,7 +253,7 @@ def test_an_unknown_chapter_via_section_is_refused():
     draft, inp = _draft_and_input(
         regime="old",
         salary=[Form16SummaryIn(
-            gross_salary=2_000_000.0, standard_deduction=75_000.0,
+            employer_tan="BLRA00000Z", gross_salary=2_000_000.0, standard_deduction=75_000.0,
             chapter_via={"Section80XYZ": 1_000.0},
         )],
     )

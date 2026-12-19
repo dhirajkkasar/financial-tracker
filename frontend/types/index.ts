@@ -379,6 +379,27 @@ export interface OtherIncomeInput {
   term_deposit_interest_override?: number | null
 }
 
+export interface TdsCreditInput {
+  deductor_name?: string
+  tan?: string
+  section?: string
+  gross_amount?: number
+  tds?: number
+}
+
+export interface TcsCreditInput {
+  collector_name?: string
+  tan?: string
+  amount?: number
+}
+
+export interface ChallanInput {
+  bsr_code?: string
+  date?: string
+  serial?: string
+  amount?: number
+}
+
 /** A foreign holding the portfolio found for Schedule FA. */
 export interface ForeignHolding {
   asset_id: number
@@ -426,6 +447,9 @@ export interface ItrInput {
   salary?: Form16SummaryInput[]
   other_income?: OtherIncomeInput
   foreign?: ForeignInput
+  tds_credits?: TdsCreditInput[]
+  tcs_credits?: TcsCreditInput[]
+  challans?: ChallanInput[]
   verification?: Record<string, unknown>
 }
 

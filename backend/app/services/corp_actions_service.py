@@ -1,7 +1,7 @@
 import re
 import logging
 import requests
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from sqlalchemy.orm import Session
 from app.models.asset import Asset, AssetType
 from app.models.transaction import Transaction, TransactionType
@@ -53,10 +53,10 @@ def parse_corp_action_subject(subject: str) -> dict | None:
 
     # DIVIDEND: e.g. "Interim Dividend - Rs 3 Per Share", "Dividend Re. 1 Per Share"
     # Matches both "Rs." (≥₹1) and "Re." (sub-₹1) rupee notations used by NSE.
-    div_match = re.search(r"(?i)dividend.*?r[se]\.?\s*([\d.]+)", subject)
-    if div_match:
-        per_share = float(div_match.group(1))
-        return {"kind": "DIVIDEND", "per_share_inr": per_share}
+    # One notice can carry several, e.g. an interim and a special dividend.
+    amounts = re.findall(r"(?i)dividend.*?\br[se]\.?\s*(\d+(?:\.\d+)?)", subject)
+    if amounts:
+        return {"kind": "DIVIDEND", "per_share_inr": sum(map(float, amounts))}
 
     return None
 
@@ -143,6 +143,7 @@ class CorpActionsService:
             ar = self.process_asset(asset)
             for k in result:
                 result[k] += ar[k]
+        self.db.commit()
         return result
 
     def process_asset_by_id(self, asset_id: int) -> dict:
@@ -153,7 +154,9 @@ class CorpActionsService:
             raise NotFoundError(f"Asset {asset_id} not found")
         if asset.asset_type != AssetType.STOCK_IN:
             raise ValidationError("Corp actions only apply to STOCK_IN assets")
-        return self.process_asset(asset)
+        result = self.process_asset(asset)
+        self.db.commit()
+        return result
 
     def process_asset(self, asset: Asset) -> dict:
         """Fetch and apply corp actions for one asset. Returns result dict."""
@@ -177,39 +180,59 @@ class CorpActionsService:
 
         raw_actions = self.fetcher.fetch(symbol, from_date, to_date)
 
+        actions = []
         for action in raw_actions:
-            ex_date_str = action.get("exDate") or action.get("ex_date") or ""
-            subject = action.get("subject") or action.get("purpose") or ""
+            ex_date = self.fetcher.parse_ex_date(action.get("exDate") or action.get("ex_date") or "")
+            parsed = parse_corp_action_subject(action.get("subject") or action.get("purpose") or "")
+            if ex_date and parsed:
+                actions.append((ex_date, parsed))
+        # Dividends sharing an ex-date become one row; a repeated notice counts once.
+        dividends: dict[date, set[float]] = {}
+        for ex_date, parsed in actions:
+            if parsed["kind"] == "DIVIDEND":
+                dividends.setdefault(ex_date, set()).add(parsed["per_share_inr"])
+        actions = [a for a in actions if a[1]["kind"] != "DIVIDEND"] + [
+            (d, {"kind": "DIVIDEND", "per_share_inr": sum(amounts)}) for d, amounts in dividends.items()
+        ]
+        # Oldest first: each action changes the share count the next one applies to.
+        actions.sort(key=lambda a: a[0])
 
-            ex_date = self.fetcher.parse_ex_date(ex_date_str)
-            if ex_date is None:
-                continue
-            if not is_held_on_date(txns, ex_date):
-                continue
-
-            parsed = parse_corp_action_subject(subject)
-            if parsed is None:
+        for ex_date, parsed in actions:
+            # Shares must be held before the ex-date to qualify.
+            if not is_held_on_date(txns, ex_date - timedelta(days=1)):
                 continue
 
             kind = parsed["kind"]
             if kind == "BONUS":
                 self._apply_bonus(asset, isin, txns, ex_date, parsed["ratio"], result)
+                txns = self.txn_repo.list_by_asset(asset.id)
             elif kind == "SPLIT":
                 self._apply_split(asset, isin, txns, ex_date, parsed["ratio"], result)
                 # Reload txns so subsequent bonus/dividend in same batch see updated units.
                 txns = self.txn_repo.list_by_asset(asset.id)
             elif kind == "DIVIDEND":
-                self._apply_dividend(asset, isin, txns, ex_date, parsed["per_share_inr"], result)
+                # Applied splits rescaled the earlier purchases; undo those still to come.
+                later_splits = 1.0
+                for day, other in actions:
+                    if other["kind"] == "SPLIT" and day > ex_date and self.txn_repo.get_by_txn_id(
+                        f"corp_split_{isin}_{day.isoformat()}"
+                    ):
+                        later_splits *= other["ratio"]
+                held = units_held_at_date(txns, ex_date - timedelta(days=1)) / later_splits
+                self._apply_dividend(asset, isin, held, ex_date, parsed["per_share_inr"], result)
 
         return result
 
     def _apply_bonus(self, asset, isin, txns, ex_date, ratio, result):
         txn_id = f"corp_bonus_{isin}_{ex_date.isoformat()}"
-        if self.txn_repo.get_by_txn_id(txn_id):
+        # A bonus typed in by hand may carry the record or allotment date instead.
+        if self.txn_repo.get_by_txn_id(txn_id) or any(
+            t.type == TransactionType.BONUS and abs((t.date - ex_date).days) <= 90 for t in txns
+        ):
             result["bonus_skipped"] += 1
             return
 
-        held = units_held_at_date(txns, ex_date)
+        held = units_held_at_date(txns, ex_date - timedelta(days=1))
         bonus_units = round(held * ratio, 6)
         if bonus_units <= 0:
             return
@@ -282,17 +305,26 @@ class CorpActionsService:
             asset.name, isin, ex_date, ratio, updated,
         )
 
-    def _apply_dividend(self, asset, isin, txns, ex_date, per_share_inr, result):
-        txn_id = f"corp_div_{isin}_{ex_date.isoformat()}"
-        if self.txn_repo.get_by_txn_id(txn_id):
-            result["dividend_skipped"] += 1
-            return
-
-        held = units_held_at_date(txns, ex_date)
+    def _apply_dividend(self, asset, isin, held, ex_date, per_share_inr, result):
         if held <= 0:
             return
         total_inr = held * per_share_inr
         amount_paise = round(total_inr * 100)
+        notes = f"Corporate action: Dividend ₹{per_share_inr}/share (auto-imported from NSE)"
+
+        txn_id = f"corp_div_{isin}_{ex_date.isoformat()}"
+        existing = self.txn_repo.get_by_txn_id(txn_id)
+        if existing:
+            if existing.amount_inr == amount_paise:
+                result["dividend_skipped"] += 1
+                return
+            # Our own row, worked out from a share count or notice we have since corrected.
+            logger.info("DIVIDEND corrected: %s ex_date=%s", asset.name, ex_date)
+            self.txn_repo.update(
+                existing, units=held, price_per_unit=per_share_inr, amount_inr=amount_paise, notes=notes
+            )
+            result["dividend_updated"] += 1
+            return
 
         self.txn_repo.create(
             txn_id=txn_id,
@@ -303,7 +335,7 @@ class CorpActionsService:
             price_per_unit=per_share_inr,
             amount_inr=amount_paise,
             charges_inr=0,
-            notes=f"Corporate action: Dividend ₹{per_share_inr}/share (auto-imported from NSE)",
+            notes=notes,
         )
         result["dividend_created"] += 1
         logger.info(
@@ -316,5 +348,5 @@ def _empty_result() -> dict:
     return {
         "bonus_created": 0, "bonus_skipped": 0,
         "split_applied": 0, "split_skipped": 0,
-        "dividend_created": 0, "dividend_skipped": 0,
+        "dividend_created": 0, "dividend_updated": 0, "dividend_skipped": 0,
     }

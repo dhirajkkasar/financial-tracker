@@ -24,6 +24,8 @@ NSE_HEADERS = {
 NSE_DATE_FORMAT_PARAM = "%d-%m-%Y"    # for query params: 01-01-2020
 NSE_DATE_FORMAT_RESP  = "%d-%b-%Y"    # for response exDate: 09-JAN-2020
 
+_DIVIDEND_AMOUNT = r"(?i)dividend.*?\br[se]\.?\s*(\d+(?:\.\d+)?)"
+
 
 def parse_corp_action_subject(subject: str) -> dict | None:
     """Parse NSE corporate action subject string into a structured dict.
@@ -54,11 +56,20 @@ def parse_corp_action_subject(subject: str) -> dict | None:
     # DIVIDEND: e.g. "Interim Dividend - Rs 3 Per Share", "Dividend Re. 1 Per Share"
     # Matches both "Rs." (≥₹1) and "Re." (sub-₹1) rupee notations used by NSE.
     # One notice can carry several, e.g. an interim and a special dividend.
-    amounts = re.findall(r"(?i)dividend.*?\br[se]\.?\s*(\d+(?:\.\d+)?)", subject)
+    amounts = re.findall(_DIVIDEND_AMOUNT, subject)
     if amounts:
         return {"kind": "DIVIDEND", "per_share_inr": sum(map(float, amounts))}
 
     return None
+
+
+def parse_corp_action_subjects(subject: str) -> list[dict]:
+    """Every action in a notice: a bonus or split may be announced with a dividend."""
+    first = parse_corp_action_subject(subject)
+    if first is None or first["kind"] == "DIVIDEND":
+        return [first] if first else []
+    amounts = re.findall(_DIVIDEND_AMOUNT, subject)
+    return [first] + ([{"kind": "DIVIDEND", "per_share_inr": sum(map(float, amounts))}] if amounts else [])
 
 
 ADD_TYPES = {"BUY", "SIP", "VEST", "BONUS"}
@@ -133,10 +144,12 @@ class CorpActionsService:
         self.fetcher = NSECorpActionFetcher()
 
     def process_all_stocks(self) -> dict:
-        """Fetch and apply corp actions for ALL active STOCK_IN assets."""
+        """Fetch and apply corp actions for ALL STOCK_IN assets.
+
+        Sold shares are included: they earned dividends while they were held.
+        """
         assets = self.db.query(Asset).filter(
             Asset.asset_type == AssetType.STOCK_IN,
-            Asset.is_active == True,
         ).all()
         result = _empty_result()
         for asset in assets:
@@ -183,9 +196,9 @@ class CorpActionsService:
         actions = []
         for action in raw_actions:
             ex_date = self.fetcher.parse_ex_date(action.get("exDate") or action.get("ex_date") or "")
-            parsed = parse_corp_action_subject(action.get("subject") or action.get("purpose") or "")
-            if ex_date and parsed:
-                actions.append((ex_date, parsed))
+            if ex_date:
+                notice = action.get("subject") or action.get("purpose") or ""
+                actions.extend((ex_date, parsed) for parsed in parse_corp_action_subjects(notice))
         # Dividends sharing an ex-date become one row; a repeated notice counts once.
         dividends: dict[date, set[float]] = {}
         for ex_date, parsed in actions:

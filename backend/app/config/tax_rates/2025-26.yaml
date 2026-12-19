@@ -133,6 +133,7 @@ income_tax:
   # employer NPS contribution, 80CCD(2), and Agnipath, 80CCH.
   new_regime_chapter_via: [Section80CCDEmployer, AnyOthSec80CCH]
   standard_deduction_inr: 75000
+  schedule_al_above_inr: 10000000      # total income; Rs 50 lakh before AY 2025-26
   # Chapter VI-A limits, by schema section name. Sections not listed (80E, 80G, ...)
   # have no simple cap and pass through as claimed.
   chapter_via_limits:

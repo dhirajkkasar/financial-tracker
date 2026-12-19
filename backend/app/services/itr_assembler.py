@@ -16,7 +16,8 @@ from app.engine.itr.ay import fy_to_ay
 from app.engine.itr.foreign_holdings import FOREIGN_ASSET_TYPES
 from app.engine.itr.form_selector import FormSelectionInput, select_form
 from app.engine.itr.schedule_112a import Schedule112ALot, build_schedule_112a
-from app.engine.itr import deductions, schedule_taxes_paid
+from app.engine.itr import assets_liabilities, deductions, schedule_taxes_paid
+from app.engine.itr.portfolio_facts import split_dividends
 from app.engine.itr.salary import new_regime_exemption, salary_parts
 from app.engine.itr.tax_compute import (
     IncomeBuckets,
@@ -52,6 +53,11 @@ class ReturnDraft:
     regime_comparison: dict = field(default_factory=dict)
     # Foreign shares the portfolio shows as held in the Schedule FA window.
     foreign_holdings: list = field(default_factory=list)
+    # Dividends by the form's advance-tax periods; empty when the dates are not known.
+    dividend_periods: dict = field(default_factory=dict)
+    # Holdings at cost on 31 March, to pre-fill Schedule AL; and whether it is owed.
+    portfolio_assets: dict = field(default_factory=dict)
+    needs_assets_liabilities: bool = False
     warnings: list[str] = field(default_factory=list)
     # The subset of warnings that must be resolved before a JSON may be generated.
     blockers: list[str] = field(default_factory=list)
@@ -396,11 +402,28 @@ def _collect_112a_lots(summary: dict, warnings: list[str]) -> list[Schedule112AL
     return lots
 
 
+def _employer_warnings(inp: ReturnInput, vests: float) -> list[str]:
+    out = [
+        f"{f.employer_name or 'An employer'}: enter the employer's address, city, state and PIN"
+        for f in inp.salary
+        if f.gross_salary and not (f.employer_address and f.employer_city and f.employer_state_code and f.employer_pin)
+    ]
+    stated = sum(f.perquisites for f in inp.salary)
+    # Monthly USD/INR rates differ a little from the employer's vest-date rate.
+    if vests and inp.salary and abs(vests - stated) > 0.02 * max(vests, stated):
+        out.append(
+            f"Shares that vested come to Rs {vests:,.0f} in your portfolio but the Form 16 has Rs {stated:,.0f} of "
+            "perquisites. Other perquisites, or shares held back for tax, can explain it; the Form 16 figure is used"
+        )
+    return out
+
+
 def assemble_draft(
-    inp: ReturnInput, summary: dict, foreign_holdings: Optional[list[dict]] = None
+    inp: ReturnInput, summary: dict, foreign_holdings: Optional[list[dict]] = None, portfolio: Optional[dict] = None,
 ) -> ReturnDraft:
     warnings: list[str] = []
     blockers: list[str] = []
+    portfolio = portfolio or {}
     # Only an ordinary resident owes Schedule FA.
     holdings = list(foreign_holdings or []) if inp.residential_status == "RES" else []
 
@@ -413,6 +436,19 @@ def assemble_draft(
     if not inp.salary:
         warnings.append("No Form 16 attached — salary is taken as zero")
     warnings.extend(_salary_warnings(inp))
+    warnings.extend(_employer_warnings(inp, portfolio.get("vests", 0.0)))
+
+    received = portfolio.get("dividends") or {}
+    dividend_periods = split_dividends(
+        int(dividends + foreign_dividends), inp.other_income.dividend_quarters,
+        {} if foreign_dividends else received,
+    )
+    if dividends + foreign_dividends and not dividend_periods:
+        warnings.append("Enter when the dividends were received: the form splits them by period")
+    if sum(received.values()) >= 1 and not dividends:
+        warnings.append(
+            f"Your portfolio shows Rs {sum(received.values()):,.0f} of dividends but the return declares none"
+        )
 
     gains, losses, sales = _bucket_gains(summary, warnings)
     # Opening balances: the summary's closing ones have already been set off.
@@ -502,6 +538,9 @@ def assemble_draft(
             f"Your portfolio shows Rs {interest_detail['fd_interest']:,.0f} of deposit interest but the return uses "
             f"Rs {interest_detail['term_deposit_used']:,.0f}: check whether a bank left some out of the AIS"
         )
+    needs_al = assets_liabilities.required(inp.fy_label, tax.total_income)
+    if needs_al:
+        blockers.extend(assets_liabilities.problems(inp))
     warnings.extend(blockers)
     has_foreign_assets = bool(foreign_assets or holdings)
     has_foreign_income = bool(inp.foreign.dividends)
@@ -544,6 +583,9 @@ def assemble_draft(
         foreign_income=foreign_income,
         regime_comparison=regime_comparison,
         foreign_holdings=holdings,
+        dividend_periods=dividend_periods,
+        portfolio_assets=portfolio.get("assets") or {},
+        needs_assets_liabilities=needs_al,
         warnings=warnings,
         blockers=blockers,
     )

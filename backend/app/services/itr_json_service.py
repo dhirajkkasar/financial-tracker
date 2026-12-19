@@ -16,6 +16,7 @@ from app.engine.itr.schema_loader import schema_version as _schema_version
 from app.engine.itr.schema_validation import ValidationReport, validate_itr_json
 from app.middleware.error_handler import NotFoundError, ValidationError
 from app.repositories.unit_of_work import IUnitOfWorkFactory
+from app.services.itr_archive import ItrArchive
 
 # The form selector emits "ITR2"; the builder registry keys on the printed name.
 _FORM_LABELS = {"ITR2": "ITR-2", "ITR1": "ITR-1"}
@@ -30,9 +31,10 @@ class GenerateResult:
 
 
 class ItrJsonService:
-    def __init__(self, uow_factory: IUnitOfWorkFactory, itr_service):
+    def __init__(self, uow_factory: IUnitOfWorkFactory, itr_service, archive: ItrArchive | None = None):
         self._uow_factory = uow_factory
         self._itr = itr_service
+        self._archive = archive or ItrArchive(None)
 
     # ── building ──────────────────────────────────────────────────────────────
 
@@ -101,6 +103,7 @@ class ItrJsonService:
             uow.itr_returns.save_output(
                 return_id, json.dumps(doc, indent=2), schema_version=version
             )
+        self._archive.save(self._itr.get_input(return_id).pan.strip().upper(), ay, "generated", form, json.dumps(doc, indent=2))
         # A generated return is the authoritative record of the year's losses:
         # write them back so next year can bring them forward. Idempotent.
         self._itr.write_back_carryforwards(return_id)

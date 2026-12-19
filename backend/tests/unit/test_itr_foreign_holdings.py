@@ -125,6 +125,6 @@ def test_non_residents_do_not_owe_schedule_fa():
 def test_a_row_without_the_company_address_is_flagged():
     row = {"asset": "ACME", "entity": "Acme Inc", "peak": 2_000.0, "closing": 1_800.0}
     flagged = _draft([HOLDING], foreign={"fa_asset_overrides": [row]})
-    assert any("address" in w for w in flagged.warnings)
+    assert any("Acme Inc" in w and "address" in w for w in flagged.warnings)
     full = {**row, "address": "1 Example St", "zip_code": "19801"}
-    assert _draft([HOLDING], foreign={"fa_asset_overrides": [full]}).warnings == []
+    assert not any("Schedule FA" in w for w in _draft([HOLDING], foreign={"fa_asset_overrides": [full]}).warnings)

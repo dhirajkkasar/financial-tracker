@@ -25,7 +25,7 @@ from app.engine.itr.builders.common import (
     state_code as _state_code_value,
     template,
 )
-from app.engine.itr import deductions, identity, schedule_taxes_paid
+from app.engine.itr import assets_liabilities, deductions, identity, schedule_taxes_paid
 from app.engine.itr.salary import salary_parts
 from app.engine.itr.schema_loader import load_itr_schema
 from app.engine.itr.tax_compute import round_to_ten
@@ -119,6 +119,8 @@ class Itr2Builder(ItrBuilder):
         self._schedule_bfla(body, draft)
         self._schedule_fa(body, draft)
         self._schedule_fsi(body, draft)
+        if draft.needs_assets_liabilities and input_doc.assets_liabilities:
+            body["ScheduleAL"] = assets_liabilities.schedule(input_doc.assets_liabilities)
         self._verification(body, input_doc)
         return doc
 
@@ -215,9 +217,10 @@ class Itr2Builder(ItrBuilder):
                 row["TANofEmployer"] = f.employer_tan
             row["AddressDetail"] = {
                 **row["AddressDetail"],
-                "AddrDetail": f.employer_address or "NA",
-                "CityOrTownOrDistrict": "NA",
-                "StateCode": "99",
+                "AddrDetail": (f.employer_address or "NA")[:200],
+                "CityOrTownOrDistrict": (f.employer_city or "NA")[:50],
+                "StateCode": f.employer_state_code.zfill(2) if f.employer_state_code else "99",
+                **({"PinCode": f.employer_pin} if f.employer_pin else {}),
             }
             row["Salarys"] = {
                 **row["Salarys"],
@@ -231,6 +234,16 @@ class Itr2Builder(ItrBuilder):
                 "IncomeNotified89A": 0,
                 "IncomeNotifiedOther89A": 0,
             }
+            # Form 16 states only the totals, so each is described by the section it comes from.
+            for cell, nature, text in (
+                ("Salary", "NatureOfSalary", "Salary as per section 17(1)"),
+                ("ValueOfPerquisites", "NatureOfPerquisites", "Perquisites as per Form 12BA"),
+                ("ProfitsinLieuOfSalary", "NatureOfProfitInLieuOfSalary", "Profits in lieu as per Form 12BA"),
+            ):
+                if amount := row["Salarys"][cell]:
+                    row["Salarys"][nature] = {
+                        "OthersIncDtls": [{"NatureDesc": "OTH", "OthNatOfInc": text, "OthAmount": amount}]
+                    }
             rows.append(row)
 
         pay = salary_parts(inp, (draft.tax or {}).get("regime", "new"))
@@ -275,6 +288,8 @@ class Itr2Builder(ItrBuilder):
         other["IntrstFrmOthers"] = _r(oi.other_interest)
         other["InterestGross"] = _r(total_interest)
         other["DividendGross"] = _r(dividends)
+        if draft.dividend_periods:
+            os_sched["DividendIncUs115BBDA"] = {"DateRange": dict(draft.dividend_periods)}
 
         balance = _r(total_interest + dividends)
         other["BalanceNoRaceHorse"] = balance

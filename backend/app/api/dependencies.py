@@ -84,6 +84,7 @@ from app.services.price_service import PriceService
 from app.services.snapshot_service import SnapshotService
 from app.services.tax_service import TaxService
 from app.services.corp_actions_service import CorpActionsService
+from app.services.itr_archive import ItrArchive
 from app.services.itr_service import ItrService
 from app.engine.tax_engine import TaxRuleResolver
 from app.services.tax.strategies.base import register_tax_strategy_instance
@@ -183,11 +184,17 @@ def get_corp_actions_service(db: Session = Depends(get_db)) -> CorpActionsServic
     return CorpActionsService(db)
 
 
+def _itr_archive() -> ItrArchive:
+    """Where generated and filed JSONs are also kept as files; off unless configured."""
+    return ItrArchive(os.getenv("ITR_ARCHIVE_DIR") or None)
+
+
 def get_itr_service(db: Session = Depends(get_db)) -> ItrService:
     return ItrService(
         uow_factory=lambda: UnitOfWork(db),
         tax_service=TaxService(uow_factory=lambda: UnitOfWork(db), resolver=_tax_resolver),
         market_data=ForeignMarketData(),
+        archive=_itr_archive(),
     )
 
 
@@ -196,4 +203,4 @@ def get_itr_json_service(
 ) -> "ItrJsonService":
     from app.services.itr_json_service import ItrJsonService
 
-    return ItrJsonService(uow_factory=lambda: UnitOfWork(db), itr_service=svc)
+    return ItrJsonService(uow_factory=lambda: UnitOfWork(db), itr_service=svc, archive=_itr_archive())

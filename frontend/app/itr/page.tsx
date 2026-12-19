@@ -5,7 +5,8 @@ import { maskPan } from '@/lib/formatters'
 import { usePrivateMoney } from '@/hooks/usePrivateMoney'
 import { useMembers } from '@/context/MemberContext'
 import {
-  BankAccountInput, ChallanInput, ForeignAssetOverride, ItrAddressInput, ItrDraft, ItrInput, ItrReturnDetail, ItrReturnSummary,
+  AssetsLiabilitiesInput, BankAccountInput, ChallanInput, DeductionsInput, ForeignAssetOverride, HealthInsuranceInput,
+  ItrAddressInput, ItrDraft, ItrInput, ItrReadiness, ItrReturnDetail, PaymentInput, PropertyInput, ItrReturnSummary,
   ItrValidation, TcsCreditInput, TdsCreditInput,
 } from '@/types'
 import { Skeleton } from '@/components/ui/Skeleton'
@@ -191,6 +192,21 @@ const STATES = [
   'Telangana', 'Ladakh',
 ]
 
+const STATE_OPTIONS: [string, string][] = [
+  ['', 'Select'], ...STATES.map((s, i): [string, string] => [String(i + 1).padStart(2, '0'), s]),
+]
+
+function StateField({ value, onChange }: { value?: string; onChange: (v: string) => void }) {
+  return (
+    <div>
+      <label className={label}>State</label>
+      <select className={input} value={value ?? ''} onChange={(e) => onChange(e.target.value)}>
+        {STATE_OPTIONS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+      </select>
+    </div>
+  )
+}
+
 function TaxpayerEditor({ form, onChange }: { form: ItrInput; onChange: (form: ItrInput) => void }) {
   const isHuf = form.pan?.[3]?.toUpperCase() === 'H'
   const address = form.address ?? {}
@@ -230,13 +246,7 @@ function TaxpayerEditor({ form, onChange }: { form: ItrInput; onChange: (form: I
         <Field label="Road" type="text" value={address.road} onChange={(v) => setAddress({ road: v })} />
         <Field label="Area" type="text" value={address.line2} onChange={(v) => setAddress({ line2: v })} />
         <Field label="City / district" type="text" value={address.city} onChange={(v) => setAddress({ city: v })} />
-        <div>
-          <label className={label}>State</label>
-          <select className={input} value={address.state_code ?? ''} onChange={(e) => setAddress({ state_code: e.target.value })}>
-            <option value="">Select</option>
-            {STATES.map((s, i) => <option key={s} value={String(i + 1).padStart(2, '0')}>{s}</option>)}
-          </select>
-        </div>
+        <StateField value={address.state_code} onChange={(v) => setAddress({ state_code: v })} />
         <Field label="PIN code" value={address.pin ?? ''} onChange={(v) => setAddress({ pin: v ? num(v) : null })} />
         <Field label="Mobile" type="text" value={address.mobile ?? ''} onChange={(v) => setAddress({ mobile: v })} />
         <Field label="Email" type="email" value={address.email ?? ''} onChange={(v) => setAddress({ email: v })} />
@@ -275,6 +285,153 @@ const CHALLAN_COLUMNS: Column<ChallanInput>[] = [
   { key: 'amount', text: 'Amount' },
 ]
 
+// ── Deductions (Chapter VI-A) ─────────────────────────────────────────────────
+
+const PAYMENT_COLUMNS: Column<PaymentInput>[] = [
+  { key: 'reference', text: 'Policy, account or receipt no.', type: 'text' },
+  { key: 'amount', text: 'Amount paid' },
+]
+
+// Claims the form takes as one figure. The keys are the official schema's names.
+const OTHER_SECTIONS: [string, string][] = [
+  ['Section80CCD1B', '80CCD(1B): own NPS, extra'],
+  ['Section80CCDEmployer', "80CCD(2): employer's NPS"],
+  ['Section80E', '80E: education loan interest'],
+  ['Section80G', '80G: donations'],
+  ['Section80GG', '80GG: rent without HRA'],
+]
+
+function DeductionsEditor({ value, onChange }: { value: DeductionsInput; onChange: (v: DeductionsInput) => void }) {
+  const health = value.health ?? {}
+  const setHealth = (patch: HealthInsuranceInput) => onChange({ ...value, health: { ...health, ...patch } })
+  return (
+    <>
+      <RowsEditor
+        title="80C payments (old regime)"
+        hint="PPF, life insurance, tax-saving funds, tuition fees, home loan principal. Replaces the Form 16's 80C figure. Limits are applied for you."
+        columns={PAYMENT_COLUMNS} rows={value.section_80c ?? []} blank={{}}
+        addText="Add payment" onChange={(section_80c) => onChange({ ...value, section_80c })}
+      />
+      <div className="mt-6">
+        <h2 className={sectionTitle}>80D health insurance (old regime)</h2>
+        {(['self', 'parents'] as const).map((who) => (
+          <div key={who} className="mb-4 grid grid-cols-2 gap-4 md:grid-cols-4">
+            <Field
+              label={who === 'self' ? 'Premium: you, spouse, children' : 'Premium: parents'}
+              value={health[`${who}_premium`]} onChange={(v) => setHealth({ [`${who}_premium`]: num(v) })}
+            />
+            <Field label="Insurer" type="text" value={health[`${who}_insurer`]} onChange={(v) => setHealth({ [`${who}_insurer`]: v })} />
+            <Field label="Policy number" type="text" value={health[`${who}_policy`]} onChange={(v) => setHealth({ [`${who}_policy`]: v })} />
+            <Field label="Health check-up" value={health[`${who}_checkup`]} onChange={(v) => setHealth({ [`${who}_checkup`]: num(v) })} />
+          </div>
+        ))}
+        <label className="flex items-center gap-2 text-sm text-primary">
+          <input
+            type="checkbox" checked={health.parents_senior ?? false}
+            onChange={(e) => setHealth({ parents_senior: e.target.checked })}
+          />
+          A parent is 60 or older
+        </label>
+      </div>
+      <div className="mt-6">
+        <h2 className={sectionTitle}>Other deductions</h2>
+        <p className="mb-3 text-xs text-secondary">
+          Leave a box empty to use the Form 16&apos;s figure. Only the employer&apos;s NPS counts under the new regime.
+        </p>
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
+          {OTHER_SECTIONS.map(([key, text]) => (
+            <Field
+              key={key} label={text} value={value.other?.[key] || undefined}
+              onChange={(v) => onChange({ ...value, other: { ...value.other, [key]: num(v) } })}
+            />
+          ))}
+        </div>
+      </div>
+    </>
+  )
+}
+
+// ── Schedule AL ───────────────────────────────────────────────────────────────
+
+const PROPERTY_COLUMNS: Column<PropertyInput>[] = [
+  { key: 'description', text: 'Property', type: 'text' },
+  { key: 'line1', text: 'Flat or house', type: 'text' },
+  { key: 'area', text: 'Area', type: 'text' },
+  { key: 'city', text: 'City', type: 'text' },
+  { key: 'state_code', text: 'State', options: STATE_OPTIONS },
+  { key: 'pin', text: 'PIN code' },
+  { key: 'amount', text: 'Cost' },
+]
+
+const MOVABLE: ['deposits' | 'shares' | 'insurance' | 'loans_given' | 'cash' | 'jewellery' | 'art' | 'vehicles' | 'liabilities', string][] = [
+  ['deposits', 'Bank accounts and deposits'],
+  ['shares', 'Shares and funds'],
+  ['insurance', 'Insurance policies'],
+  ['loans_given', 'Loans given'],
+  ['cash', 'Cash in hand'],
+  ['jewellery', 'Jewellery and bullion'],
+  ['art', 'Art and collections'],
+  ['vehicles', 'Vehicles'],
+  ['liabilities', 'Loans owed on these'],
+]
+
+function AssetsEditor({ value, found, fy, onChange }: {
+  value: AssetsLiabilitiesInput
+  found: AssetsLiabilitiesInput
+  fy: string
+  onChange: (v: AssetsLiabilitiesInput) => void
+}) {
+  // Any edit withdraws the confirmation.
+  const set = (patch: AssetsLiabilitiesInput) => onChange({ ...value, confirmed_fy: '', ...patch })
+  const useFound = () => set({
+    ...found,
+    // Keep addresses already typed for the same property.
+    immovable: (found.immovable ?? []).map((p) => ({
+      ...value.immovable?.find((v) => v.description === p.description), ...p,
+    })),
+  })
+  return (
+    <div className="mt-6">
+      <h2 className={sectionTitle}>Assets and liabilities (Schedule AL)</h2>
+      <p className="mb-3 text-xs text-secondary">
+        Needed when total income is above {'₹'}1 crore. Enter what each item cost you, as held on 31 March.
+      </p>
+      <button className={`mb-3 ${buttonGhost}`} onClick={useFound} disabled={found.shares === undefined}>Use portfolio values</button>
+      <p className="mb-4 text-xs text-tertiary">
+        {found.shares === undefined && 'Assemble the draft first to fill these in. '}
+        The portfolio has deposits, shares, funds, gold and property. Add savings balances and anything else yourself;
+        PPF, EPF and NPS are not included.
+      </p>
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+        {MOVABLE.map(([key, text]) => (
+          <Field key={key} label={text} value={value[key]} onChange={(v) => set({ [key]: num(v) })} />
+        ))}
+      </div>
+      <RowsEditor
+        title="Land and buildings" hint="Each property you own, with its address."
+        columns={PROPERTY_COLUMNS} rows={value.immovable ?? []} blank={{}}
+        addText="Add property" onChange={(immovable) => set({ immovable })}
+      />
+      <label className="mt-4 flex items-center gap-2 text-sm text-primary">
+        <input
+          type="checkbox" checked={value.confirmed_fy === fy}
+          onChange={(e) => onChange({ ...value, confirmed_fy: e.target.checked ? fy : '' })}
+        />
+        These are complete for FY {fy}
+      </label>
+    </div>
+  )
+}
+
+// The form's advance-tax periods.
+const DIVIDEND_PERIODS: [string, string][] = [
+  ['Upto15Of6', 'Up to 15 June'],
+  ['Upto15Of9', '16 June to 15 September'],
+  ['Up16Of9To15Of12', '16 September to 15 December'],
+  ['Up16Of12To15Of3', '16 December to 15 March'],
+  ['Up16Of3To31Of3', '16 to 31 March'],
+]
+
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export default function ItrPage() {
@@ -292,6 +449,7 @@ export default function ItrPage() {
   const [statementNotes, setStatementNotes] = useState<string[]>([])
   const [foreignNotes, setForeignNotes] = useState<string[]>([])
   const [importNotes, setImportNotes] = useState<string[]>([])
+  const [readiness, setReadiness] = useState<ItrReadiness | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -326,9 +484,22 @@ export default function ItrPage() {
     void loadExisting(memberId)
   }, [memberId, loadExisting])
 
+  // Refresh the checklist whenever the stored input changes.
+  const openId = record && record.status !== 'filed' ? record.id : null
+  const storedInput = record?.input
+  useEffect(() => {
+    if (openId === null) return
+    let current = true
+    api.itr.readiness(openId)
+      .then((r) => { if (current) setReadiness(r) })
+      .catch(() => { if (current) setReadiness(null) })      // advice only: never in the way
+    return () => { current = false }
+  }, [openId, storedInput])
+
   const openRecord = useCallback(async (id: number) => {
     setLoading(true)
     setError(null)
+    setReadiness(null)
     setDraft(null)
     setValidation(null)
     setWarnings([])
@@ -388,6 +559,7 @@ export default function ItrPage() {
       for (const file of files) {
         const result = await api.itr.uploadTaxStatement(record.id, file)
         setForm(result.input)
+        setRecord({ ...record, input: result.input })
         notes.push(`${file.name}: read`, ...result.warnings)
       }
     } finally {
@@ -401,6 +573,7 @@ export default function ItrPage() {
     if (form) await api.itr.updateInput(record.id, form)
     const result = await api.itr.fillForeignValues(record.id)
     setForm(result.input)
+    setRecord({ ...record, input: result.input })
     setForeignNotes(result.warnings)
   })
 
@@ -442,7 +615,6 @@ export default function ItrPage() {
 
   const selectedMember = members.find((m) => m.id === memberId)
   const salary = form?.salary ?? []
-  const standardDeduction = salary.reduce((s, e) => s + (e.standard_deduction ?? 0), 0)
   const totalTax = Number(draft?.tax?.total_tax_inr ?? 0)
   const comparison = draft?.regime_comparison
 
@@ -550,6 +722,23 @@ export default function ItrPage() {
 
       {record && form && (
         <>
+          {/* ── Checklist ── */}
+          {readiness && (
+            <div className={card} style={cardStyle}>
+              <h2 className={sectionTitle}>{readiness.ready ? 'Nothing is missing' : 'Still missing'}</h2>
+              {readiness.missing.length > 0 && (
+                <ul className="list-disc space-y-1 pl-4">
+                  {readiness.missing.map((m) => <li key={m} className="text-xs text-secondary">{m}</li>)}
+                </ul>
+              )}
+              {readiness.sold.length > 0 && (
+                <p className="mt-3 text-xs text-tertiary">
+                  Sales found this year: {readiness.sold.join(', ')}. If you sold anything else, import that statement.
+                </p>
+              )}
+            </div>
+          )}
+
           {/* ── Form 16 + identity ── */}
           <div className={card} style={cardStyle}>
             <div className="mb-4 flex items-baseline justify-between">
@@ -598,7 +787,7 @@ export default function ItrPage() {
                 />
                 {([
                   ['gross_salary', 'Gross salary'],
-                  ['standard_deduction', 'Standard deduction'],
+                  ['exemptions_10', 'Exempt allowances (section 10)'],
                   ['professional_tax', 'Professional tax'],
                   ['tds', 'TDS deducted'],
                 ] as const).map(([key, text]) => (
@@ -612,6 +801,38 @@ export default function ItrPage() {
                     })}
                   />
                 ))}
+                {(emp.exemptions_10 ?? 0) > 0 && (
+                  <Field
+                    label="Exempt under the new regime too"
+                    value={emp.exemptions_10_new_regime ?? undefined}
+                    onChange={(v) => setForm({
+                      ...form,
+                      salary: salary.map((e2, j) => (
+                        j === i ? { ...e2, exemptions_10_new_regime: v.trim() === '' ? null : num(v) } : e2
+                      )),
+                    })}
+                  />
+                )}
+                {([['employer_address', 'Employer address'], ['employer_city', 'Employer city']] as const).map(([key, text]) => (
+                  <Field
+                    key={key} label={text} type="text" value={emp[key]}
+                    onChange={(v) => setForm({
+                      ...form, salary: salary.map((e2, j) => (j === i ? { ...e2, [key]: v } : e2)),
+                    })}
+                  />
+                ))}
+                <StateField
+                  value={emp.employer_state_code}
+                  onChange={(v) => setForm({
+                    ...form, salary: salary.map((e2, j) => (j === i ? { ...e2, employer_state_code: v } : e2)),
+                  })}
+                />
+                <Field
+                  label="Employer PIN code" value={emp.employer_pin ?? ''}
+                  onChange={(v) => setForm({
+                    ...form, salary: salary.map((e2, j) => (j === i ? { ...e2, employer_pin: v ? num(v) : null } : e2)),
+                  })}
+                />
               </div>
             ))}
           </div>
@@ -674,6 +895,26 @@ export default function ItrPage() {
                 onChange={(v) => setForm({ ...form, foreign: { ...form.foreign, tax_paid_abroad: num(v) } })}
               />
             </div>
+            {(form.other_income?.dividends ?? 0) + (form.foreign?.dividends ?? 0) > 0 && (
+              <div className="mt-6">
+                <h2 className={sectionTitle}>When the dividends were received</h2>
+                <p className="mb-3 text-xs text-secondary">
+                  Leave empty to use your portfolio&apos;s dates. Fill in if the total includes others, such as foreign ones.
+                </p>
+                <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
+                  {DIVIDEND_PERIODS.map(([key, text]) => (
+                    <Field
+                      key={key} label={text} value={form.other_income?.dividend_quarters?.[key] || undefined}
+                      onChange={(v) => setForm({ ...form, other_income: {
+                        ...form.other_income,
+                        dividend_quarters: { ...form.other_income?.dividend_quarters, [key]: num(v) },
+                      } })}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+            <DeductionsEditor value={form.deductions ?? {}} onChange={(deductions) => setForm({ ...form, deductions })} />
             <div className="mt-6">
               <h2 className={sectionTitle}>Tax already paid</h2>
               <label className={label}>
@@ -724,6 +965,12 @@ export default function ItrPage() {
               onFill={onFillForeign}
               onChange={(rows) => setForm({ ...form, foreign: { ...form.foreign, fa_asset_overrides: rows } })}
             />
+            {(draft?.needs_assets_liabilities || form.assets_liabilities) && (
+              <AssetsEditor
+                value={form.assets_liabilities ?? {}} found={draft?.portfolio_assets ?? {}} fy={form.fy_label}
+                onChange={(assets_liabilities) => setForm({ ...form, assets_liabilities })}
+              />
+            )}
             <div className="mt-5 flex items-center gap-3">
               <button className={button} onClick={onSaveInput} disabled={busy !== null}>
                 {busy === 'save' ? 'Saving…' : 'Save input'}
@@ -806,7 +1053,6 @@ export default function ItrPage() {
                   <p className="mt-3 text-[11px] text-tertiary">
                     Choosing {comparison.better === 'old' ? 'the old' : 'the new'} regime saves{' '}
                     {formatINR(comparison.saving_inr)} on these facts.
-                    {standardDeduction > 0 && ' Deductions are taken from the Form 16; per-section caps are your responsibility.'}
                   </p>
                 </div>
               )}

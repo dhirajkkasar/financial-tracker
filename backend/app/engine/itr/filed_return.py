@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 
+from app.engine.itr import assets_liabilities
 from app.engine.itr.ay import ay_to_fy
 from app.engine.itr.schedule_cfl import _BLOCK_KEYS, MAX_CARRY_YEARS
 
@@ -50,9 +51,13 @@ def parse_filed_return(raw: bytes) -> FiledReturn:
         year = int(body[f"Form_{form}"]["AssessmentYear"])
         ay_label = f"{year}-{str(year + 1)[-2:]}"
         warnings: list[str] = []
+        fy_label = ay_to_fy(ay_label)
+        facts = _identity(body, form) | {"employers": _employers(body)}
+        if al := body.get("ScheduleAL"):
+            facts["assets_liabilities"] = assets_liabilities.from_filed(al, fy_label)
         return FiledReturn(
-            form=form, ay_label=ay_label, fy_label=ay_to_fy(ay_label),
-            pan=_personal(body, form)["PAN"], document=doc, identity=_identity(body, form),
+            form=form, ay_label=ay_label, fy_label=fy_label,
+            pan=_personal(body, form)["PAN"], document=doc, identity=facts,
             losses=_losses(body.get("ScheduleCFL") or {}, year, _filed_on(body), warnings),
             warnings=warnings,
         )
@@ -62,6 +67,17 @@ def parse_filed_return(raw: bytes) -> FiledReturn:
 
 def _personal(body: dict, form: str) -> dict:
     return body["PersonalInfo"] if form == "ITR1" else body["PartA_GEN1"]["PersonalInfo"]
+
+
+def _employers(body: dict) -> list[dict]:
+    return [
+        {
+            "tan": s["TANofEmployer"], "address": a.get("AddrDetail", ""),
+            "city": a.get("CityOrTownOrDistrict", ""), "state_code": a.get("StateCode", ""), "pin": a.get("PinCode"),
+        }
+        for s in (body.get("ScheduleS") or {}).get("Salaries") or []
+        if s.get("TANofEmployer") and (a := s.get("AddressDetail"))
+    ]
 
 
 def _filed_on(body: dict) -> str | None:

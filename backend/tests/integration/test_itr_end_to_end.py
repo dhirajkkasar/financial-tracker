@@ -72,7 +72,7 @@ def test_form16_and_portfolio_assemble_to_the_hand_derived_draft(client, db):
     _, draft = _prepare_and_assemble(client, db)
 
     assert draft["form"] == "ITR2"  # STCG 111A / LTCG force ITR-2
-    assert draft["warnings"] == []
+    assert [w for w in draft["warnings"] if "employer's address" not in w] == []      # not in the PDF
 
     assert draft["salary_taxable"] == pytest.approx(golden.TAXABLE_SALARY)
     assert draft["buckets"]["other_interest"] == pytest.approx(golden.OTHER_INTEREST)

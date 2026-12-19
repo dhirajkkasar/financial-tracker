@@ -364,6 +364,11 @@ export interface Form16SummaryInput {
   period_to?: string | null
   gross_salary?: number
   exemptions_10?: number
+  exemptions_10_new_regime?: number | null    // the part still exempt under s.115BAC
+  employer_address?: string
+  employer_city?: string
+  employer_state_code?: string
+  employer_pin?: number | null
   standard_deduction?: number
   professional_tax?: number
   total_taxable_income?: number
@@ -377,6 +382,62 @@ export interface OtherIncomeInput {
   dividends?: number
   interest_on_it_refund?: number
   term_deposit_interest_override?: number | null
+  dividend_quarters?: Record<string, number>
+}
+
+export interface PaymentInput {
+  reference?: string
+  amount?: number
+}
+
+export interface HealthInsuranceInput {
+  self_premium?: number
+  self_insurer?: string
+  self_policy?: string
+  self_checkup?: number
+  parents_premium?: number
+  parents_insurer?: string
+  parents_policy?: string
+  parents_checkup?: number
+  parents_senior?: boolean
+}
+
+export interface DeductionsInput {
+  section_80c?: PaymentInput[]
+  health?: HealthInsuranceInput
+  other?: Record<string, number>      // schema section name -> amount
+}
+
+export interface PropertyInput {
+  description?: string
+  line1?: string
+  area?: string
+  city?: string
+  state_code?: string
+  pin?: number | null
+  amount?: number
+}
+
+/** Schedule AL, at cost on 31 March. */
+export interface AssetsLiabilitiesInput {
+  immovable?: PropertyInput[]
+  deposits?: number
+  shares?: number
+  insurance?: number
+  loans_given?: number
+  cash?: number
+  jewellery?: number
+  art?: number
+  vehicles?: number
+  liabilities?: number
+  confirmed_fy?: string
+}
+
+/** What a return still lacks. Advice only. */
+export interface ItrReadiness {
+  ready: boolean
+  missing: string[]
+  sold: string[]
 }
 
 export interface ItrAddressInput {
@@ -480,6 +541,8 @@ export interface ItrInput {
   tds_credits?: TdsCreditInput[]
   tcs_credits?: TcsCreditInput[]
   challans?: ChallanInput[]
+  deductions?: DeductionsInput
+  assets_liabilities?: AssetsLiabilitiesInput | null
   verification?: Record<string, unknown>
 }
 
@@ -521,6 +584,9 @@ export interface ItrDraft {
   foreign_holdings: ForeignHolding[]
   blockers: string[]         // subset of warnings; generation is refused until resolved
   regime_comparison: ItrRegimeComparison
+  dividend_periods: Record<string, number>
+  portfolio_assets: AssetsLiabilitiesInput
+  needs_assets_liabilities: boolean
   warnings: string[]
 }
 

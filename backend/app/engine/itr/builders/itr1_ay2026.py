@@ -206,9 +206,32 @@ class Itr1Builder(ItrBuilder):
         ti["DeductionUs16"] = pay.standard + pay.professional
         ti["IncomeFromSal"] = income_from_sal
         ti["IncomeOthSrc"] = other_src
+        self._other_sources(ti, draft, inp, other_src)
         ti["GrossTotIncome"] = gross_tot
         ti["GrossTotIncomeIncLTCG112A"] = gross_tot + ltcg_112a
         ti["TotalIncome"] = max(0, gross_tot + ltcg_112a - total_chap_via)
+
+    @staticmethod
+    def _other_sources(ti: dict, draft: ReturnDraft, inp: ReturnInput, total: int) -> None:
+        """Itemise the total; interest the user did not itemise is from deposits."""
+        oi = inp.other_income
+        amounts = {
+            "SAV": rupees(oi.savings_interest), "TAX": rupees(oi.interest_on_it_refund),
+            "OTH": rupees(oi.other_interest), "DIV": rupees((draft.buckets or {}).get("dividends", 0.0)),
+        }
+        amounts["IFD"] = max(0, total - sum(amounts.values()))
+        rows = []
+        for nature, amount in amounts.items():
+            if not amount:
+                continue
+            row = {"OthSrcNatureDesc": nature, "OthSrcOthAmount": amount}
+            if nature == "OTH":
+                row["OthSrcOthNatOfInc"] = "Other interest"
+            if nature == "DIV" and draft.dividend_periods:
+                row["DividendInc"] = {"DateRange": dict(draft.dividend_periods)}
+            rows.append(row)
+        if rows:
+            ti["OthersInc"] = {"OthersIncDtlsOthSrc": rows}
 
     def _chapter_via(self, ti: dict, draft: ReturnDraft, inp: ReturnInput) -> int:
         """Fill both Chapter VI-A blocks; return the deduction the form reports."""

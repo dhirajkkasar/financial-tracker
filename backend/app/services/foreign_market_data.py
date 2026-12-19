@@ -20,6 +20,18 @@ SBI_USD_RATES_URL = (
 )
 
 
+# The price source has no address for funds. The fund house's own:
+_VANGUARD = ("100 Vanguard Boulevard, Malvern, PA", "19355")
+_ISHARES = ("400 Howard Street, San Francisco, CA", "94105")
+_INVESCO = ("3500 Lacey Road, Downers Grove, IL", "60515")
+_STATE_STREET = ("One Congress Street, Boston, MA", "02114")
+FUND_ADDRESSES = (
+    dict.fromkeys(("VOO", "VTI", "VT", "VXUS", "VUG", "VTV", "VGT", "VYM", "VIG", "VEA", "VWO", "BND"), _VANGUARD)
+    | dict.fromkeys(("IVV", "IJH", "IJR", "IWM", "IEFA", "AGG", "SOXX"), _ISHARES)
+    | dict.fromkeys(("QQQ", "QQQM"), _INVESCO) | dict.fromkeys(("SPY", "SPYM", "XLK"), _STATE_STREET)
+)
+
+
 class IForeignMarketData(Protocol):
     def history(self, symbol: str, start: date) -> MarketHistory: ...
     def usd_rates(self) -> dict[date, float]: ...
@@ -47,10 +59,11 @@ class ForeignMarketData:
             info = ticker.info or {}
         except Exception:     # the address is a convenience; the values do not need it
             info = {}
-        address = ", ".join(str(info[k]) for k in ("address1", "city", "state") if info.get(k))
+        address, zip_code = FUND_ADDRESSES.get(symbol.upper(), ("", ""))
+        address = address or ", ".join(str(info[k]) for k in ("address1", "city", "state") if info.get(k))
         return MarketHistory(
             closes=column("Close"), dividends=column("Dividends"), splits=list(column("Stock Splits")),
-            name=info.get("longName") or "", address=address, zip_code=str(info.get("zip") or ""),
+            name=info.get("longName") or "", address=address, zip_code=zip_code or str(info.get("zip") or ""),
             is_fund=info.get("quoteType") == "ETF",
         )
 

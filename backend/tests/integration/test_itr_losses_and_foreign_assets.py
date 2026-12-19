@@ -16,6 +16,7 @@ def _asset(db, m, kind, txns):
         db.add(Transaction(txn_id=f"{a.id}-{i}", asset_id=a.id, type=type_,
                            date=date.fromisoformat(day), units=units, amount_inr=int(rupees * 100)))
     db.flush()
+    return a
 
 
 def _loss(db, m, fy, kind, amount, expires):

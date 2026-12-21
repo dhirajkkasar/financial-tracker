@@ -1,6 +1,6 @@
-from datetime import date
+from datetime import date, datetime
 from typing import List, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 class ParsedTransactionPreview(BaseModel):
@@ -31,3 +31,22 @@ class ImportCommitResponse(BaseModel):
     skipped: int
     errors: List[str] = []
     pruned: int = 0
+    batch_id: Optional[int] = None
+
+
+class ImportBatchResponse(BaseModel):
+    """One past import. `changes` counts stored rows it touched; 0 means nothing to undo."""
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    source: str
+    filename: Optional[str] = None
+    member_id: Optional[int] = None
+    period_start: Optional[date] = None
+    period_end: Optional[date] = None
+    inserted: int
+    skipped: int
+    pruned: int
+    changes: int
+    created_at: datetime
+    undone_at: Optional[datetime] = None

@@ -8,12 +8,16 @@ Snapshot sources (e.g. fidelity_open holdings): commit replaces stale snapshot
 rows — previously imported rows for the ticker that are absent from the new
 file are pruned, so a shrunken remainder updates instead of duplicating.
 
+Each commit is recorded as an import batch with every row it changed, in the same database
+transaction, so it can be undone (batch_service.py).
+
 Adding new post-processing: create an IPostProcessor subclass, register it in
 api/dependencies.py. No changes to this file.
 """
 from __future__ import annotations
 
 import logging
+from contextlib import nullcontext
 from typing import Optional
 
 from app.importers.base import ImportResult, ParsedTransaction
@@ -93,6 +97,7 @@ class ImportOrchestrator:
         post_processors: list,
         event_bus: IEventBus,
         pre_commit_processors: list | None = None,  # optional for backwards compat
+        record_batches: bool = False,
     ):
         self._uow_factory = uow_factory
         self._pipeline = pipeline
@@ -104,6 +109,7 @@ class ImportOrchestrator:
             p.source: p for p in (pre_commit_processors or [])
         }
         self._bus = event_bus
+        self._record_batches = record_batches
 
     # ------------------------------------------------------------------
     # preview
@@ -119,6 +125,7 @@ class ImportOrchestrator:
     ) -> ImportPreviewResponse:
         result = self._pipeline.run(source, fmt, file_bytes, **importer_kwargs)
         result.member_id = member_id  # attach for commit phase
+        result.filename = importer_kwargs.get("filename") or None
         logger.info("ImportOrchestrator.preview: result.transactions=%d, duplicate_count=%s", len(result.transactions), getattr(result, 'duplicate_count', None))
         if result.source == "cas":
             with self._uow_factory() as uow:
@@ -167,7 +174,11 @@ class ImportOrchestrator:
         assets_created: dict[int, Asset] = {}
         member_id = getattr(result, "member_id", None)
 
-        with self._uow_factory() as uow:
+        batch_id = None
+
+        with self._uow_factory() as uow, (
+            uow.import_batches.track() if self._record_batches else nullcontext()
+        ) as tracker:
             # Run pre-commit processor (keyed by result.source) before any DB writes
             pre_processor = self._pre_commit_processors.get(result.source)
             if pre_processor:
@@ -247,6 +258,19 @@ class ImportOrchestrator:
                 if processor:
                     processor.process(asset, result, uow)
 
+            if tracker is not None:
+                batch_id = uow.import_batches.create(
+                    tracker.changes(),
+                    source=result.source,
+                    filename=getattr(result, "filename", None),
+                    member_id=member_id,
+                    period_start=result.period_start,
+                    period_end=result.period_end,
+                    inserted=inserted,
+                    skipped=skipped,
+                    pruned=pruned,
+                ).id
+
         # Publish event for each unique asset_type inserted
         if inserted > 0:
             self._bus.publish(
@@ -258,7 +282,7 @@ class ImportOrchestrator:
             )
 
         self._store.delete(preview_id)
-        return ImportCommitResponse(inserted=inserted, skipped=skipped, errors=errors, pruned=pruned)
+        return ImportCommitResponse(inserted=inserted, skipped=skipped, errors=errors, pruned=pruned, batch_id=batch_id)
 
     # ------------------------------------------------------------------
     # fidelity_open snapshot helpers

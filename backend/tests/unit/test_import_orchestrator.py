@@ -148,6 +148,9 @@ def test_ppf_post_processor_creates_valuation_for_asset():
         def __init__(self):
             self.created = []
 
+        def list_by_asset(self, asset_id):
+            return []
+
         def create(self, **kwargs):
             self.created.append(kwargs)
 

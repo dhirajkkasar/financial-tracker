@@ -2,8 +2,10 @@ import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from app.api.dependencies import get_import_orchestrator
+from app.api.dependencies import get_import_batch_service, get_import_orchestrator
 from app.middleware.error_handler import ValidationError
+from app.schemas.responses.imports import ImportBatchResponse
+from app.services.imports.batch_service import ImportBatchService
 from app.services.imports.orchestrator import ImportOrchestrator
 
 logger = logging.getLogger(__name__)
@@ -58,3 +60,19 @@ def commit_file_import(
     if response is None:
         raise HTTPException(status_code=404, detail="Preview not found or expired")
     return response
+
+
+@router.get("/batches", response_model=list[ImportBatchResponse])
+def list_import_batches(
+    member_ids: Optional[str] = Query(None, description="Comma-separated member IDs"),
+    service: ImportBatchService = Depends(get_import_batch_service),
+):
+    """Past imports, newest first."""
+    parsed = [int(x.strip()) for x in member_ids.split(",") if x.strip()] if member_ids else None
+    return service.list(parsed)
+
+
+@router.post("/batches/{batch_id}/undo", response_model=ImportBatchResponse)
+def undo_import_batch(batch_id: int, service: ImportBatchService = Depends(get_import_batch_service)):
+    """Restore everything the import changed. 409 if later changes depend on it."""
+    return service.undo(batch_id)

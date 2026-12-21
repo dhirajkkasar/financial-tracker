@@ -17,6 +17,7 @@ from app.importers.pipeline import ImportPipeline
 from app.importers.registry import ImporterRegistry
 from app.repositories.unit_of_work import UnitOfWork, IUnitOfWorkFactory
 from app.services.event_bus import SyncEventBus
+from app.services.imports.batch_service import ImportBatchService
 from app.services.imports.deduplicator import DBDeduplicator
 from app.services.imports.orchestrator import ImportOrchestrator
 from app.services.imports.post_processors.stock import StockPostProcessor
@@ -60,7 +61,12 @@ def get_import_orchestrator(db: Session = Depends(get_db)) -> ImportOrchestrator
         preview_store=_preview_store,
         post_processors=[StockPostProcessor(), MFPostProcessor(), PPFPostProcessor(), EPFPostProcessor()],
         event_bus=_event_bus,
+        record_batches=True,
     )
+
+
+def get_import_batch_service(db: Session = Depends(get_db)) -> ImportBatchService:
+    return ImportBatchService(uow_factory=lambda: UnitOfWork(db))
 
 
 # ---------------------------------------------------------------------------

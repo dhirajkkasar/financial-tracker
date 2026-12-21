@@ -311,7 +311,8 @@ class CorpActionsService:
                 f"Updated {updated} transactions."
             ),
         )
-        self.db.commit()
+        # No commit here: an import calls this midway and must stay all-or-nothing.
+        self.db.flush()
         result["split_applied"] += 1
         logger.info(
             "SPLIT applied: %s isin=%s ex_date=%s ratio=%.1f updated=%d",

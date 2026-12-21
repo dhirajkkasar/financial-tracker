@@ -4,6 +4,7 @@ already in the database (or a provided set of known IDs).
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Protocol
 
 from app.importers.base import ImportResult
@@ -38,16 +39,16 @@ class InMemoryDeduplicator:
         warnings = list(result.warnings)
         if duplicate_count:
             warnings.append(f"{duplicate_count} duplicate transaction(s) skipped")
-        new_result = ImportResult(
-            source=result.source,
+        dates = [t.date for t in result.transactions]
+        return replace(     # keeps every other field, such as the PPF closing balance
+            result,
             transactions=new_txns,
-            snapshots=result.snapshots,
-            errors=result.errors,
             warnings=warnings,
             duplicate_count=duplicate_count,
             all_txn_ids=[t.txn_id for t in result.transactions],
+            period_start=min(dates, default=None),
+            period_end=max(dates, default=None),
         )
-        return new_result
 
 
 class DBDeduplicator:

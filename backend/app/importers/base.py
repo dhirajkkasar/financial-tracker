@@ -79,6 +79,9 @@ class ImportResult:
     # CAS only: (id of a stored row, the same row as parsed now). Commit refreshes these
     # in place instead of inserting a second copy.
     superseded: list[tuple[int, ParsedTransaction]] = field(default_factory=list)
+    # First and last transaction dates in the file, duplicates included.
+    period_start: Optional[date] = None
+    period_end: Optional[date] = None
     closing_valuation_inr: Optional[float] = None
     closing_valuation_date: Optional[date] = None
     closing_valuation_source: Optional[str] = None

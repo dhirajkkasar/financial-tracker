@@ -207,6 +207,15 @@ never double a holding. What makes that hold:
 - **Segregated units** are `BONUS` at zero cost (the main fund keeps the cost); a **reinvested
   dividend** is a `BUY` plus a matching `DIVIDEND`, so it is not counted as new money
 
+### Import Batches and Undo
+Every commit writes an `import_batches` row plus one `import_changes` row per stored row it changed
+(before/after), in the same database transaction. `POST /api/import/batches/{id}/undo` puts them back.
+- `ChangeTracker` (`repositories/row_changes.py`) watches the session's flushes, so writes by
+  post-processors and corporate actions are recorded too. **Bulk `query.update()/delete()` bypass it**,
+  and a new per-asset table must be added to its `_TABLES`
+- **Nothing called during an import may commit**: it would split the import and its record
+- Undo is a 409, changing nothing, if a later import touched the same holdings or a row was edited since
+
 ### US Stock Lot Matching (Fidelity)
 Fidelity lot CSVs carry a per-row `acquisition_date`, enabling specific-lot tax accounting
 instead of FIFO. Two importers in `importers/fidelity_lots_importer.py`:
@@ -415,6 +424,7 @@ services/
                          Calls importer.validate() for post-parse validation
                          Runs post-processors; fires ImportCompletedEvent
                          Snapshot sources (fidelity_open): prunes stale lots after the write loop
+    batch_service.py   → ImportBatchService: list past imports, undo one
     cas_reconciler.py  → matches CAS rows stored under older IDs, so re-imports never double
     deduplicator.py    → InMemoryDeduplicator / DBDeduplicator (pure, injectable)
     preview_store.py   → TTL store for pending previews

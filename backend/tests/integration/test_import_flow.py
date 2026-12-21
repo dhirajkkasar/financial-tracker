@@ -231,14 +231,17 @@ class TestPPFImport:
         assert data["skipped"] == 0
 
     def test_ppf_import_creates_valuation(self, client, db):
+        from app.repositories.unit_of_work import UnitOfWork
         from app.models.asset import Asset, AssetType, AssetClass
         asset = Asset(name="PPF - SBI", identifier="10000000001",
                       asset_type=AssetType.PPF, asset_class=AssetClass.DEBT, currency="INR")
         db.add(asset); db.commit()
         preview = self._post_ppf(client).json()
         commit_resp = client.post(f"/import/commit-file/{preview['preview_id']}")
-        data = commit_resp.json()
-        assert data.get("valuation_created") is True or data.get("inserted") >= 0
+        assert commit_resp.status_code == 200
+        db.expire_all()
+        assert [(v.date, v.value_inr) for v in UnitOfWork(db).valuations.list_by_asset(asset.id)] == [
+            (PARSED_PPF_CSV.closing_valuation_date, round(PARSED_PPF_CSV.closing_valuation_inr * 100))]
 
     def test_ppf_reimport_is_idempotent(self, client, db):
         from app.models.asset import Asset, AssetType, AssetClass

@@ -1,7 +1,9 @@
 from fastapi import APIRouter, Depends
 
 from app.api.dependencies import get_inbox_service
-from app.schemas.inbox import ConnectionTestResponse, InboxMessageHeader, InboxSettingsResponse, InboxSettingsUpdate
+from app.schemas.inbox import (
+    ConnectionTestResponse, IdentifiedMessage, InboxMessageHeader, InboxSettingsResponse, InboxSettingsUpdate,
+)
 from app.services.inbox.inbox_service import InboxService
 
 router = APIRouter(prefix="/inbox", tags=["inbox"])
@@ -27,3 +29,9 @@ def test_inbox_connection(service: InboxService = Depends(get_inbox_service)):
 def list_unprocessed_messages(service: InboxService = Depends(get_inbox_service)):
     """Messages not yet processed. Reading them changes nothing in the mailbox."""
     return service.unprocessed()
+
+
+@router.post("/identify", response_model=list[IdentifiedMessage])
+def identify_messages(service: InboxService = Depends(get_inbox_service)):
+    """Open what is waiting and say what each file is and whose. Saves nothing."""
+    return service.identify()

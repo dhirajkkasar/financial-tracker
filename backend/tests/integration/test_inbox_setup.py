@@ -38,7 +38,7 @@ def message(key, sender="eCAS@provider.example", dkim=("provider.example",)):
 
 def test_nothing_is_set_up_at_first(api):
     assert api.get("/inbox/settings").json() == {
-        "address": None, "app_password_set": False, "cams_password_set": False, "members_with_birth_date": []}
+        "address": None, "app_password_set": False, "cams_password_set": False, "members_with_birth_date": [], "member_addresses": {}}
 
 
 def test_settings_are_kept_in_the_secret_store_and_never_returned_or_logged(api, db, store, caplog):
@@ -48,7 +48,7 @@ def test_settings_are_kept_in_the_secret_store_and_never_returned_or_logged(api,
     r = api.put("/inbox/settings", json={**SETTINGS, "birth_dates": {str(asha_id): "1985-04-12"}})
     assert r.status_code == 200, r.text
     assert r.json() == {"address": "statements@example.com", "app_password_set": True, "cams_password_set": True,
-                        "members_with_birth_date": [asha_id]}
+                        "members_with_birth_date": [asha_id], "member_addresses": {}}
     assert store.values == {"mailbox_address": "statements@example.com", "mailbox_app_password": "abcdefghijklmnop",
                             "cams_password": "Cams#Secret1", f"birth_date:{asha_id}": "1985-04-12"}
     seen = r.text + api.get("/inbox/settings").text + caplog.text

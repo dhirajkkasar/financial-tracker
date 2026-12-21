@@ -1,0 +1,65 @@
+"""Which emails to trust, and the files inside them. Pure functions; email text is never acted on."""
+from __future__ import annotations
+
+import email
+import email.policy
+from dataclasses import dataclass
+from email.utils import getaddresses
+from typing import Collection, Optional
+
+from app.services.inbox.mailbox import MessageHeader
+
+# Providers whose emails are used, by the domain that must have signed them.
+PROVIDER_DOMAINS = ("cdslstatement.com", "proteantech.in", "camsonline.com", "interactivebrokers.com", "paasa.co")
+
+_FILE_TYPES = (".pdf", ".csv")
+_MAX_DEPTH = 3      # an email inside an email inside an email
+
+
+@dataclass(frozen=True)
+class Attachment:
+    filename: str
+    content: bytes
+
+
+def _within(domain: str, parent: str) -> bool:
+    return domain == parent or domain.endswith("." + parent)
+
+
+def distrust_reason(header: MessageHeader, member_addresses: Collection[str]) -> Optional[str]:
+    """Why this email must not be used, or None. The sender's own domain has to have signed it."""
+    sender = header.sender.lower()
+    domain = sender.rpartition("@")[2]
+    if sender in member_addresses:
+        expected = domain
+    else:
+        expected = next((p for p in PROVIDER_DOMAINS if _within(domain, p)), None)
+        if expected is None:
+            return "sender is not on the list"
+    if not any(_within(signed, expected) for signed in header.dkim_domains):
+        return "the sender's signature could not be verified"
+    return None
+
+
+def recipients(raw: bytes) -> list[str]:
+    msg = email.message_from_bytes(raw)
+    return [a.lower() for _, a in getaddresses([str(v) for v in msg.get_all("To") or []])]
+
+
+def attachments(raw: bytes) -> list[Attachment]:
+    """PDF and CSV files in the email, including those in emails attached to it."""
+    return _files(email.message_from_bytes(raw, policy=email.policy.compat32), _MAX_DEPTH)
+
+
+def _files(msg, depth: int) -> list[Attachment]:
+    found = []
+    for part in msg.walk():     # goes into attached emails (message/rfc822) by itself
+        if part.is_multipart():
+            continue
+        name = " ".join((part.get_filename() or "").split())
+        content = part.get_payload(decode=True) or b""
+        if name.lower().endswith(".eml") and depth:
+            found += _files(email.message_from_bytes(content, policy=email.policy.compat32), depth - 1)
+        elif name.lower().endswith(_FILE_TYPES):
+            found.append(Attachment(name, content))
+    return found

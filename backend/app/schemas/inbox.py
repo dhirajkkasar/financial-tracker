@@ -1,8 +1,15 @@
 import re
 from datetime import date, datetime
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, SecretStr, field_validator
+
+
+def _email_address(v: str) -> str:
+    v = v.strip().lower()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", v):
+        raise ValueError("this is not an email address")
+    return v
 
 
 class InboxSettingsUpdate(BaseModel):
@@ -11,16 +18,17 @@ class InboxSettingsUpdate(BaseModel):
     app_password: Optional[SecretStr] = None
     cams_password: Optional[SecretStr] = None
     birth_dates: dict[int, date] = {}       # member ID -> date, for statement passwords
+    member_addresses: dict[int, list[str]] = {}     # replaces the list of each member given
 
     @field_validator("address")
     @classmethod
     def _address(cls, v):
-        if v is None:
-            return v
-        v = v.strip().lower()
-        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", v):
-            raise ValueError("this is not an email address")
-        return v
+        return v if v is None else _email_address(v)
+
+    @field_validator("member_addresses")
+    @classmethod
+    def _member_addresses(cls, v):
+        return {member: list(dict.fromkeys(_email_address(a) for a in group)) for member, group in v.items()}
 
     @field_validator("app_password")
     @classmethod
@@ -45,6 +53,7 @@ class InboxSettingsResponse(BaseModel):
     app_password_set: bool
     cams_password_set: bool
     members_with_birth_date: list[int]
+    member_addresses: dict[int, list[str]]
 
 
 class ConnectionTestResponse(BaseModel):
@@ -61,3 +70,22 @@ class InboxMessageHeader(BaseModel):
     subject: str
     received_at: Optional[datetime] = None
     dkim_domains: list[str]
+
+
+class IdentifiedFile(BaseModel):
+    filename: str
+    kind: Optional[str] = None
+    member_id: Optional[int] = None
+    status: Literal["ready", "waiting", "duplicate"]
+    reason: Optional[str] = None
+
+
+class IdentifiedMessage(BaseModel):
+    """`ignored` emails were not opened, or had nothing to read."""
+    key: str
+    sender: str
+    subject: str
+    received_at: Optional[datetime] = None
+    status: Literal["read", "ignored"]
+    reason: Optional[str] = None
+    files: list[IdentifiedFile] = []

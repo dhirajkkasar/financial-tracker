@@ -6,7 +6,7 @@ import pytest
 from app.models.asset import AssetClass, AssetType
 from app.repositories.unit_of_work import UnitOfWork
 from tests.factories import make_member
-from tests.fd_advices import icici, sbi
+from tests.fd_advices import hdfc, hdfc_branch, icici, sbi
 from tests.inbox_fakes import pdf
 
 
@@ -76,6 +76,26 @@ def test_icici_advice(client, db, member):
     assert fds(db) == [(True, "ICICI", 50000000, 6.5, "QUARTERLY", date(2026, 3, 8), date(2029, 3, 9), 60681200, False, 1)]
 
 
+def test_hdfc_advice(client, db, member):
+    p, _ = load(client, member, "hdfc_fd", hdfc())
+    assert p["warnings"] == []
+    assert fds(db) == [(True, "HDFC", 25000000, 6.55, "QUARTERLY", date(2026, 12, 9), date(2028, 12, 10), 28474600, False, 1)]
+
+
+def test_hdfc_advice_in_the_other_layout(client, db, member):
+    p, _ = load(client, member, "hdfc_fd", hdfc_branch())
+    assert p["warnings"] == []
+    assert fds(db) == [(True, "HDFC", 10000000, 6.45, "QUARTERLY", date(2026, 5, 9), date(2027, 11, 9), 11010200, False, 1)]
+
+
+def test_deposit_with_another_amount_from_the_same_day_is_pointed_out(client, db, member):
+    by_hand(db, member)
+    p, _ = load(client, member, "sbi_fd", sbi(principal="150000.00", maturity="171591.00"))
+    assert p["new_count"] == 1 and any("My FD" in w and "₹100,000" in w for w in p["warnings"])
+    # Once its account number is known, an FD is certainly a different one.
+    assert load(client, member, "sbi_fd", sbi(principal="120000.00", maturity="137273.00", account="00000012345678903"))[0]["warnings"][1:] == []
+
+
 def test_matured_deposit_is_stored_as_closed(client, db, member):
     load(client, member, "sbi_fd", sbi(start="10/01/2023", end="08/01/2025"))
     [fd] = fds(db)
@@ -137,6 +157,9 @@ def test_maturity_amount_far_from_the_rate_is_a_warning(client, member):
 @pytest.mark.parametrize("source, content, hint", [
     ("sbi_fd", sbi(special=False), "pays out interest"),
     ("icici_fd", icici(plan="Quarterly Payout"), "pays out interest"),
+    ("hdfc_fd", hdfc(kind="MONTHLY INCOME"), "pays out interest"),
+    ("hdfc_fd", hdfc_branch(maturity="100000.00"), "pays out interest"),
+    ("hdfc_fd", pdf("HDFC Bank", "Deposit confirmation"), "layout"),
     ("sbi_fd", pdf("STATE BANK OF INDIA", "e-Special Term Deposit Advice"), "layout"),
     ("icici_fd", pdf("ICICI Bank", "Fixed Deposit Advice"), "layout"),
     ("icici_fd", b"%PDF-1.4 broken", "layout"),

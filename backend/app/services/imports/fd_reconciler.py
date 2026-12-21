@@ -7,14 +7,14 @@ from app.importers.base import ImportResult, ParsedDeposit
 from app.importers.fd_advice_importer import MATURITY_TOLERANCE
 from app.models.asset import AssetType
 
-_BANK_NAMES = {"SBI": ("sbi", "state bank of india"), "ICICI": ("icici",)}
+_BANK_NAMES = {"HDFC": ("hdfc",), "SBI": ("sbi", "state bank of india"), "ICICI": ("icici",)}
 
 
-def _same_deposit(asset, fd, deposit: ParsedDeposit) -> bool:
+def _could_be(asset, fd, deposit: ParsedDeposit) -> bool:
     if asset.identifier and asset.identifier.startswith(f"{deposit.bank}:") and asset.identifier != deposit.identifier:
         return False        # known to be another account
     return (fd.fd_type.value == "FD" and fd.bank.lower().startswith(_BANK_NAMES[deposit.bank])
-            and fd.principal_amount == round(deposit.principal_inr * 100) and fd.start_date == deposit.start_date)
+            and fd.start_date == deposit.start_date)
 
 
 def differences(fd, deposit: ParsedDeposit) -> list[str]:
@@ -39,11 +39,16 @@ def match_stored_deposit(result: ImportResult, uow, member_id: Optional[int]) ->
     matches = []
     for asset in uow.assets.list(asset_type=AssetType.FD, active=None, member_ids=[member_id] if member_id is not None else None):
         fd = uow.fd.get_by_asset_id(asset.id)
-        if fd is not None and _same_deposit(asset, fd, deposit):
+        if fd is not None and _could_be(asset, fd, deposit):
             matches.append((asset, fd))
+    similar = matches
+    matches = [m for m in similar if m[1].principal_amount == round(deposit.principal_inr * 100)]
     exact = [m for m in matches if m[0].identifier == deposit.identifier]
     matches = exact or matches
     if not matches:
+        for asset, fd in similar:
+            result.warnings.append(f"The tracker has “{asset.name}” from the same bank and day, but for ₹{fd.principal_amount / 100:,.0f} "
+                                   f"instead of ₹{deposit.principal_inr:,.0f}. If it is the same FD, correct that one instead of importing this.")
         return
     result.duplicate_count += len(result.transactions)
     result.transactions = []

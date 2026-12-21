@@ -1,4 +1,4 @@
-"""Fixed deposit advices from SBI and ICICI: one PDF, one deposit."""
+"""Fixed deposit advices from HDFC, ICICI and SBI: one PDF, one deposit."""
 from __future__ import annotations
 
 import hashlib
@@ -47,6 +47,8 @@ class _FDAdviceImporter(BaseImporter):
         try:
             with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
                 deposit = self.read("\n".join(page.extract_text() or "" for page in pdf.pages))
+            if deposit and deposit.maturity_inr <= deposit.principal_inr:
+                raise _PaysOutInterest
         except _PaysOutInterest:
             result.errors.append("This deposit pays out interest along the way, which is not supported yet.")
             return result
@@ -116,3 +118,23 @@ class ICICIFDImporter(_FDAdviceImporter):
         account, principal, rate, start, end, maturity = found
         return ParsedDeposit(bank=self.bank, account=account, principal_inr=_amount(principal), rate_pct=float(rate),
                              start_date=_day(start), maturity_date=_day(end), maturity_inr=_amount(maturity))
+
+
+@register_importer
+class HDFCFDImporter(_FDAdviceImporter):
+    source: ClassVar[str] = "hdfc_fd"
+    bank: ClassVar[str] = "HDFC"
+
+    _ROW = re.compile(r"^([\d,]+\.\d\d) (\d\d ?[A-Za-z]{3} ?\d{4}) .*? ([\d.]+) (\d\d ?[A-Za-z]{3} ?\d{4}) ([\d,]+\.\d\d)$", re.M)
+
+    def read(self, text: str) -> Optional[ParsedDeposit]:
+        m = self._ROW.search(text)
+        account = re.search(r"Deposit ?Account(?: ?Number)? (\d+)", text)
+        kind = re.search(r"Deposit Type (.+)", text)        # one of the layouts does not print it
+        if not (m and account):
+            return None
+        if kind and "REINVEST" not in kind[1].upper():
+            raise _PaysOutInterest
+        start, end = (datetime.strptime(m[i].replace(" ", ""), "%d%b%Y").date() for i in (2, 4))
+        return ParsedDeposit(bank=self.bank, account=account[1], principal_inr=_amount(m[1]), rate_pct=float(m[3]),
+                             start_date=start, maturity_date=end, maturity_inr=_amount(m[5]))

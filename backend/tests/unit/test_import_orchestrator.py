@@ -93,6 +93,9 @@ def test_mf_post_processor_persists_relevant_snapshots():
             self.created.append(kwargs)
             return SimpleNamespace(**kwargs)
 
+        def get_latest_by_asset_id(self, asset_id):
+            return None
+
     class FakeUoW:
         def __init__(self):
             self.cas_snapshots = FakeCasSnapshotRepo()

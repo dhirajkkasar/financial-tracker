@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from datetime import date as date_type
 from typing import Optional
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from app.models.transaction import TransactionType
@@ -20,7 +21,7 @@ class TransactionCreate(BaseModel):
 
 class TransactionUpdate(BaseModel):
     type: Optional[TransactionType] = None
-    date: Optional[date] = None
+    date: Optional[date_type] = None  # a field named `date` hides the type in its own class
     units: Optional[float] = None
     price_per_unit: Optional[float] = None
     forex_rate: Optional[float] = None

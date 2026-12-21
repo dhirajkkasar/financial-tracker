@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from datetime import date as date_type
 from typing import Optional
 from pydantic import BaseModel, ConfigDict
 
@@ -11,7 +12,7 @@ class ValuationCreate(BaseModel):
 
 
 class ValuationUpdate(BaseModel):
-    date: Optional[date] = None
+    date: Optional[date_type] = None  # a field named `date` hides the type in its own class
     value_inr: Optional[float] = None
     source: Optional[str] = None
     notes: Optional[str] = None

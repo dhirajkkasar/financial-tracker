@@ -21,6 +21,7 @@ from app.importers.pipeline import ImportPipeline
 from app.engine.mf_classifier import classify_mf
 from app.engine.mf_scheme_lookup import lookup_by_isin
 from app.models.asset import Asset, AssetType, AssetClass
+from app.models.transaction import TransactionType
 from app.repositories.unit_of_work import UnitOfWork
 from app.schemas.responses.imports import (
     ImportPreviewResponse,
@@ -28,6 +29,9 @@ from app.schemas.responses.imports import (
     ParsedTransactionPreview,
 )
 from app.services.event_bus import ImportCompletedEvent, IEventBus
+from app.services.imports.cas_reconciler import (
+    keep_members_rows, match_stored_rows, split_events, unit_factor,
+)
 from app.services.imports.post_processors.base import IPostProcessor
 from app.services.imports.preview_store import PreviewStore
 
@@ -46,6 +50,38 @@ ASSET_CLASS_MAP: dict[str, AssetClass] = {
     "PPF": AssetClass.DEBT,
     "EPF": AssetClass.DEBT,
 }
+
+
+def _scaled(value: Optional[float], factor: float) -> Optional[float]:
+    return value if value is None or factor == 1.0 else round(value * factor, 6)
+
+
+class _FaceValueChanges:
+    """Keeps stored units in today's units when a statement brings a face-value change.
+
+    Units printed before a change are in old units. Rows from the statement are scaled as
+    they are written; rows already stored are scaled once, when the change first arrives.
+    """
+
+    def __init__(self, uow, result: ImportResult):
+        self._uow = uow
+        self._from_file: dict[str, list] = {}
+        for t in [*result.transactions, *(p for _, p in result.superseded)]:
+            self._from_file.setdefault(t.isin, []).append(t)
+        self._events: dict[int, set] = {}
+
+    def factor_for(self, asset: Asset, parsed: ParsedTransaction) -> float:
+        if asset.id not in self._events:
+            stored_rows = self._uow.transactions.list_by_asset(asset.id)
+            stored = split_events(stored_rows)
+            incoming = split_events(self._from_file.get(parsed.isin, [])) - stored
+            for row in stored_rows:
+                factor = unit_factor(row.date, incoming)
+                if row.units and factor != 1.0:
+                    row.units = _scaled(row.units, factor)
+                    row.price_per_unit = _scaled(row.price_per_unit, 1 / factor)
+            self._events[asset.id] = stored | incoming
+        return unit_factor(parsed.date, self._events[asset.id])
 
 
 class ImportOrchestrator:
@@ -84,6 +120,11 @@ class ImportOrchestrator:
         result = self._pipeline.run(source, fmt, file_bytes, **importer_kwargs)
         result.member_id = member_id  # attach for commit phase
         logger.info("ImportOrchestrator.preview: result.transactions=%d, duplicate_count=%s", len(result.transactions), getattr(result, 'duplicate_count', None))
+        if result.source == "cas":
+            with self._uow_factory() as uow:
+                member = uow.members.get_by_id(member_id) if member_id is not None else None
+                keep_members_rows(result, member.pan if member else None)
+                match_stored_rows(result, uow, member_id)
         if result.source == "fidelity_open":
             self._warn_stale_open_lots(result, member_id, importer_kwargs)
         preview_id = self._store.put(result)
@@ -132,6 +173,14 @@ class ImportOrchestrator:
             if pre_processor:
                 result = pre_processor.process(result, uow)
 
+            factors = _FaceValueChanges(uow, result) if result.source == "cas" else None
+
+            for row_id, parsed_txn in result.superseded:
+                asset = self._find_or_create_asset(parsed_txn, uow, member_id=member_id)
+                assets_created[asset.id] = asset
+                self._refresh_stored_row(uow.transactions.get_by_id(row_id), asset, parsed_txn,
+                                         factors.factor_for(asset, parsed_txn))
+
             for parsed_txn in result.transactions:
                 try:
                     # Find or create the asset
@@ -145,17 +194,19 @@ class ImportOrchestrator:
                         skipped += 1
                         continue
 
+                    factor = factors.factor_for(asset, parsed_txn) if factors else 1.0
+
                     # Persist transaction
                     uow.transactions.create(
                         asset_id=asset.id,
                         txn_id=parsed_txn.txn_id,
                         type=parsed_txn.txn_type,
                         date=parsed_txn.date,
-                        units=parsed_txn.units,
-                        price_per_unit=parsed_txn.price_per_unit,
+                        units=_scaled(parsed_txn.units, factor),
+                        price_per_unit=_scaled(parsed_txn.price_per_unit, 1 / factor),
                         forex_rate=parsed_txn.forex_rate,
-                        amount_inr=int(parsed_txn.amount_inr * 100),  # INR → paise
-                        charges_inr=int(parsed_txn.charges_inr * 100),
+                        amount_inr=round(parsed_txn.amount_inr * 100),  # INR → paise
+                        charges_inr=round(parsed_txn.charges_inr * 100),
                         lot_id=parsed_txn.lot_id,
                         notes=parsed_txn.notes,
                     )
@@ -182,6 +233,13 @@ class ImportOrchestrator:
                 except Exception as exc:
                     logger.warning("Failed to prune stale fidelity_open lots: %s", exc)
                     errors.append(f"prune failed: {exc}")
+
+            # A fund with no new rows still gets its closing balance and status refreshed.
+            if result.source == "cas" and member_id is not None:
+                isins = {snap.isin for snap in result.snapshots}
+                for asset in uow.assets.list(asset_type=AssetType.MF, active=None, member_ids=[member_id]):
+                    if asset.identifier in isins:
+                        assets_created.setdefault(asset.id, asset)
 
             # Run post-processor for each asset type
             for _, asset in assets_created.items():
@@ -250,8 +308,8 @@ class ImportOrchestrator:
         For MF assets the scheme_code and scheme_category are resolved from the
         bundled CSV only when the asset is new or its mfapi_scheme_code is empty.
 
-        Scoped by member_id when available: member assets are searched first,
-        falling back to the global list only if no member match is found.
+        With a member_id only that member's assets are considered: two members can hold
+        the same fund or stock, and one's transactions must not land in the other's.
         """
         if parsed_txn is None:
             return None
@@ -268,6 +326,15 @@ class ImportOrchestrator:
                             self._apply_mf_scheme(a, parsed_txn.asset_identifier)
                         return a
 
+            # A fund keeps its AMFI scheme code when its ISIN or name changes.
+            if parsed_txn.asset_type == "MF" and parsed_txn.mfapi_scheme_code:
+                for a in candidates:
+                    if a.mfapi_scheme_code == parsed_txn.mfapi_scheme_code:
+                        latest = max((t.date for t in uow.transactions.list_by_asset(a.id)), default=None)
+                        if latest is None or parsed_txn.date >= latest:
+                            a.identifier = parsed_txn.asset_identifier
+                        return a
+
             # Match by name
             for a in candidates:
                 if a.name == parsed_txn.asset_name:
@@ -279,12 +346,13 @@ class ImportOrchestrator:
         if effective_member_id is not None:
             member_assets = uow.assets.list(active=None, member_ids=[effective_member_id])
             found = _match(member_assets)
-            if found is not None:
-                return found
-
-        assets = uow.assets.list(active=None)
-        found = _match(assets)
+        else:
+            found = _match(uow.assets.list(active=None))
         if found is not None:
+            # Older imports could not read a wrapped scheme name and stored the ISIN instead.
+            if (parsed_txn.asset_type == "MF" and found.name == found.identifier
+                    and parsed_txn.asset_name != found.identifier):
+                found.name = parsed_txn.asset_name
             return found
 
         # Create new asset
@@ -309,6 +377,17 @@ class ImportOrchestrator:
             is_active=True,
             member_id=effective_member_id,
         )
+
+    @staticmethod
+    def _refresh_stored_row(row, asset: Asset, parsed: ParsedTransaction, factor: float) -> None:
+        """Bring a row stored by an earlier version in line with how it is read today."""
+        row.txn_id = parsed.txn_id
+        row.asset_id = asset.id
+        row.type = TransactionType(parsed.txn_type)
+        row.units = _scaled(parsed.units, factor)
+        row.price_per_unit = _scaled(parsed.price_per_unit, 1 / factor)
+        row.amount_inr = round(parsed.amount_inr * 100)
+        row.notes = parsed.notes
 
     def _apply_mf_scheme(self, asset: Asset, isin: str | None) -> None:
         """Backfill mfapi_scheme_code and scheme_category on an existing MF asset."""

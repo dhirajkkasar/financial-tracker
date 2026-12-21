@@ -2,6 +2,7 @@ import hashlib
 import io
 import logging
 import re
+from collections import Counter
 from datetime import datetime
 from typing import Optional
 
@@ -15,6 +16,45 @@ from app.engine.mf_classifier import classify_mf
 
 logger = logging.getLogger(__name__)
 
+# IDs from before this prefix hashed the wording too and cannot be recomputed; see
+# services/imports/cas_reconciler.py for how those rows are recognised.
+CAS_ID_PREFIX = "cas_v2_"
+
+# Statement units are printed to 3 decimals.
+_UNIT_TOLERANCE = 0.002
+
+
+def face_value_ratio(description: str) -> Optional[float]:
+    """New units per old unit for a face-value change, e.g. Rs.1000 -> Rs.100 gives 10.
+
+    The statement prints the change as a switch out plus a switch in; only the "in" row
+    carries the ratio, so applying every ratio found never applies one change twice.
+    """
+    if "SWITCH OUT" in description.upper():
+        return None
+    m = re.search(r"FACE VALUE.*?FROM\s+RS\.?\s*([\d,.]+)\s+TO\s+RS\.?\s*([\d,.]+)", description, re.I)
+    if not m:
+        return None
+    old, new = (float(v.replace(",", "").rstrip(".")) for v in m.groups())
+    return old / new if new else None
+
+
+class _Scheme:
+    """One folio + scheme section of the statement, with its running unit balance."""
+
+    def __init__(self, folio: str, pan: Optional[str]):
+        self.folio = folio
+        self.pan = pan
+        self.header: list[str] = []
+        self.isin: Optional[str] = None
+        self.name = ""
+        self.balance: Optional[float] = None    # None until the opening balance is read
+        self.unread = 0                         # breaks in the running balance
+
+    @property
+    def is_segregated(self) -> bool:
+        return "SEGREGATED" in self.name.upper()
+
 
 @register_importer
 class CASImporter(BaseImporter):
@@ -23,12 +63,11 @@ class CASImporter(BaseImporter):
     format = "pdf"
     """Parses CAMS/KFintech Consolidated Account Statement PDFs."""
 
-    FOLIO_PATTERN = re.compile(r"Folio No:\s*([A-Za-z0-9\s/]+)")
-    ISIN_PATTERN = re.compile(r"ISIN:\s*(\w+)")
+    FOLIO_PATTERN = re.compile(r"Folio No:\s*(.+?)\s*(?:PAN:\s*([A-Z]{5}\d{4}[A-Z])?.*)?$")
     DATE_LINE_PATTERN = re.compile(r"^(\d{2}-[A-Za-z]+-\d{4})\s+(.+)")
-    NUMBER_TOKEN = re.compile(r"[\d,]+\.\d+")
-    STAMP_DUTY_PATTERN = re.compile(r"\*\*\*\s*Stamp Duty\s*\*\*\*")
-    SCHEME_PREFIX_PATTERN = re.compile(r"^[A-Z0-9]+[A-Z]-")
+    # Brackets mean "reduces": redemptions, reversals, payouts.
+    NUMBER_TOKEN = re.compile(r"\([\d,]+\.\d+\)|(?<![\w.])[\d,]+\.\d+")
+    SCHEME_PREFIX_PATTERN = re.compile(r"^[A-Z0-9]{2,10}-(?=\S)")
     CLOSING_BALANCE_PATTERN = re.compile(
         r"Closing Unit Balance:\s*([\d,]+\.?\d*)"
         r"\s+NAV on (\d{2}-[A-Za-z]+-\d{4}):\s*INR\s*([\d,]+\.?\d*)"
@@ -42,9 +81,7 @@ class CASImporter(BaseImporter):
     def parse(self, file_bytes: bytes, filename: str = "") -> ImportResult:
         result = ImportResult(source="cas")
         try:
-            text = self._extract_text(file_bytes)
-            lines = text.split("\n")
-            self._parse_lines(lines, result)
+            result = self.parse_text(self._extract_text(file_bytes))
         except ValidationError as e:
             result.errors.append(str(e))
             logger.warning("CAS parse error: %s", e)
@@ -70,183 +107,158 @@ class CASImporter(BaseImporter):
             raise
         return "\n".join(all_text)
 
-    def _parse_lines(self, lines: list[str], result: ImportResult):
-        current_folio: Optional[str] = None
-        current_isin: Optional[str] = None
-        current_scheme_name: Optional[str] = None
-        in_transactions = False
+    def parse_text(self, text: str) -> ImportResult:
+        """Parse statement text (what pdfplumber extracts from the PDF)."""
+        result = ImportResult(source="cas")
+        scheme: Optional[_Scheme] = None
+        seen: Counter = Counter()
 
-        for i, line in enumerate(lines):
-            stripped = line.strip()
-            if not stripped:
+        for line in (raw.strip() for raw in text.split("\n")):
+            if not line:
                 continue
-
-            # Check for folio line
-            folio_match = self.FOLIO_PATTERN.search(stripped)
+            folio_match = self.FOLIO_PATTERN.search(line)
             if folio_match:
-                current_folio = folio_match.group(1).strip()
-                # Reset scheme info for this folio section
-                current_isin = None
-                current_scheme_name = None
-                in_transactions = False
+                scheme = _Scheme(re.sub(r"\s+", "", folio_match.group(1)), folio_match.group(2))
+                continue
+            if scheme is None:
                 continue
 
-            # Check for ISIN — can appear on the scheme name line or a subsequent line
-            isin_match = self.ISIN_PATTERN.search(stripped)
-            if isin_match and current_folio and not in_transactions:
-                current_isin = isin_match.group(1)
-                current_scheme_name = self._extract_scheme_name(stripped, lines, i)
-                in_transactions = False
-                continue
-
-            # Opening balance → start of transaction rows
-            if "Opening Unit Balance:" in stripped:
-                in_transactions = True
-                continue
-
-            # Closing balance → end of transaction section; extract snapshot
-            if "Closing Unit Balance:" in stripped:
-                in_transactions = False
-                snap = self._parse_closing_balance(
-                    stripped, current_isin, current_scheme_name
-                )
-                if snap:
-                    result.snapshots.append(snap)
-                continue
-
-            # No transactions marker
-            if "No transactions during this statement period" in stripped:
-                in_transactions = False
-                continue
-
-            # Skip stamp duty lines
-            if self.STAMP_DUTY_PATTERN.search(stripped):
-                continue
-
-            # Parse transaction row
-            if in_transactions and current_folio and current_isin:
-                txn = self._parse_transaction_line(
-                    stripped, current_folio, current_isin, current_scheme_name
-                )
-                if txn:
+            if "Opening Unit Balance:" in line:
+                self._read_header(scheme)
+                numbers = self._numbers(line)
+                scheme.balance = numbers[0] if numbers else 0.0
+            elif scheme.balance is None:
+                scheme.header.append(line)
+            elif "Closing Unit Balance:" in line:
+                self._close(scheme, line, result)
+                scheme = None
+            elif scheme.isin and "***" not in line:   # *** marks notices, stamp duty, STT
+                for txn in self._parse_row(line, scheme):
+                    txn.txn_id = self._txn_id(scheme.folio, txn, seen)
                     result.transactions.append(txn)
+        return result
 
-    def _extract_scheme_name(self, isin_line: str, all_lines: list[str], line_idx: int) -> str:
-        """Extract clean scheme name from the line containing the ISIN."""
-        # The scheme name is the part before "- ISIN:" or before "ISIN:"
-        # Sometimes ISIN is on the same line as scheme name, sometimes on next line
-        text = isin_line
+    def _read_header(self, scheme: _Scheme) -> None:
+        """Scheme name and ISIN from the lines between the folio and the nominees.
 
-        # If ISIN is on a separate line from the scheme name, look at previous lines
-        # for the scheme name (between Folio/Nominee line and this line)
-        # But typically ISIN is embedded in the scheme line itself.
-
-        # Split at ISIN
-        parts = re.split(r"\s*-?\s*ISIN:", text)
-        name = parts[0] if parts else text
-
-        # Remove registrar info
-        name = re.split(r"\s*Registrar\s*:", name)[0]
-
-        # Remove scheme code prefix (e.g., "HHMCDG-", "K1155D-", "B92-")
-        name = self.SCHEME_PREFIX_PATTERN.sub("", name)
-
-        # Remove (Non-Demat) / (Demat) markers
-        name = re.sub(r"\s*\((?:Non-)?Demat\)", "", name)
-
-        # Remove trailing " -" or leading/trailing whitespace
-        name = name.strip().rstrip("-").strip()
-
-        return name
-
-    def _parse_transaction_line(
-        self, line: str, folio: str, isin: str, scheme_name: Optional[str]
-    ) -> Optional[ParsedTransaction]:
-        """Parse a transaction line like:
-        27-Jan-2026 SIP Purchase-BSE - Instalment No - 1/12 Online 999.95 50.000 19.999 100.000
+        The column break puts "Registrar : CAMS" in the middle of a wrapped line, so the
+        block is joined and the registrar removed before anything is matched.
         """
+        lines = []
+        for line in scheme.header:
+            if line.startswith("Nominee"):
+                break
+            lines.append(line)
+        if len(lines) > 1 and "ISIN:" not in lines[0]:
+            lines = lines[1:]                          # holder name
+        block = re.sub(r"\s*Registrar\s*:\s*(CAMS\b)?|\bKFINTECH\b", " ", " ".join(lines))
+        m = re.search(r"ISIN:\s*(I\s*N\s*F\s*(?:[A-Z0-9]\s*){9})", block)
+        scheme.isin = re.sub(r"\s", "", m.group(1)) if m else None
+        name = re.split(r"\s*-?\s*ISIN:", block)[0].strip()
+        name = self.SCHEME_PREFIX_PATTERN.sub("", name)
+        name = re.sub(r"\s*\(\s*(?:Non\s*-?\s*)?Demat\s*\)", "", name)
+        scheme.name = re.sub(r"\s+", " ", name).strip().rstrip("-").strip() or scheme.isin or ""
+
+    def _close(self, scheme: _Scheme, line: str, result: ImportResult) -> None:
+        snap = self._parse_closing_balance(line, scheme.isin, scheme.name)
+        if snap:
+            snap.holder_pan = scheme.pan
+            result.snapshots.append(snap)
+            if abs((scheme.balance or 0.0) - snap.closing_units) > _UNIT_TOLERANCE:
+                scheme.unread += 1
+        if scheme.unread:
+            result.warnings.append(
+                f"{scheme.name} (folio {scheme.folio}): {scheme.unread} row(s) could not be read, so its "
+                "transactions do not add up to the closing balance. Its returns may be wrong.")
+
+    @classmethod
+    def _numbers(cls, text: str) -> list[float]:
+        return [cls._number(m.group()) for m in cls.NUMBER_TOKEN.finditer(text)]
+
+    @staticmethod
+    def _number(token: str) -> float:
+        value = float(token.strip("()").replace(",", ""))
+        return -value if token.startswith("(") else value
+
+    def _parse_row(self, line: str, scheme: _Scheme) -> list[ParsedTransaction]:
+        """Read "date description [amount units price] balance" and check it against the running balance."""
         date_match = self.DATE_LINE_PATTERN.match(line)
-        if not date_match:
-            return None
-
-        try:
-            txn_date = self._parse_cas_date(date_match.group(1))
-        except ValueError:
-            return None
+        txn_date = self._parse_cas_date(date_match.group(1)) if date_match else None
         if txn_date is None:
-            return None
-
-        remainder = date_match.group(2)
-
-        # Find all numeric tokens in the remainder
-        numbers = list(self.NUMBER_TOKEN.finditer(remainder))
-        if len(numbers) < 4:
-            return None
-
-        # Last 4 numbers are: amount, units, price, balance
-        last_four = numbers[-4:]
-        amount_str = last_four[0].group().replace(",", "")
-        units_str = last_four[1].group().replace(",", "")
-        price_str = last_four[2].group().replace(",", "")
-        # balance not stored but used for verification if needed
-
-        amount = float(amount_str)
-        units = float(units_str)
-        price = float(price_str)
-
-        # Description is everything before the first of the last 4 numbers
-        desc_end = last_four[0].start()
-        description = remainder[:desc_end].strip()
-
-        # Map transaction type from description
-        txn_type = self._map_transaction_type(description)
-
-        # Sign convention: outflows negative, inflows positive.
-        # SPLIT is a non-cash marker (cf. corp_actions_service): store amount 0,
-        # units/price None so lot/XIRR engines ignore it.
-        if txn_type == "SPLIT":
-            amount_inr = 0
-            units = None
-            price = None
-        elif txn_type in ("BUY", "SIP", "SWITCH_IN"):
-            amount_inr = -amount
-        elif txn_type in ("REDEMPTION", "DIVIDEND", "SWITCH_OUT"):
-            amount_inr = amount
+            return []
+        rest = date_match.group(2)
+        tokens = list(self.NUMBER_TOKEN.finditer(rest))
+        values = [self._number(t.group()) for t in tokens]
+        price: Optional[float] = None
+        if len(values) >= 4:
+            amount, units, price, balance = values[-4:]
+            description = rest[:tokens[-4].start()].strip()
+        elif len(values) == 2:
+            description = rest[:tokens[0].start()].strip()
+            balance = values[1]
+            if "CREATION OF UNITS" in description.upper():
+                amount, units = 0.0, values[0]
+            else:                                   # cash paid out, no units redeemed
+                amount, units = values[0], 0.0
         else:
-            amount_inr = -amount  # default outflow
+            if values:
+                scheme.unread += 1
+            return []
 
-        # Stable txn_id via SHA-256 (includes description to avoid split-SIP collisions
-        # where the same folio/ISIN/date/amount/units repeat with different instalment text)
-        amount_paise = round(amount * 100)
-        hash_input = f"{folio}|{isin}|{txn_date}|{amount_paise}|{units}|{txn_type}|{description}"
-        txn_hash = hashlib.sha256(hash_input.encode()).hexdigest()
-        txn_id = f"cas_{txn_hash}"
+        txn_type = self._map_transaction_type(description, units, amount)
+        if txn_type != "SPLIT" and abs((scheme.balance or 0.0) + units - balance) > _UNIT_TOLERANCE:
+            scheme.unread += 1
+        scheme.balance = balance
+        return self._build(scheme, txn_date, txn_type, description, amount, units, price)
 
-        mfapi_scheme_code = None
-        scheme_category = None
-        asset_class = None
-        lookup = lookup_by_isin(isin)
-        if lookup:
-            mfapi_scheme_code, scheme_category = lookup
-            asset_class = classify_mf(scheme_category).value
+    def _build(self, scheme, txn_date, txn_type, description, amount, units, price) -> list[ParsedTransaction]:
+        stated_amount, stated_units = abs(amount), abs(units)
+        split_ratio = None
+        if txn_type == "SPLIT":
+            # Non-cash marker: no units or amount of its own, but earlier units are rescaled.
+            amount_inr, out_units, price = 0, None, None
+            split_ratio = face_value_ratio(description)
+        elif units > 0 and scheme.is_segregated:
+            # Segregated units are split off the main fund, which keeps the whole cost.
+            # Some statements still print a notional purchase amount: not money paid.
+            txn_type, amount_inr, out_units, price = "BONUS", 0.0, stated_units, None
+        else:
+            out_units = stated_units
+            amount_inr = -stated_amount if txn_type in ("BUY", "SIP", "SWITCH_IN") else stated_amount
 
-        return ParsedTransaction(
-            source="cas",
-            asset_name=scheme_name or isin,
-            asset_identifier=isin,
-            isin=isin,
-            asset_type="MF",
-            txn_type=txn_type,
-            date=txn_date,
-            units=units,
-            price_per_unit=price,
-            amount_inr=amount_inr,
-            txn_id=txn_id,
-            notes=description,
-            mfapi_scheme_code=mfapi_scheme_code,
-            scheme_category=scheme_category,
-            asset_class=asset_class,
-        )
+        lookup = lookup_by_isin(scheme.isin)
+        scheme_code, category = lookup if lookup else (None, None)
+
+        def txn(type_, units_, price_, amount_) -> ParsedTransaction:
+            return ParsedTransaction(
+                source="cas", asset_name=scheme.name, asset_identifier=scheme.isin, isin=scheme.isin,
+                asset_type="MF", txn_type=type_, date=txn_date, units=units_, price_per_unit=price_,
+                amount_inr=amount_, notes=description, mfapi_scheme_code=scheme_code,
+                scheme_category=category, asset_class=classify_mf(category).value if lookup else None,
+                split_ratio=split_ratio, stated_amount_inr=stated_amount, stated_units=stated_units,
+                holder_pan=scheme.pan,
+            )
+
+        txns = [txn(txn_type, out_units, price, amount_inr)]
+        if txn_type == "BUY" and self._is_reinvestment(description):
+            # The fund paid the dividend and spent it on units: a purchase at cost (for tax)
+            # matched by a dividend, so no money left the investor's pocket.
+            txns.append(txn("DIVIDEND", None, None, stated_amount))
+        return txns
+
+    @staticmethod
+    def _txn_id(folio: str, txn: ParsedTransaction, seen: Counter) -> str:
+        """Identity of a statement row: folio, date, units and amount.
+
+        Deliberately excludes the description, scheme name and ISIN, which fund houses
+        reword between statements. Genuinely identical rows are told apart by their order.
+        """
+        kind = "dividend" if txn.txn_type == "DIVIDEND" and txn.units is None and txn.stated_units else (
+            "split" if txn.txn_type == "SPLIT" else "")
+        key = f"{folio}|{txn.date}|{round(txn.stated_amount_inr * 100)}|{txn.stated_units:.3f}|{kind}"
+        seen[key] += 1
+        digest = hashlib.sha256(f"{key}|{seen[key]}".encode()).hexdigest()
+        return f"{CAS_ID_PREFIX}{digest}"
 
     def _parse_closing_balance(
         self, line: str, isin: Optional[str], scheme_name: Optional[str]
@@ -303,29 +315,23 @@ class CASImporter(BaseImporter):
             pass
         return None
 
-    def _map_transaction_type(self, description: str) -> str:
-        desc_upper = description.upper()
-        # Face-value change / sub-division (e.g. "Switch Out Face value changed
-        # from Rs.1000.00 to Rs.100.00") is a non-cash split, not an economic
-        # switch — must be SPLIT (excluded from XIRR). Check before SWITCH.
-        if "FACE VALUE" in desc_upper or "SUB-DIVISION" in desc_upper or "SUBDIVISION" in desc_upper:
+    @staticmethod
+    def _is_reinvestment(description: str) -> bool:
+        d = description.upper()
+        return "REINVEST" in d and ("IDCW" in d or "DIVIDEND" in d)
+
+    def _map_transaction_type(self, description: str, units: float, amount: float) -> str:
+        """Direction comes from the printed signs; wording only names the kind."""
+        d = description.upper()
+        # Face-value change is printed as a switch out + in but moves no money.
+        if "FACE VALUE" in d or "SUB-DIVISION" in d or "SUBDIVISION" in d:
             return "SPLIT"
-        # SYSTEMATIC must be checked before generic SIP/"PURCHASE" so that
-        # "PURCHASE SYSTEMATIC" maps to SIP (it contains neither bare "SIP" first).
-        if "PURCHASE SYSTEMATIC" in desc_upper:
-            return "SIP"
-        if "SYSTEMATIC" in desc_upper:
-            return "SIP"
-        if "SIP" in desc_upper:
-            return "SIP"
-        if "REDEMPTION" in desc_upper:
-            return "REDEMPTION"
-        if "SWITCH IN" in desc_upper or "SWITCH-IN" in desc_upper:
+        if units == 0:                              # cash only
+            return "DIVIDEND" if "DIVIDEND" in d or "IDCW" in d else "REDEMPTION"
+        if units < 0 or (amount < 0):
+            return "SWITCH_OUT" if re.search(r"(SWITCH|SHIFT)[\s-]*OUT", d) else "REDEMPTION"
+        if re.search(r"(SWITCH|SHIFT)[\s-]*IN\b", d):
             return "SWITCH_IN"
-        if "SWITCH OUT" in desc_upper or "SWITCH-OUT" in desc_upper:
-            return "SWITCH_OUT"
-        if "DIVIDEND" in desc_upper:
-            return "DIVIDEND"
-        if "PURCHASE" in desc_upper:
-            return "BUY"
+        if "SYSTEMATIC" in d or "SIP" in d:
+            return "SIP"
         return "BUY"

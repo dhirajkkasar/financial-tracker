@@ -208,6 +208,13 @@ never double a holding. What makes that hold:
 - **Segregated units** are `BONUS` at zero cost (the main fund keeps the cost); a **reinvested
   dividend** is a `BUY` plus a matching `DIVIDEND`, so it is not counted as new money
 
+### NPS Import
+Scheme names, codes and plans (POP / DIRECT) all change over time. A holding is identified by **fund manager + scheme
+letter + tier** (`scheme_key()` in `services/imports/nps_reconciler.py`; the `SMxxx` code prefix wins over the name).
+- A move to another plan stays one asset (keeps goals and history) and takes the new name, which finds that plan's NAV
+- Rows stored under an earlier scheme name are matched on date + type + units, so re-imports never double
+- Rows not understood, and schemes whose rows do not reach the printed closing units, are preview warnings
+
 ### Import Batches and Undo
 Every commit writes an `import_batches` row plus one `import_changes` row per stored row it changed
 (before/after), in the same database transaction. `POST /api/import/batches/{id}/undo` puts them back.

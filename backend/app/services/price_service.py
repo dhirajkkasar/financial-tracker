@@ -70,6 +70,7 @@ class PriceService:
             fetched_at=result.fetched_at,
             is_stale=False,
         )
+        self.db.commit()
         logger.info("PriceService: refreshed price for asset %s: ₹%.2f", asset.id, result.price_inr)
         return cache
 

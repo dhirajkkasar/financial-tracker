@@ -217,6 +217,10 @@ for period and PAN. Fund rows follow the CAS rules above, with IDs `cdsl_v1_`.
 - **Demat units are compared, never imported** (`demat_differences()` in `services/inbox/checks.py`; no trade price is printed). A difference
   is a note on the inbox file and does not hold up the funds. Matching is by ISIN, or its first 9 characters after a face-value change
 
+### Corporate Actions
+Bonus, split and dividend rows are recognised by holding + kind + ex-date (`_recorded()`), not by `txn_id`: the ID holds the ISIN
+of the time, and an ISIN can be corrected or change with a split. A split rescales every earlier row, bonus shares included.
+
 ### NPS Import
 Scheme names, codes and plans (POP / DIRECT) all change over time. A holding is identified by **fund manager + scheme
 letter + tier** (`scheme_key()` in `services/imports/nps_reconciler.py`; the `SMxxx` code prefix wins over the name).

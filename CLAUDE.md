@@ -149,7 +149,7 @@ Use native IDs from source systems where available; fall back to SHA-256 hash:
 |---|---|
 | Zerodha tradebook CSV | Native `trade_id` from file |
 | NSDL NPS CSV | Native transaction reference number |
-| CAS PDF (CAMS/KFintech) | Check for reference number in PDF text first; fall back to `SHA256(folio + isin + date + units + type + amount_paise)` |
+| CAS PDF (CAMS/KFintech) | `cas_v2_` + `SHA256(folio + date + amount_paise + units + kind + occurrence)` — **no description, name or ISIN**; fund houses reword those (see CAS Import) |
 | IBKR Flex Trades CSV | Native `ibkr_<TradeID>`; `SHA256(row)[:16]` only when TradeID is absent |
 | Fidelity open lots CSV | `SHA256(prefix + ticker + acq_date + quantity + …)` — **includes quantity** (snapshot-replace; see US Stock Lot Matching) |
 | Fidelity closed lots CSV | `SHA256(prefix + ticker + acq_date + sale_date + quantity)` |
@@ -178,6 +178,11 @@ Hash must be **stable across re-imports** — never include internal DB IDs in t
 - `VEST` → RSU vesting event (treated as `STOCK_US`); perquisite tax noted in `notes` field
 - `TRANSFER` → EPF withdrawal/transfer out (Claim: Against PARA 57(1)); positive amount (inflow)
 
+### SGBs
+Stored as `SGB` so tax applies the bond rules (12-month term, slab-taxed INTEREST, exempt redemption),
+but **reported as `GOLD`**: `_REPORTED_AS` in `portfolio_returns_service.py` folds them into the Gold
+row, page, gainers and snapshots, and the frontend label is "Gold".
+
 ### RSUs
 `RSU` exists in the `AssetType` enum **and has its own returns + tax strategies, but nothing
 creates assets with it** — resolve this contradiction in favour of the writers:
@@ -186,6 +191,21 @@ creates assets with it** — resolve this contradiction in favour of the writers
 - So `RSUStrategy` / `RSUTaxGainsStrategy` are reachable only for a hand-made `RSU` asset.
   Treat `STOCK_US` + `VEST` as the live path and don't assume RSU holdings route through them
 - Perquisite tax at vest (income tax on FMV) lives in the `notes` field only — no tax module for it
+
+### CAS Import (mutual funds)
+Statements overlap, get reworded and rename funds; importing any of them, in any order, must
+never double a holding. What makes that hold:
+- **Signs, not words, decide direction** (`cas_importer.py`): units in brackets are a reduction
+  whatever the description says. Each row is checked against the printed running balance; a
+  fund that does not add up produces a warning in the preview
+- **Rows stored under pre-`cas_v2_` IDs** are matched on date + units + amount
+  (`services/imports/cas_reconciler.py`), and commit rewrites them in place (`ImportResult.superseded`)
+- **Fund identity:** ISIN → AMFI scheme code (survives an ISIN change) → name, and only within the
+  member. Folios of another PAN are left out; a statement wholly of another PAN is a 422
+- **Face-value change** (`SPLIT`): stored units are always in *today's* units; earlier rows are
+  rescaled once, when the change first arrives (`_FaceValueChanges`)
+- **Segregated units** are `BONUS` at zero cost (the main fund keeps the cost); a **reinvested
+  dividend** is a `BUY` plus a matching `DIVIDEND`, so it is not counted as new money
 
 ### US Stock Lot Matching (Fidelity)
 Fidelity lot CSVs carry a per-row `acquisition_date`, enabling specific-lot tax accounting
@@ -235,9 +255,18 @@ VALUATION_BASED = PPF, REAL_ESTATE
 - NPS: MARKET_BASED — units via CONTRIBUTION, NAV auto-fetched from npsnav.in
 - VALUATION_BASED with no Valuation entry: `total_invested` shows; `current_value`/XIRR/P&L are null
 
-**Strategy extra hooks (used by portfolio aggregations):**
-- `get_portfolio_cashflows()` on `ValuationBasedStrategy`: inactive asset → `[]`; active → outflows only (avoids double-counting INTEREST embedded in terminal `current_value`)
-- `get_inactive_realized_gain()` on `ValuationBasedStrategy`: `current_value − invested`; FD/RD override to use `fd_detail.maturity_amount` directly
+**P&L and XIRR — one rule, one source.** All-time P&L = money out + today's value − money in;
+XIRR uses the same cashflows. Both include closed holdings. `PortfolioReturnsService._compute_holdings()`
+feeds `/returns/overview` (cards on every page) and `/returns/breakdown` (home table), so they cannot
+disagree. The frontend shows the API's `current_pnl` / `alltime_pnl` and never recomputes them.
+
+**Strategy hooks behind it:**
+- `get_portfolio_cashflows()`: real money movements. `[]` leaves the asset out of XIRR and makes P&L
+  null: more units sold than bought (missing purchase), or closed with no known closing amount.
+  `ValuationBasedStrategy` drops INTEREST (it is inside the balance) and adds `_closing_cashflow()`
+  when a closed asset has no recorded payout; RD generates its installment schedule
+- `get_alltime_pnl()`: the sum above. An open holding without a price is null, not a loss
+- Manual entry normalises the amount's sign from the type (`transaction_service._signed_paise`)
 - `FDStrategy` and `RDStrategy` override `compute()` directly — XIRR terminal cashflow is contractual maturity amount, not today's accrued value
 - `EPFStrategy.build_cashflows()`: INTEREST txns excluded — they're internal accumulation; base `compute()` appends `current_value` (= invested + interest) as the terminal inflow
 
@@ -250,7 +279,7 @@ AssetReturnsStrategy (ABC, template method)
 │   ├── RSUStrategy              stcg_days=730; override build_cashflows (VEST unit calc)
 │   ├── MFStrategy               stcg_days=365; per-lot override from the FY tax config (see below)
 │   ├── NPSStrategy              stcg_days=365
-│   ├── GoldStrategy             stcg_days=730
+│   ├── GoldStrategy             stcg_days=730 (physical); ETFs 365 from the FY tax config. Subclasses MFStrategy
 │   └── SGBStrategy              stcg_days=365; maturity tax-free check
 └── ValuationBasedStrategy       get_current_value = latest Valuation entry
     ├── PPFStrategy
@@ -280,12 +309,21 @@ AssetReturnsStrategy (ABC, template method)
   - `overrides:` is an **ordered list** — every matching override merges top-to-bottom, so a
     later entry wins on the keys it restates (how date-gated rules like the 2023 debt-MF
     change and the Budget-2026 SGB rule are expressed without branching in code)
-- **API endpoints:** `GET /api/tax/summary?fy=2024-25`, `GET /api/tax/unrealised`, `GET /api/tax/harvest-opportunities`
+- **A fund is taxed by what it holds.** `fund_tax_class()` (`engine/mf_classifier.py`) reads the bundled scheme list, and
+  `TaxRuleResolver` uses it to pick `MF.NON_EQUITY` (overseas, gold, silver), `NON_EQUITY_LISTED` (their ETFs) or `DEBT`
+  over the asset's own class. Allocation still reports overseas equity funds as `EQUITY`. Never list ISINs in the YAML
+- **API endpoints:** `GET /api/tax/summary?fy=2024-25`, `GET /api/tax/unrealised`, `GET /api/tax/harvest-opportunities`, `PUT /api/tax/income`
 - **Slab rate is derived, not configured.** `TaxService` reads the member's
   `member_tax_profile.total_income_inr` for that FY and runs it through the real slab engine
-  (`engine/income_tax.py`) for surcharge, cess and 87A. **No profile → `DEFAULT_TOTAL_INCOME_INR`
+  (`engine/income_tax.py`) for surcharge, cess and 87A. It is entered on `/tax` (`PUT /api/tax/income`);
+  a year without one uses the latest earlier year. **No profile at all → `DEFAULT_TOTAL_INCOME_INR`
   (₹2.5 cr, i.e. the top slab)**, so an unprofiled member's tax reads conservatively high rather
   than zero
+- **Set-off and gains tax live in `engine/capital_gains.py`** (rate buckets → `apply_setoff` → 112A exemption →
+  surcharge/cess), shared by the tax summary, harvesting and the ITR assembler. Never tax gains per asset
+- **Harvesting** (`engine/tax_harvest.py`, `GET /api/tax/harvest-opportunities`): `profit` = long-term equity gains that
+  fit in the unused ₹1.25L; `opportunities` = losses with the tax each would save this year. Indian holdings are sold
+  FIFO (a loss behind older gains is not offered); US lots can be picked; NPS is never offered
 - **Response shape:** `GET /api/tax/summary` returns `entries` grouped by `asset_class` (EQUITY/DEBT/GOLD/REAL_ESTATE), each with `asset_breakdown[]` per asset and `slab_rate_pct` label
 - **Strategy hierarchy** (`services/tax/strategies/`): mirrors returns strategies — `TaxGainsStrategy`
   ABC, `FifoTaxGainsStrategy` base, keyed by `(asset_type, asset_class)` with `"*"` as the class wildcard
@@ -377,6 +415,7 @@ services/
                          Calls importer.validate() for post-parse validation
                          Runs post-processors; fires ImportCompletedEvent
                          Snapshot sources (fidelity_open): prunes stale lots after the write loop
+    cas_reconciler.py  → matches CAS rows stored under older IDs, so re-imports never double
     deduplicator.py    → InMemoryDeduplicator / DBDeduplicator (pure, injectable)
     preview_store.py   → TTL store for pending previews
     post_processors/
@@ -444,8 +483,10 @@ engine/
     schema_loader.py  → locate + cache the bundled official JSON schemas
     schema_validation.py → structural (jsonschema) + semantic tie-out audit
     builders/         → itr1_ay2026.py, itr2_ay2025.py, itr2_ay2026.py (+ common.py skeleton/overlays)
-  mf_classifier.py    → ISchemeClassifier protocol + DefaultSchemeClassifier
-  mf_scheme_lookup.py → lazy-loaded ISIN → (scheme_code, category) lookup from config/mf_scheme_codes/mf_schemes.csv
+  capital_gains.py    → rate buckets, loss set-off, 112A exemption, surcharge/cess (one source for tax, harvesting, ITR)
+  tax_harvest.py      → profit_opportunities() / loss_opportunities(): which lots to sell, FIFO-aware
+  mf_classifier.py    → ISchemeClassifier + DefaultSchemeClassifier (reporting class); fund_tax_class() (tax class)
+  mf_scheme_lookup.py → lazy-loaded ISIN → (scheme_code, category) and scheme-name lookups from config/mf_scheme_codes/mf_schemes.csv
   returns.py          → Pure XIRR/CAGR functions
   fd_engine.py, ppf_epf_engine.py, allocation.py → pure functions, no coupling
 

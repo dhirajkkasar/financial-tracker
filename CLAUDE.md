@@ -216,7 +216,7 @@ letter + tier** (`scheme_key()` in `services/imports/nps_reconciler.py`; the `SM
 - Rows not understood, and schemes whose rows do not reach the printed closing units, are preview warnings
 
 ### FD Advice Import
-SBI and ICICI cumulative advices (`fd_advice_importer.py`, sources `sbi_fd` / `icici_fd`). `fd_reconciler.py` matches a
+HDFC, ICICI and SBI cumulative advices (`fd_advice_importer.py`, sources `hdfc_fd` / `icici_fd` / `sbi_fd`). `fd_reconciler.py` matches a
 stored FD on member + bank + principal + start date, so one entered by hand is not doubled. Where they disagree the bank
 wins: the preview warns, and commit corrects the FD, reopening it if only a wrong maturity date had closed it.
 

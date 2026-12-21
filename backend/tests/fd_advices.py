@@ -22,3 +22,23 @@ def icici(name="M/S. ASHA MIDDLE TESTER HUF", plan="Cumulative Plan", maturity="
         "Principal Amount : ` 5,00,000.00 (Rupees Five Lakhs only) Rate of Interest : 6.5 % p.a.",
         f"Period : 36 Months 1 Days Maturity Amount* : ` {maturity}", "Auto Renewal : No Maturity Date : 09-03-2029",
         "Nominee Name : RAVI", "For T&Cs, visit www.icicibank.com. Sincerely, Team ICICI Bank", password=password)
+
+
+def hdfc(account="50300000000001", principal="2,50,000.00", start="09 Dec 2026", period="24 Month(s)1 Day(s)", rate="6.5500",
+         end="10 Dec 2028", maturity="2,84,746.00", kind="REINVEST. DEPOSIT", pan="ABCDE1234F", password=None):
+    return pdf(
+        "DEPOSIT CONFIRMATION/RENEWAL ADVICE", f"MS. ASHA MIDDLE TESTER Deposit Account {account}", "1, SOME HOUSE",
+        "Cust ID of 1st Applicant 30000001", "Deposit Branch Name TOWN", f"Deposit Type {kind}", "Joint 1 :", "New Deposit", "Joint 2 :",
+        "INITIAL DEPOSIT", f"PAN {pan}", "Deposit Deposit Rate of Interest Maturity Maturity +", "Period of Deposit",
+        "Amount Start Date (% p.a.) Date Amount(in Rs.)", f"{principal} {start} {period} {rate} {end} {maturity}",
+        "Deposit Amount (in word) SOME LAKH ONLY", "Nominee Ravi Tester", "Interest Payment Frequency ON MATURITY",
+        "HDFC Bank computes interest on the fixed deposit", password=password)
+
+
+def hdfc_branch(name="ASHARAVITESTER", maturity="110102.00"):
+    """The bank's other layout, which comes out without spaces."""
+    return pdf(
+        "DEPOSITCONFIRMATION/RENEWALADVICE", "TypeofDeposit Resident", "DepositAccountNumber 50300000000002",
+        f"NameandHoldingpattern {name}", "Currency INDIANRUPEES",
+        "Current*PrincipalAmount DepositStartDate PeriodofDeposit RateofInterest(%p.a.) DepositMaturityDate Current*MaturityAmount",
+        f"100000.00 09may2026 18months0days 6.45 09Nov2027 {maturity}", "Nomination :RAVITESTER")

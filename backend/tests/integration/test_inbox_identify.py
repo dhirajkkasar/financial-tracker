@@ -6,7 +6,7 @@ from sqlalchemy import text
 from app.api.dependencies import get_mailbox, get_secret_store
 from app.main import app
 from tests.factories import make_member
-from tests.fd_advices import icici, sbi
+from tests.fd_advices import hdfc_branch, icici, sbi
 from tests.inbox_fakes import FakeMailbox, FakeSecretStore, mail, pdf
 
 ASHA, RAVI, STRANGER = "ABCDE1234F", "PQRSX6789Z", "ZZZZZ9999Z"
@@ -142,7 +142,6 @@ def test_each_importable_file_is_recognised(api, box, members, name, body, kind)
 
 @pytest.mark.parametrize("lines, kind", [
     (("Paasa", "Account summary"), "paasa"),
-    (("HDFC BANK", "FIXED DEPOSIT ADVICE"), "hdfc_fd"),
 ])
 def test_formats_without_a_parser_wait(api, box, lines, kind):
     box.deliver(mail("asha@home.example", ("a.pdf", pdf(*lines))))
@@ -218,7 +217,7 @@ def test_huf_deposit_is_the_hufs_even_though_it_is_in_the_kartas_name(api, box, 
 
 
 @pytest.mark.parametrize("subject, whose, status", [
-    ("HDFC FD Ravi", 1, "waiting"), ("Fixed Deposit", None, "waiting"), ("FD Asha and Ravi", None, "waiting")])
+    ("HDFC FD Ravi", 1, "ready"), ("Fixed Deposit", None, "waiting"), ("FD Asha and Ravi", None, "waiting")])
 def test_subject_says_whose_a_self_sent_file_is_when_the_file_does_not(api, box, members, subject, whose, status):
     box.deliver(mail(BOX, ("fd.pdf", pdf("HDFC BANK", "FIXED DEPOSIT ADVICE")), to=BOX, signed_by="", subject=subject), sent_from_here=True)
     f = only_file(api)
@@ -228,3 +227,10 @@ def test_subject_says_whose_a_self_sent_file_is_when_the_file_does_not(api, box,
 def test_subject_does_not_override_what_the_file_says(api, box, members):
     box.deliver(mail("asha@home.example", ("fd.pdf", sbi()), subject="SBI FD Asha"))
     assert only_file(api)["member_id"] == members[1]
+
+
+@pytest.mark.parametrize("name, whose", [("ASHARAVITESTER", 0), ("RAVITESTER", 1)])
+def test_members_name_as_middle_name_does_not_confuse_the_holder(api, box, members, name, whose):
+    box.deliver(mail("asha@home.example", ("fd.pdf", hdfc_branch(name))))
+    f = only_file(api)
+    assert (f["kind"], f["member_id"], f["status"]) == ("hdfc_fd", members[whose], "ready")

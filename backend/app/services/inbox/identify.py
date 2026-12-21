@@ -15,7 +15,7 @@ import pypdfium2.raw as pdfium_c
 logger = logging.getLogger(__name__)
 
 # Kinds an importer can read today. The value is the importer's source name.
-IMPORTABLE = {"cas", "epf", "ppf", "nps", "zerodha", "ibkr", "fidelity_open", "fidelity_closed", "sbi_fd", "icici_fd"}
+IMPORTABLE = {"cas", "epf", "ppf", "nps", "zerodha", "ibkr", "fidelity_open", "fidelity_closed", "sbi_fd", "icici_fd", "hdfc_fd"}
 
 
 class CannotRead(Exception):
@@ -126,6 +126,8 @@ def _pdf_kind(text: str) -> Optional[str]:
         return "epf"
     if "paasa" in t or ("weekly snapshot" in t and "direct investing" in t):
         return "paasa"
+    if "depositconfirmation/renewaladvice" in t.replace(" ", ""):       # one layout comes out without spaces
+        return "hdfc_fd"
     if re.search(r"(fixed|term) deposit", t):
         for bank, kind in (("hdfc bank", "hdfc_fd"), ("icici bank", "icici_fd"), ("state bank of india", "sbi_fd")):
             if bank in t:
@@ -134,7 +136,8 @@ def _pdf_kind(text: str) -> Optional[str]:
 
 
 _PAN = r"[A-Z]{5}\d{4}[A-Z]"
-_FD_HOLDER = re.compile(r"^(?:Name Customer Number\n(.+?) \d{6,}|(.+?) Primary Customer ID\b.*)$", re.M)     # SBI, ICICI
+_FD_HOLDER = re.compile(r"^(?:Name Customer Number\n(.+?) \d{6,}|(.+?) Primary Customer ID\b.*|"
+                        r"Name ?and ?Holding ?pattern (.+))$", re.M)      # SBI, ICICI, HDFC
 _HOLDER = re.compile(r"(?:(?:subscriber|holder|customer|depositor|member)(?:'s)?\s+name|member\s+id\s*/\s*name)\W+(.+)", re.I)
 
 
@@ -142,6 +145,17 @@ def _named(text: str, people: list[Person]) -> set[int]:
     if re.search(r"\bHUF\b", text):
         people = [p for p in people if p.pan[3:4].upper() == "H"]       # it is also in the karta's name
     return {p.id for p in people if re.search(rf"\b{re.escape(p.name)}\b", text, re.I)}
+
+
+def _holder(printed: str, people: list[Person]) -> set[int]:
+    """Whose name this is. The first name decides: a middle name is often another member's."""
+    if not re.search(r"\bHUF\b", printed):
+        name = re.sub(r"^(M/?S|MRS?|MISS|DR|SHRI|SMT)\b\.?\s*", "", printed.strip(), flags=re.I)
+        end = r"\b" if " " in name else ""
+        first = {p.id for p in people if re.match(re.escape(p.name) + end, name, re.I)}
+        if first:
+            return first
+    return _named(printed, people)
 
 
 def find_member(opened: Opened, people: list[Person], sent_to_or_from: list[str],
@@ -160,9 +174,9 @@ def find_member(opened: Opened, people: list[Person], sent_to_or_from: list[str]
     if re.search(rf"PAN\s*:?\s*{_PAN}\b", opened.text):
         return None, "it belongs to a PAN that is not in the tracker"
 
-    holders = _HOLDER.findall(opened.text) + [a or b for a, b in _FD_HOLDER.findall(opened.text)]
+    holders = _HOLDER.findall(opened.text) + ["".join(groups) for groups in _FD_HOLDER.findall(opened.text)]
     if holders:
-        named = _named("\n".join(holders), people)
+        named = set().union(*(_holder(h, people) for h in holders))
         if len(named) == 1:
             return named.pop(), None
         return None, "it matches more than one member" if named else "the holder's name is not a member's"

@@ -112,11 +112,7 @@ function AssetDetailContent() {
   const currentPnl = !isFullyRedeemed && returns && invested != null && returns.current_value != null
     ? returns.current_value - invested
     : null
-  const allTimePnl = isFullyRedeemed
-    ? (returns?.st_realised_gain ?? 0) + (returns?.lt_realised_gain ?? 0)
-    : currentPnl != null
-      ? currentPnl + (returns?.st_realised_gain ?? 0) + (returns?.lt_realised_gain ?? 0)
-      : null
+  const allTimePnl = returns?.alltime_pnl ?? null
   const totalUnits = returns?.total_units ?? null
   const avgPrice = returns?.avg_price ?? null
   const currentPrice = returns?.current_price ?? null
@@ -279,7 +275,7 @@ function AssetDetailContent() {
                 </thead>
                 <tbody>
                   {transactions.map((t: Transaction) => {
-                    const isOut = ['BUY', 'SIP', 'CONTRIBUTION', 'VEST'].includes(t.type)
+                    const isOut = ['BUY', 'SIP', 'CONTRIBUTION', 'VEST', 'SWITCH_IN'].includes(t.type)
                     return (
                       <tr key={t.id} className="border-b border-border last:border-0 transition-colors hover:bg-accent-subtle/30">
                         <td className="py-2.5 pr-3 text-sm text-secondary font-mono">{formatDate(t.date)}</td>

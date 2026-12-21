@@ -33,7 +33,7 @@ export const ASSET_TYPE_LABELS: Record<AssetType, string> = {
   EPF: 'EPF',
   NPS: 'NPS',
   GOLD: 'Gold',
-  SGB: 'Sovereign Gold Bond',
+  SGB: 'Gold',   // taxed as a bond, shown as gold everywhere
   REAL_ESTATE: 'Real Estate',
   RSU: 'RSU',
 }

@@ -23,16 +23,9 @@ export function AssetSummaryCards({ data, loading }: AssetSummaryCardsProps) {
   const invested = data?.total_invested ?? 0
   const current = data?.total_current_value ?? 0
 
-  // Current P&L: unrealized gains on open positions
-  const hasLotGains = data != null &&
-    (data.st_unrealised_gain != null || data.lt_unrealised_gain != null)
-
-  const currentPnl = hasLotGains
-    ? ((data!.st_unrealised_gain ?? 0) + (data!.lt_unrealised_gain ?? 0))
-    : current - invested
-
-  // All-time P&L: current P&L + realized gains
-  const allTimePnl = currentPnl + ((data?.st_realised_gain ?? 0) + (data?.lt_realised_gain ?? 0))
+  // Both figures come from the backend, so this page and the home page always agree.
+  const currentPnl = data?.current_pnl ?? 0
+  const allTimePnl = data?.alltime_pnl ?? null
 
   const hasInterest = data != null && data.total_taxable_interest != null
 
@@ -49,8 +42,8 @@ export function AssetSummaryCards({ data, loading }: AssetSummaryCardsProps) {
         />
         <StatCard
           label="All-time P&L"
-          value={formatINR(allTimePnl)}
-          highlight={allTimePnl >= 0 ? 'positive' : 'negative'}
+          value={allTimePnl != null ? formatINR(allTimePnl) : '—'}
+          highlight={allTimePnl == null ? 'neutral' : allTimePnl >= 0 ? 'positive' : 'negative'}
         />
         <StatCard label="XIRR" value={formatXIRR(data?.xirr ?? null)} />
       </div>

@@ -28,6 +28,8 @@ def _within(domain: str, parent: str) -> bool:
 
 def distrust_reason(header: MessageHeader, member_addresses: Collection[str]) -> Optional[str]:
     """Why this email must not be used, or None. The sender's own domain has to have signed it."""
+    if header.sent_from_here:
+        return None     # Gmail does not sign what an account sends to itself
     sender = header.sender.lower()
     domain = sender.rpartition("@")[2]
     if sender in member_addresses:

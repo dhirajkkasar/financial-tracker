@@ -215,6 +215,11 @@ letter + tier** (`scheme_key()` in `services/imports/nps_reconciler.py`; the `SM
 - Rows stored under an earlier scheme name are matched on date + type + units, so re-imports never double
 - Rows not understood, and schemes whose rows do not reach the printed closing units, are preview warnings
 
+### FD Advice Import
+SBI and ICICI cumulative advices (`fd_advice_importer.py`, sources `sbi_fd` / `icici_fd`). `fd_reconciler.py` matches a
+stored FD on member + bank + principal + start date, so one entered by hand is not doubled. Where they disagree the bank
+wins: the preview warns, and commit corrects the FD, reopening it if only a wrong maturity date had closed it.
+
 ### Import Batches and Undo
 Every commit writes an `import_batches` row plus one `import_changes` row per stored row it changed
 (before/after), in the same database transaction. `POST /api/import/batches/{id}/undo` puts them back.
@@ -229,9 +234,10 @@ Reads a Gmail account that holds only statements, over IMAP with an app password
 - **Read-only:** the mailbox is opened with `readonly=True` and fetched with `BODY.PEEK`
 - **Secrets live in the macOS Keychain** (`ISecretStore`), entered with `fintrack inbox setup`. Never in the DB,
   `.env`, logs, error messages or API responses. `keyring` is a macOS-only dependency
-- **Trust is Gmail's own DKIM result**, the first `Authentication-Results` header only (`dkim_domains()`), never `From`
+- **Trust is Gmail's own DKIM result**, the first `Authentication-Results` header only (`dkim_domains()`), never `From`.
+  Mail the account sends to itself is unsigned; it is trusted because Gmail has it under Sent (`sent_from_here`)
 - `identify.py` decides kind (from content, never file name) and member: PAN or the password that opened it, then the
-  printed holder name, then the email address. Unclear means wait. Nominees are members too, so a bare name proves nothing
+  printed holder name, then a name in the subject (household emails only), then the email address. Unclear means wait. Nominees are members too, so a bare name proves nothing
 - A kind outside `IMPORTABLE` waits with "format not supported yet"; add it there when its importer exists
 - Tests override `get_secret_store` and `get_mailbox` with `tests/inbox_fakes.py`
 

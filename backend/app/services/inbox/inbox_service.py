@@ -109,14 +109,16 @@ class InboxService:
             files, reason = [], reasons[h.key]
             if reason is None:
                 addresses = [h.sender.lower(), *recipients(raw[h.key])]
-                files = [self._identify_file(a, people, addresses, cams_password, seen) for a in attachments(raw[h.key])]
+                by_household = h.sent_from_here or h.sender.lower() in own
+                subject = h.subject if by_household else ""
+                files = [self._identify_file(a, people, addresses, subject, cams_password, seen) for a in attachments(raw[h.key])]
                 reason = None if files else "no PDF or CSV attached"
             found.append(IdentifiedMessage(key=h.key, sender=h.sender, subject=h.subject, received_at=h.received_at,
                                            status="read" if files else "ignored", reason=reason, files=files))
         return found
 
     @staticmethod
-    def _identify_file(a: Attachment, people, addresses, cams_password, seen: set[str]) -> IdentifiedFile:
+    def _identify_file(a: Attachment, people, addresses, subject, cams_password, seen: set[str]) -> IdentifiedFile:
         def result(status, reason=None, kind=None, member_id=None):
             return IdentifiedFile(filename=a.filename, status=status, reason=reason, kind=kind, member_id=member_id)
 
@@ -131,7 +133,7 @@ class InboxService:
         kind = file_kind(a.filename, opened.text)
         if kind is None:
             return result("waiting", "did not recognise this statement")
-        member_id, unsure = find_member(opened, people, addresses)
+        member_id, unsure = find_member(opened, people, addresses, subject)
         reason = unsure or (None if kind in IMPORTABLE else "format not supported yet")
         return result("waiting" if reason else "ready", reason, kind, member_id)
 

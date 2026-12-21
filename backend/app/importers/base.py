@@ -63,6 +63,24 @@ class ParsedFundSnapshot:
     holder_pan: Optional[str] = None
 
 
+@dataclass(frozen=True)
+class ParsedDeposit:
+    """The terms printed on a fixed deposit advice."""
+    bank: str
+    account: str
+    principal_inr: float
+    rate_pct: float
+    start_date: date
+    maturity_date: date
+    maturity_inr: float
+    compounding: str = "QUARTERLY"
+
+    @property
+    def identifier(self) -> str:
+        # A renewal keeps the account number, but is a new deposit.
+        return f"{self.bank}:{self.account}:{self.start_date}"
+
+
 @dataclass
 class ImportResult:
     """Result of parsing a file."""
@@ -81,6 +99,9 @@ class ImportResult:
     superseded: list[tuple[int, ParsedTransaction]] = field(default_factory=list)
     # Rows the deduplicator left out because their txn_id is already stored.
     recognised: list[ParsedTransaction] = field(default_factory=list)
+    # FD advices only: the terms, and the stored FD they are about if there is one.
+    deposit: Optional[ParsedDeposit] = None
+    deposit_asset_id: Optional[int] = None
     # First and last transaction dates in the file, duplicates included.
     period_start: Optional[date] = None
     period_end: Optional[date] = None

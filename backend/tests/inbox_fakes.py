@@ -25,10 +25,10 @@ class FakeMailbox:
         self.raw = {}
         self.fetched = []
 
-    def deliver(self, raw):
+    def deliver(self, raw, sent_from_here=False):
         key = f"1:{len(self.messages) + 1}"
         self.raw[key] = raw
-        self.messages.append(parse_header(key, raw))
+        self.messages.append(parse_header(key, raw, sent_from_here))
         return key
 
     def headers(self, skip):

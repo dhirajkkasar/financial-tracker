@@ -15,7 +15,7 @@ import pypdfium2.raw as pdfium_c
 logger = logging.getLogger(__name__)
 
 # Kinds an importer can read today. The value is the importer's source name.
-IMPORTABLE = {"cas", "epf", "ppf", "nps", "zerodha", "ibkr", "fidelity_open", "fidelity_closed"}
+IMPORTABLE = {"cas", "epf", "ppf", "nps", "zerodha", "ibkr", "fidelity_open", "fidelity_closed", "sbi_fd", "icici_fd"}
 
 
 class CannotRead(Exception):
@@ -38,15 +38,23 @@ class Opened:
     password_owners: frozenset[int]     # members whose details made the password that worked
 
 
+def _letters(name: str) -> str:
+    return re.sub(r"[^a-z]", "", name.lower())[:4]
+
+
 def _passwords(people: list[Person], cams_password: Optional[str]) -> dict[str, frozenset[int]]:
     """Every password a provider might have used, with the members it is made from."""
     found: dict[str, set[int]] = {}
     for p in people:
         found.setdefault(p.pan.upper(), set()).add(p.id)                                        # CDSL
         if p.birth_date:
-            letters = re.sub(r"[^a-z]", "", p.name.lower())[:4]
+            letters = _letters(p.name)
             found.setdefault(letters + p.birth_date.strftime("%d%m"), set()).add(p.id)          # NPS
             found.setdefault(letters + p.birth_date.strftime("%Y"), set()).add(p.id)            # Paasa
+    for p in people:        # ICICI: a HUF's file has the karta's name with the HUF's own date
+        for other in people:
+            if p.birth_date and p.pan[3:4].upper() == "H":
+                found.setdefault(_letters(other.name) + p.birth_date.strftime("%d%m"), {p.id})
     if cams_password:
         found.setdefault(cams_password, set())                                                  # CAMS
     return {pw: frozenset(ids) for pw, ids in found.items()}
@@ -126,18 +134,22 @@ def _pdf_kind(text: str) -> Optional[str]:
 
 
 _PAN = r"[A-Z]{5}\d{4}[A-Z]"
+_FD_HOLDER = re.compile(r"^(?:Name Customer Number\n(.+?) \d{6,}|(.+?) Primary Customer ID\b.*)$", re.M)     # SBI, ICICI
 _HOLDER = re.compile(r"(?:(?:subscriber|holder|customer|depositor|member)(?:'s)?\s+name|member\s+id\s*/\s*name)\W+(.+)", re.I)
 
 
 def _named(text: str, people: list[Person]) -> set[int]:
+    if re.search(r"\bHUF\b", text):
+        people = [p for p in people if p.pan[3:4].upper() == "H"]       # it is also in the karta's name
     return {p.id for p in people if re.search(rf"\b{re.escape(p.name)}\b", text, re.I)}
 
 
-def find_member(opened: Opened, people: list[Person], sent_to_or_from: list[str]) -> tuple[Optional[int], Optional[str]]:
+def find_member(opened: Opened, people: list[Person], sent_to_or_from: list[str],
+                subject: str = "") -> tuple[Optional[int], Optional[str]]:
     """(member ID, None), or (None, why it is not certain).
 
-    PANs and the password that worked come first, then the printed holder name, then the email
-    address. A name elsewhere proves nothing by itself: nominees are members too.
+    PANs and the password that worked come first, then the printed holder name, then a name in the
+    subject (pass it only for emails the household wrote), then the email address. A name elsewhere proves nothing by itself: nominees are members too.
     """
     pans = set(re.findall(rf"\b{_PAN}\b", opened.text))
     certain = {p.id for p in people if p.pan in pans} | set(opened.password_owners)
@@ -148,14 +160,14 @@ def find_member(opened: Opened, people: list[Person], sent_to_or_from: list[str]
     if re.search(rf"PAN\s*:?\s*{_PAN}\b", opened.text):
         return None, "it belongs to a PAN that is not in the tracker"
 
-    holders = _HOLDER.findall(opened.text)
+    holders = _HOLDER.findall(opened.text) + [a or b for a, b in _FD_HOLDER.findall(opened.text)]
     if holders:
         named = _named("\n".join(holders), people)
         if len(named) == 1:
             return named.pop(), None
         return None, "it matches more than one member" if named else "the holder's name is not a member's"
 
-    by_address = {p.id for p in people if set(p.addresses) & set(sent_to_or_from)}
+    by_address = _named(subject, people) or {p.id for p in people if set(p.addresses) & set(sent_to_or_from)}
     mentioned = _named(opened.text, people)
     if len(by_address) != 1 or (mentioned and not by_address & mentioned):
         return None, "cannot tell whose it is"

@@ -20,6 +20,7 @@ from app.services.event_bus import SyncEventBus
 from app.services.imports.batch_service import ImportBatchService
 from app.services.imports.deduplicator import DBDeduplicator
 from app.services.imports.orchestrator import ImportOrchestrator
+from app.services.imports.post_processors.fd import FDPostProcessor
 from app.services.imports.post_processors.stock import StockPostProcessor
 from app.services.imports.post_processors.mf import MFPostProcessor
 from app.services.imports.post_processors.ppf import PPFPostProcessor
@@ -62,7 +63,7 @@ def get_import_orchestrator(db: Session = Depends(get_db)) -> ImportOrchestrator
         uow_factory=uow_factory,
         pipeline=pipeline,
         preview_store=_preview_store,
-        post_processors=[StockPostProcessor(), MFPostProcessor(), PPFPostProcessor(), EPFPostProcessor()],
+        post_processors=[StockPostProcessor(), MFPostProcessor(), PPFPostProcessor(), EPFPostProcessor(), FDPostProcessor()],
         event_bus=_event_bus,
         record_batches=True,
     )

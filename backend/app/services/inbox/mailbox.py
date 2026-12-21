@@ -35,6 +35,7 @@ class MessageHeader:
     subject: str
     received_at: Optional[datetime]
     dkim_domains: tuple[str, ...]   # domains Gmail confirmed as having signed the message
+    sent_from_here: bool = False    # Gmail has it under Sent: written by this account, not only claiming to be
 
 
 class IMailbox(Protocol):
@@ -71,7 +72,7 @@ def dkim_domains(results: list[str]) -> tuple[str, ...]:
     return tuple(found)
 
 
-def parse_header(key: str, raw: bytes) -> MessageHeader:
+def parse_header(key: str, raw: bytes, sent_from_here: bool = False) -> MessageHeader:
     msg = email.message_from_bytes(raw, policy=email.policy.compat32)
     try:
         received = parsedate_to_datetime(msg["Date"])
@@ -83,7 +84,8 @@ def parse_header(key: str, raw: bytes) -> MessageHeader:
         subject = str(msg["Subject"])
     return MessageHeader(key=key, sender=parseaddr(str(msg["From"] or ""))[1],
                          subject=" ".join(subject.split()), received_at=received,
-                         dkim_domains=dkim_domains(msg.get_all("Authentication-Results") or []))
+                         dkim_domains=dkim_domains(msg.get_all("Authentication-Results") or []),
+                         sent_from_here=sent_from_here)
 
 
 def _connect():
@@ -161,15 +163,20 @@ class GmailMailbox:
 
     @classmethod
     def _read_headers(cls, conn, validity: str, skip: Collection[str]) -> list[MessageHeader]:
-        status, found = conn.uid("SEARCH", "ALL")
-        if status != "OK":
-            raise MailboxError("Gmail did not list the inbox.")
-        uids = [u for u in (found[0] or b"").decode().split() if f"{validity}:{u}" not in skip]
+        uids = [u for u in cls._search(conn, "ALL") if f"{validity}:{u}" not in skip]
+        sent = set(cls._search(conn, "X-GM-RAW", '"in:sent"')) if uids else set()
         messages = []
         for i in range(0, len(uids), _BATCH):
             batch = cls._fetch(conn, uids[i:i + _BATCH], "BODY.PEEK[HEADER]")
-            messages += [parse_header(f"{validity}:{uid}", raw) for uid, raw in batch.items()]
+            messages += [parse_header(f"{validity}:{uid}", raw, uid in sent) for uid, raw in batch.items()]
         return messages
+
+    @staticmethod
+    def _search(conn, *criteria: str) -> list[str]:
+        status, found = conn.uid("SEARCH", *criteria)
+        if status != "OK":
+            raise MailboxError("Gmail did not list the inbox.")
+        return (found[0] or b"").decode().split()
 
     @staticmethod
     def _fetch(conn, uids: list[str], what: str) -> dict[str, bytes]:

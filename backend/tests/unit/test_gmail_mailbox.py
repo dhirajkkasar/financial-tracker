@@ -34,7 +34,7 @@ class Connection:
     def uid(self, command, *args):
         self.calls.append((command, *args))
         if command == "SEARCH":
-            return "OK", [self._uids]
+            return "OK", [b"7" if "in:sent" in args[-1] else self._uids]
         found = []
         for u in args[0].split(","):
             found += [(f"1 (UID {u} BODY[HEADER] {{{len(HEADER)}}}".encode(), HEADER), b")"]
@@ -139,3 +139,7 @@ def test_connection_problems_are_told_apart_and_logged(error, hint, caplog):
     with pytest.raises(MailboxError, match=hint):
         GmailMailbox(secrets, connect=connect).headers(skip=set())
     assert type(error).__name__ in caplog.text and "abcdefghijklmnop" not in caplog.text
+
+
+def test_marks_only_what_gmail_has_under_sent():
+    assert [(m.key, m.sent_from_here) for m in box(Connection()).headers(skip=set())] == [("42:5", False), ("42:7", True)]

@@ -1,5 +1,5 @@
 """
-Matches a parsed CAS statement against what is already stored for one member.
+Matches a parsed CAS statement, from CAMS or CDSL, against what is already stored for one member.
 
 The deduplicator recognises rows by txn_id. Rows stored before CAS_ID_PREFIX existed have
 IDs that depended on the statement's wording and cannot be recomputed, so they are matched
@@ -13,8 +13,12 @@ from typing import Optional
 
 from app.importers.base import ImportResult, ParsedTransaction
 from app.importers.cas_importer import CAS_ID_PREFIX, face_value_ratio
+from app.importers.cdsl_importer import CDSL_ID_PREFIX
 from app.middleware.error_handler import ValidationError
 from app.models.asset import AssetType
+
+# CDSL can date a purchase some days after CAMS does.
+MAX_DAYS_APART = 7
 
 
 def keep_members_rows(result: ImportResult, pan: Optional[str]) -> None:
@@ -56,38 +60,84 @@ def unit_factor(on: date, events: set[tuple[date, float]]) -> float:
 
 
 def match_stored_rows(result: ImportResult, uow, member_id: Optional[int]) -> None:
-    """Move rows already stored under an old ID from `transactions` to `superseded`."""
+    """Leave out rows that are stored already, though under another ID.
+
+    A CAMS statement corrects what it finds (`superseded`): rows from earlier versions on the same
+    day, and rows a CDSL statement brought, whose dates can be some days off. A CDSL statement
+    corrects nothing; its rows that came from elsewhere are dropped.
+    """
     assets = uow.assets.list(asset_type=AssetType.MF, active=None,
                              member_ids=[member_id] if member_id is not None else None)
-    pool = []
-    events_by_isin: dict[str, set] = {}
+    stored: list[tuple] = []
+    events: dict[str, set] = {}
     for asset in assets:
-        stored = uow.transactions.list_by_asset(asset.id)
-        events_by_isin.setdefault(asset.identifier, set()).update(split_events(stored))
-        pool += [(asset, t) for t in stored
-                 if t.txn_id.startswith("cas_") and not t.txn_id.startswith(CAS_ID_PREFIX)]
-    if not pool:
-        return
+        rows = uow.transactions.list_by_asset(asset.id)
+        events.setdefault(asset.identifier, set()).update(split_events(rows))
+        stored += [(asset, t) for t in rows]
     for t in result.transactions:
-        events_by_isin.setdefault(t.isin, set()).update(split_events([t]))
+        events.setdefault(t.isin, set()).update(split_events([t]))
 
+    if result.source == "cdsl":
+        matched = _match_nearby(result, [e for e in stored if not e[1].txn_id.startswith(CDSL_ID_PREFIX)], events)
+        result.duplicate_count += len(matched)
+        return
+    old = [e for e in stored if e[1].txn_id.startswith("cas_") and not e[1].txn_id.startswith(CAS_ID_PREFIX)]
+    result.superseded += _match_same_day(result, old, events)
+    result.superseded += _match_nearby(result, [e for e in stored if e[1].txn_id.startswith(CDSL_ID_PREFIX)], events)
+    result.duplicate_count += len(result.superseded)
+
+
+def _match_same_day(result: ImportResult, pool: list[tuple], events: dict[str, set]) -> list[tuple[int, ParsedTransaction]]:
     by_date: dict[date, list] = {}
     for entry in pool:
         by_date.setdefault(entry[1].date, []).append(entry)
-
-    new = []
+    new, found = [], []
     for parsed in result.transactions:
         candidates = by_date.get(parsed.date, [])
-        factor = unit_factor(parsed.date, events_by_isin.get(parsed.isin, set()))
+        factor = unit_factor(parsed.date, events.get(parsed.isin, set()))
         matches = [e for e in candidates if _same_row(parsed, e[1], factor)]
         if not matches:
             new.append(parsed)
             continue
         best = next((e for e in matches if e[0].identifier == parsed.isin), matches[0])
         candidates.remove(best)
-        result.superseded.append((best[1].id, parsed))
+        found.append((best[1].id, parsed))
     result.transactions = new
-    result.duplicate_count += len(result.superseded)
+    return found
+
+
+def _match_nearby(result: ImportResult, pool: list[tuple], events: dict[str, set]) -> list[tuple[int, ParsedTransaction]]:
+    """Pair rows of the same fund, units and amount at most MAX_DAYS_APART days apart, nearest first."""
+    pairs = []
+    for i, parsed in enumerate(result.transactions):
+        factor = unit_factor(parsed.date, events.get(parsed.isin, set()))
+        for asset, row in pool:
+            days = abs((row.date - parsed.date).days)
+            if (days <= MAX_DAYS_APART and _same_fund(parsed, asset) and (row.amount_inr > 0) == (parsed.amount_inr > 0)
+                    and _same_row(parsed, row, factor)):
+                pairs.append((days, i, row))
+    pairs.sort(key=lambda p: (p[0], p[1], p[2].id))
+    taken: dict[int, object] = {}
+    used: set[int] = set()
+    for days, i, row in pairs:
+        if i in taken or row.id in used:
+            continue
+        parsed = result.transactions[i]
+        if any(d == days and k not in taken and r.id not in used
+               and ((k == i and r.date != row.date) or (r.id == row.id and result.transactions[k].date != parsed.date))
+               for d, k, r in pairs):
+            result.warnings.append(f"{parsed.asset_name}: the row of {parsed.date:%d %b %Y} for {parsed.stated_units:g} units "
+                                   "fits more than one in the tracker equally well.")
+        taken[i] = row
+        used.add(row.id)
+    found = [(row.id, result.transactions[i]) for i, row in taken.items()]
+    result.transactions = [t for i, t in enumerate(result.transactions) if i not in taken]
+    return found
+
+
+def _same_fund(parsed: ParsedTransaction, asset) -> bool:
+    return (asset.identifier == parsed.isin or asset.name == parsed.asset_name
+            or bool(parsed.mfapi_scheme_code) and asset.mfapi_scheme_code == parsed.mfapi_scheme_code)
 
 
 def _same_row(parsed: ParsedTransaction, stored, factor: float) -> bool:

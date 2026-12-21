@@ -93,7 +93,9 @@ class IdentifiedMessage(BaseModel):
 
 
 class CheckedFile(BaseModel):
-    """What became of a file, or in a dry run would. `matched` means everything in it was already in the tracker."""
+    """What became of a file, or in a dry run would. `matched` means everything in it was already in the tracker.
+
+    `reasons` says why a file waits; on a saved or matched file, what else it showed, such as demat units that differ."""
     model_config = ConfigDict(from_attributes=True)
 
     id: Optional[int] = None

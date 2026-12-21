@@ -60,7 +60,7 @@ def only_file(api):
 
 
 @pytest.mark.parametrize("sender, lines, password, kind, status", [
-    (CDSL, CDSL_TEXT, ASHA, "cdsl", "waiting"),
+    (CDSL, CDSL_TEXT, ASHA, "cdsl", "ready"),
     (NPS, NPS_TEXT, "asha1204", "nps", "ready"),
     (CAMS, CAMS_TEXT, "Cams#1", "cas", "ready"),
     ("support@paasa.co", ("Weekly snapshot", "Investor", "Name Asha Tester", "Direct Investing"), "asha1985", "paasa", "waiting"),

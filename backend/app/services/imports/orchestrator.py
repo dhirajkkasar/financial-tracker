@@ -43,6 +43,8 @@ from app.services.imports.preview_store import PreviewStore
 
 logger = logging.getLogger(__name__)
 
+CAS_SOURCES = ("cas", "cdsl")
+
 ASSET_CLASS_MAP: dict[str, AssetClass] = {
     "STOCK_IN": AssetClass.EQUITY,
     "STOCK_US": AssetClass.EQUITY,
@@ -129,7 +131,7 @@ class ImportOrchestrator:
         result.member_id = member_id  # attach for commit phase
         result.filename = importer_kwargs.get("filename") or None
         logger.info("ImportOrchestrator.preview: result.transactions=%d, duplicate_count=%s", len(result.transactions), getattr(result, 'duplicate_count', None))
-        if result.source == "cas":
+        if result.source in CAS_SOURCES:
             with self._uow_factory() as uow:
                 member = uow.members.get_by_id(member_id) if member_id is not None else None
                 keep_members_rows(result, member.pan if member else None)
@@ -196,7 +198,7 @@ class ImportOrchestrator:
             if pre_processor:
                 result = pre_processor.process(result, uow)
 
-            factors = _FaceValueChanges(uow, result) if result.source == "cas" else None
+            factors = _FaceValueChanges(uow, result) if result.source in CAS_SOURCES else None
 
             for row_id, parsed_txn in result.superseded:
                 asset = self._find_or_create_asset(parsed_txn, uow, member_id=member_id)
@@ -258,7 +260,7 @@ class ImportOrchestrator:
                     errors.append(f"prune failed: {exc}")
 
             # A fund with no new rows still gets its closing balance and status refreshed.
-            if result.source == "cas" and member_id is not None:
+            if result.source in CAS_SOURCES and member_id is not None:
                 isins = {snap.isin for snap in result.snapshots}
                 for asset in uow.assets.list(asset_type=AssetType.MF, active=None, member_ids=[member_id]):
                     if asset.identifier in isins:
@@ -435,6 +437,7 @@ class ImportOrchestrator:
         """Bring a row stored by an earlier version in line with how it is read today."""
         row.txn_id = parsed.txn_id
         row.asset_id = asset.id
+        row.date = parsed.date
         row.type = TransactionType(parsed.txn_type)
         row.units = _scaled(parsed.units, factor)
         row.price_per_unit = _scaled(parsed.price_per_unit, 1 / factor)

@@ -208,6 +208,15 @@ never double a holding. What makes that hold:
 - **Segregated units** are `BONUS` at zero cost (the main fund keeps the cost); a **reinvested
   dividend** is a `BUY` plus a matching `DIVIDEND`, so it is not counted as new money
 
+### CDSL Import
+`CDSLImporter` (source `cdsl`) reads the monthly eCAS from its PDF tables; the page text mixes two languages and is used only
+for period and PAN. Fund rows follow the CAS rules above, with IDs `cdsl_v1_`.
+- **CDSL and CAMS bring the same purchases, dated some days apart.** `_match_nearby()` in `cas_reconciler.py` pairs them on fund, units and
+  amount within `MAX_DAYS_APART`. CAMS wins on dates: it rewrites a CDSL row in place; CDSL never changes a CAMS row
+- Only purchases have been seen in a real statement. Any other row is read, but is a warning, so the file waits
+- **Demat units are compared, never imported** (`demat_differences()` in `services/inbox/checks.py`; no trade price is printed). A difference
+  is a note on the inbox file and does not hold up the funds. Matching is by ISIN, or its first 9 characters after a face-value change
+
 ### NPS Import
 Scheme names, codes and plans (POP / DIRECT) all change over time. A holding is identified by **fund manager + scheme
 letter + tier** (`scheme_key()` in `services/imports/nps_reconciler.py`; the `SMxxx` code prefix wins over the name).

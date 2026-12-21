@@ -276,7 +276,7 @@ def cmd_import_fidelity_lots(open_path: str, closed_path: str, member_id: int,
     Both files must be the USD export. Runs two imports: open first (remainder
     VESTs), then closed (sold-portion VESTs + SELLs). Closed-lot share sources
     are derived from the open file by acquisition date (defaults to RS → VEST).
-    Prompts for ticker and USD/INR rates unless flags were given.
+    Prompts for the ticker unless given. Rates not given are filled in from SBI by the server.
     """
     _check_file(open_path, (".csv",))
     _check_file(closed_path, (".csv",))
@@ -302,18 +302,7 @@ def cmd_import_fidelity_lots(open_path: str, closed_path: str, member_id: int,
     if not ticker:
         sys.exit("Ticker is required (e.g. --ticker AMZN).")
 
-    if exchange_rates is None:
-        if not sys.stdin.isatty():
-            sys.exit("Refusing to prompt for exchange rates: stdin is not interactive. "
-                     "Pass --exchange-rates '{\"YYYY-MM\": rate, ...}'.")
-        exchange_rates = _prompt_exchange_rates(months)
-    else:
-        missing = sorted(months - set(exchange_rates))
-        if missing:
-            sys.exit(f"--exchange-rates is missing months: {', '.join(missing)} "
-                     f"(required: {', '.join(sorted(months))})")
-
-    open_inputs = {"ticker": ticker, "exchange_rates": exchange_rates}
+    open_inputs = {"ticker": ticker, "exchange_rates": exchange_rates or {}}
     with open(open_path, "rb") as f:
         open_preview = _api(
             "post",
@@ -336,7 +325,7 @@ def cmd_import_fidelity_lots(open_path: str, closed_path: str, member_id: int,
                 sources[_dt.strptime(d, "%b-%d-%Y").date().isoformat()] = s
             except ValueError:
                 pass
-    closed_inputs = {"ticker": ticker, "exchange_rates": exchange_rates, "sources": sources}
+    closed_inputs = {"ticker": ticker, "exchange_rates": exchange_rates or {}, "sources": sources}
     with open(closed_path, "rb") as f:
         closed_preview = _api(
             "post",
@@ -388,23 +377,12 @@ def cmd_import_ibkr(file_path: str, member_id: int,
         print("No trade rows found in file.")
         return
 
-    if exchange_rates is None:
-        if not sys.stdin.isatty():
-            sys.exit("Refusing to prompt for exchange rates: stdin is not interactive. "
-                     "Pass --exchange-rates '{\"YYYY-MM\": rate, ...}'.")
-        exchange_rates = _prompt_exchange_rates(months)
-    else:
-        missing = sorted(months - set(exchange_rates))
-        if missing:
-            sys.exit(f"--exchange-rates is missing months: {', '.join(missing)} "
-                     f"(required: {', '.join(sorted(months))})")
-
     with open(file_path, "rb") as f:
         preview = _api(
             "post",
             f"/import/preview-file?source=ibkr&format=csv&member_id={member_id}",
             files={"file": (os.path.basename(file_path), f, "text/csv")},
-            data={"user_inputs": json.dumps(exchange_rates)},
+            data={"user_inputs": json.dumps(exchange_rates or {})},
         )
 
     if preview["new_count"] == 0:
@@ -1079,24 +1057,6 @@ def _parse_exchange_rates_json(raw: str | None) -> dict[str, float] | None:
     return rates
 
 
-def _prompt_exchange_rates(months: set[str]) -> dict[str, float]:
-    """Interactively prompt for USD/INR rates (used when --exchange-rates is omitted)."""
-    print("\nEnter USD/INR exchange rate for each month (use RBI monthly average):")
-    exchange_rates: dict[str, float] = {}
-    for month in sorted(months):
-        while True:
-            raw = input(f"  USD/INR rate for {month}: ").strip()
-            try:
-                rate = float(raw)
-                if rate <= 0:
-                    raise ValueError
-                exchange_rates[month] = rate
-                break
-            except ValueError:
-                print("  Invalid rate. Enter a positive number (e.g. 86.5)")
-    return exchange_rates
-
-
 def _print_import_summary(label: str, inserted: int, skipped: int, errors: list | None = None):
     print(f"✓ {label}: {inserted} inserted, {skipped} skipped"
           + (f", {len(errors)} errors" if errors else ""))
@@ -1139,9 +1099,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--member-name", dest="member_name", default=None,
                    help="Member display name — only used when creating a new member")
     s.add_argument("--exchange-rates", dest="exchange_rates", default=None,
-                   help="JSON map of YYYY-MM → USD/INR rate, e.g. '{\"2025-03\": 86.5}' (skips prompt)")
+                   help="JSON map of YYYY-MM → USD/INR rate, e.g. '{\"2025-03\": 86.5}' (default: SBI's rate)")
     s.add_argument("--yes", dest="auto_yes", action="store_true",
-                   help="Commit without asking (use with --exchange-rates for scripts)")
+                   help="Save without the first question; risks are still asked about")
 
     s = import_sub.add_parser("ibkr", help="Import IBKR Activity Flex Query Trades CSV")
     s.add_argument("file", help="Path to CSV file")
@@ -1149,9 +1109,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--member-name", dest="member_name", default=None,
                    help="Member display name — only used when creating a new member")
     s.add_argument("--exchange-rates", dest="exchange_rates", default=None,
-                   help="JSON map of YYYY-MM → USD/INR rate, e.g. '{\"2026-05\": 86.0}' (skips prompt)")
+                   help="JSON map of YYYY-MM → USD/INR rate, e.g. '{\"2026-05\": 86.0}' (default: SBI's rate)")
     s.add_argument("--yes", dest="auto_yes", action="store_true",
-                   help="Commit without asking (use with --exchange-rates for scripts)")
+                   help="Save without the first question; risks are still asked about")
 
     # ── add ───────────────────────────────────────────────────────────────────
     p_add = sub.add_parser("add", help="Add an asset or transaction manually")

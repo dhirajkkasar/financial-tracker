@@ -273,6 +273,16 @@ class FidelityClosedLotsImporter(_FidelityLotsBase):
     """
 
     @staticmethod
+    def acquisition_dates(file_bytes: bytes) -> set[str]:
+        days: set[str] = set()
+        for row in _read_rows(file_bytes):
+            try:
+                days.add(_parse_fidelity_date(row["dateacquired"]).isoformat())
+            except ValueError:
+                pass
+        return days
+
+    @staticmethod
     def extract_required_month_years(file_bytes: bytes) -> list[str]:
         months: set[str] = set()
         for row in _read_rows(file_bytes):

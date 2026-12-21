@@ -24,6 +24,8 @@ from app.services.imports.batch_service import ImportBatchService
 from app.services.imports.deduplicator import DBDeduplicator
 from app.services.imports.orchestrator import ImportOrchestrator
 from app.services.entry_rules import EntryRules
+from app.services.foreign_market_data import ForeignMarketData
+from app.services.sbi_rates import SbiMonthlyRates
 from app.services.imports.file_import_service import FileImportService
 from app.services.imports.post_processors.fd import FDPostProcessor
 from app.services.imports.post_processors.stock import StockPostProcessor
@@ -54,6 +56,8 @@ _event_bus = SyncEventBus()
 # Wire corp actions handler when corp_actions_service is available
 # (Plan 4 adds: _event_bus.subscribe(ImportCompletedEvent, corp_actions_svc.on_import_completed))
 
+_sbi_rates = SbiMonthlyRates(ForeignMarketData())      # keeps the rates for an hour
+
 
 def get_import_orchestrator(db: Session = Depends(get_db)) -> ImportOrchestrator:
     uow_factory = lambda: UnitOfWork(db)
@@ -71,6 +75,7 @@ def get_import_orchestrator(db: Session = Depends(get_db)) -> ImportOrchestrator
         post_processors=[StockPostProcessor(), MFPostProcessor(), PPFPostProcessor(), EPFPostProcessor(), FDPostProcessor()],
         event_bus=_event_bus,
         record_batches=True,
+        usd_rates=_sbi_rates,
     )
 
 
@@ -131,7 +136,6 @@ from app.services.valuation_service import ValuationService
 from app.services.fd_detail_service import FDDetailService
 from app.services.interest_rate_service import InterestRateService
 from app.services.important_data_service import ImportantDataService
-from app.services.foreign_market_data import ForeignMarketData
 from app.services.price_service import PriceService
 from app.services.snapshot_service import SnapshotService
 from app.services.tax_service import TaxService

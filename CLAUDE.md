@@ -50,10 +50,10 @@ fintrack import cas <file> --pan ABCDE1234F
 fintrack import nps <file> --pan ABCDE1234F
 fintrack import zerodha <file> --pan ABCDE1234F
 
-# US brokers: both prompt for monthly USD/INR rates unless --exchange-rates is given
+# US brokers: USD/INR rates come from SBI unless --exchange-rates is given
 fintrack import fidelity-lots --open <open_lots.csv> --closed <closed_lots.csv> --ticker AMZN --pan ABCDE1234F
 fintrack import ibkr <flex_trades.csv> --pan ABCDE1234F
-#   --exchange-rates '{"2025-03": 86.5}' --yes   # non-interactive (scripts)
+#   --exchange-rates '{"2025-03": 86.5}'   # a rate given here wins
 
 # ITR preparation (per PAN, per FY)
 fintrack itr prepare --pan ABCDE1234F --fy 2025-26
@@ -238,7 +238,7 @@ wins: the preview warns, and commit corrects the FD, reopening it if only a wron
 What the mailbox can import comes only by email. Enforced in the API, so no client can skip it; `EntryRules` is the one place for the rule.
 - **Typed entries** (POST/PUT/DELETE on assets, transactions, valuations, fd-detail): 403 for types with a statement (stocks, MF, NPS, EPF, PPF,
   gold ETFs, FDs of HDFC/ICICI/SBI). Others are 409 `CONFIRMATION_NEEDED` with the risk, until sent with `?confirm=true`
-- **Uploads:** 403 once the mailbox is set up, except Fidelity and IBKR (rates are typed in). `FileImportService` tries a file on a copy
+- **Uploads:** 403 once the mailbox is set up. `FileImportService` tries a file on a copy
   (`services/imports/trial.py`, shared with the inbox check) and returns `risks`; commit needs `?accept_risks=true` if there are any
 - A new asset type belongs in `_STATEMENT` or `_RISK`. `ALLOW_MANUAL_ENTRY=1` turns the typing and upload rules off for a repair; the test suite sets it
 
@@ -286,12 +286,22 @@ from the new snapshot. Re-importing an unchanged export is still a 0-row no-op.
 **Lot matching:** `match_lots()` in `engine/lot_engine.py` uses `sell.lot_id` for a specific-lot
 match when set and found; otherwise it falls back to FIFO with a warning log.
 
+### US Trades: Rates, Ticker, Shrinking Lots (`services/imports/us_trades.py`)
+`complete_inputs()` fills in what Fidelity and IBKR files leave out, before the importer runs. Anything given by the user wins.
+- **Rate:** `SbiMonthlyRates` (`services/sbi_rates.py`): SBI TT buying rate last published in the month before the trade, from the public archive
+  in `foreign_market_data.py`. None within 7 days of that month's end, or a month not over yet: the file waits. Never fall back to another month
+- **Ticker** (Fidelity): from the email subject, else the only Fidelity holding. A ticker not held yet is a warning
+- **Share source** (closed lots): from the stored lots; only an unknown one is a warning
+- **A lot may only shrink by what was sold from it** since the last snapshot (`compare_lots()`); otherwise the open lots file waits for the
+  closed one. `result.needs_another_file` makes the inbox check try it again after other files were saved
+- Tests are offline: `conftest.py` makes `usd_rates` fail, and tests that need rates replace it
+
 ### IBKR Import
 `IBKRTradesImporter` reads the Activity Flex Query **Trades** CSV — the only supported IBKR
 report. Scope and conventions are in `CONTEXT.md`; the constraints that bite:
 - Only `ExchTrade` rows on `STK` assets. Everything else is skipped with a warning
 - The broker's own `FXRateToBase` column is **ignored** — conversion uses the user-supplied
-  monthly USD/INR map, same as Fidelity. A month without a rate blocks preview
+  monthly USD/INR map, same as Fidelity (see US Trades). A month without a rate blocks preview
 - `Buy/Sell` decides direction; the Quantity sign is only a fallback
 - Out of scope in v1: dividends, withholding tax, options, grants, non-USD `CurrencyPrimary`
 

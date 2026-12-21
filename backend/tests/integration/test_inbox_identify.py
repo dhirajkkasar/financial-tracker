@@ -6,6 +6,7 @@ from sqlalchemy import text
 from app.api.dependencies import get_mailbox, get_secret_store
 from app.main import app
 from tests.factories import make_member
+from tests.fd_advices import icici, sbi
 from tests.inbox_fakes import FakeMailbox, FakeSecretStore, mail, pdf
 
 ASHA, RAVI, STRANGER = "ABCDE1234F", "PQRSX6789Z", "ZZZZZ9999Z"
@@ -141,8 +142,6 @@ def test_each_importable_file_is_recognised(api, box, members, name, body, kind)
 
 @pytest.mark.parametrize("lines, kind", [
     (("Paasa", "Account summary"), "paasa"),
-    (("State Bank of India", "Term Deposit Advice"), "sbi_fd"),
-    (("ICICI Bank", "Fixed Deposit Advice"), "icici_fd"),
     (("HDFC BANK", "FIXED DEPOSIT ADVICE"), "hdfc_fd"),
 ])
 def test_formats_without_a_parser_wait(api, box, lines, kind):
@@ -188,3 +187,44 @@ def test_an_address_belongs_to_one_member_and_can_be_replaced(api, members):
     assert api.put("/inbox/settings", json={"member_addresses": {asha: ["new@home.example"]}}).json()["member_addresses"] == {
         str(asha): ["new@home.example"]}
     assert api.put("/inbox/settings", json={"member_addresses": {ravi: ["asha@home.example"]}}).status_code == 200
+
+
+BOX = "statements@home.example"
+
+
+def test_file_sent_from_the_mailbox_to_itself_is_used(api, box, members):
+    raw = mail(BOX, ("s.pdf", pdf(*filled(CAMS_TEXT))), signed_by="", to=BOX)
+    box.deliver(raw)                            # only claims to be from here
+    box.deliver(raw, sent_from_here=True)       # Gmail says it was sent from here
+    forged, own = identify(api)
+    assert (forged["status"], forged["files"]) == ("ignored", [])
+    assert own["files"][0]["member_id"] == members[0]
+
+
+def test_fd_advice_belongs_to_the_holder_not_the_nominee_or_sender(api, box, members):
+    box.deliver(mail(BOX, ("fd.pdf", sbi()), to=BOX, signed_by=""), sent_from_here=True)
+    box.deliver(mail("asha@home.example", ("fd.pdf", sbi(account="00000012345678902"))))
+    for m in identify(api):
+        assert (m["files"][0]["kind"], m["files"][0]["member_id"], m["files"][0]["status"]) == ("sbi_fd", members[1], "ready")
+
+
+def test_huf_deposit_is_the_hufs_even_though_it_is_in_the_kartas_name(api, box, db, store):
+    huf = make_member(db, pan="AAAHT1234K", name="HUF"); db.commit()
+    store.values[f"birth_date:{huf.id}"] = "2015-08-02"
+    # ICICI makes the password from the karta's name and the HUF's own date.
+    box.deliver(mail("asha@home.example", ("a.pdf", icici(password="asha0208")), ("b.pdf", icici(account="500000000002"))))
+    [m] = identify(api)
+    assert [(f["kind"], f["member_id"], f["status"]) for f in m["files"]] == [("icici_fd", huf.id, "ready")] * 2
+
+
+@pytest.mark.parametrize("subject, whose, status", [
+    ("HDFC FD Ravi", 1, "waiting"), ("Fixed Deposit", None, "waiting"), ("FD Asha and Ravi", None, "waiting")])
+def test_subject_says_whose_a_self_sent_file_is_when_the_file_does_not(api, box, members, subject, whose, status):
+    box.deliver(mail(BOX, ("fd.pdf", pdf("HDFC BANK", "FIXED DEPOSIT ADVICE")), to=BOX, signed_by="", subject=subject), sent_from_here=True)
+    f = only_file(api)
+    assert (f["kind"], f["member_id"], f["status"]) == ("hdfc_fd", None if whose is None else members[whose], status)
+
+
+def test_subject_does_not_override_what_the_file_says(api, box, members):
+    box.deliver(mail("asha@home.example", ("fd.pdf", sbi()), subject="SBI FD Asha"))
+    assert only_file(api)["member_id"] == members[1]

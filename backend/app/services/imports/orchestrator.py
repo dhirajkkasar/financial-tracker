@@ -33,6 +33,7 @@ from app.schemas.responses.imports import (
     ParsedTransactionPreview,
 )
 from app.services.event_bus import ImportCompletedEvent, IEventBus
+from app.services.imports.fd_reconciler import match_stored_deposit
 from app.services.imports.nps_reconciler import drop_stored_rows, plan, scheme_key
 from app.services.imports.cas_reconciler import (
     keep_members_rows, match_stored_rows, split_events, unit_factor,
@@ -136,6 +137,9 @@ class ImportOrchestrator:
         if result.source == "nps":
             with self._uow_factory() as uow:
                 drop_stored_rows(result, uow, member_id)
+        if result.deposit is not None:
+            with self._uow_factory() as uow:
+                match_stored_deposit(result, uow, member_id)
         if result.source == "fidelity_open":
             self._warn_stale_open_lots(result, member_id, importer_kwargs)
         preview_id = self._store.put(result)
@@ -255,6 +259,11 @@ class ImportOrchestrator:
                 for asset in uow.assets.list(asset_type=AssetType.MF, active=None, member_ids=[member_id]):
                     if asset.identifier in isins:
                         assets_created.setdefault(asset.id, asset)
+
+            if result.deposit_asset_id is not None:
+                stored = uow.assets.get_by_id(result.deposit_asset_id)
+                if stored is not None:
+                    assets_created.setdefault(stored.id, stored)
 
             # Run post-processor for each asset type
             for _, asset in assets_created.items():

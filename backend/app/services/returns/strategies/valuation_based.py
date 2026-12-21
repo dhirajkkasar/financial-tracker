@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from app.engine.returns import OUTFLOW_TYPES
+from app.engine.returns import EXCLUDED_TYPES
 from app.repositories.unit_of_work import UnitOfWork
 from app.schemas.responses.returns import AssetReturnsResponse
 from app.services.returns.strategies.base import AssetReturnsStrategy
@@ -29,6 +29,7 @@ class ValuationBasedStrategy(AssetReturnsStrategy):
 
     def compute(self, asset, uow: UnitOfWork) -> AssetReturnsResponse:
         base = super().compute(asset, uow)
+        base = base.model_copy(update={"alltime_pnl": self.get_alltime_pnl(asset, uow, base.current_value)})
         if base.current_value is None:
             return base.model_copy(update={
                 "message": "No valuation entry found. Add one via /assets/{id}/valuations.",
@@ -37,32 +38,27 @@ class ValuationBasedStrategy(AssetReturnsStrategy):
 
     def get_portfolio_cashflows(self, asset, uow: UnitOfWork):
         """
-        Outflows only — interest and gains accumulate inside the account and are
-        already embedded in current_value (the portfolio terminal inflow). Including
-        intermediate INTEREST inflows alongside the terminal would double-count returns.
-        Applies to FD, RD, EPF, PPF, REAL_ESTATE.
+        Money the investor paid in or took out. Interest stays out: it accumulates inside
+        the account and is already in current_value (or in the closing amount below).
 
-        Returns [] for inactive assets: their terminal value is not included in
-        total_current, so including only outflows would produce an orphaned negative
-        cashflow with no corresponding positive terminal — corrupting portfolio XIRR.
+        A closed asset needs its exit in the list, or its purchases would be orphaned
+        outflows: a recorded sale/withdrawal is used as is, otherwise the closing amount
+        from _closing_cashflow(). With neither, the asset is left out ([]).
         """
-        if not asset.is_active:
-            return []
-        txns = uow.transactions.list_by_asset(asset.id)
-        return [
+        flows = [
             (t.date, t.amount_inr / 100.0)
-            for t in txns
-            if t.type.value in OUTFLOW_TYPES
+            for t in uow.transactions.list_by_asset(asset.id)
+            if t.type.value != "INTEREST" and t.type.value not in EXCLUDED_TYPES
         ]
+        if asset.is_active or any(amount > 0 for _, amount in flows):
+            return flows
+        closing = self._closing_cashflow(asset, uow)
+        return flows + [closing] if closing else []
 
-    def get_inactive_realized_gain(self, asset, uow: UnitOfWork) -> Optional[float]:
-        """
-        Realized gain from a closed fixed-income/valuation-based position.
-        Terminal gain = final_value − total_invested (earned interest / appreciation).
-        """
-        current = self.get_current_value(asset, uow)
-        invested = self.get_invested_value(asset, uow)
-        if current is None or invested is None:
+    def _closing_cashflow(self, asset, uow: UnitOfWork):
+        """(date, amount) received when the asset closed: the last valuation on record."""
+        valuations = uow.valuations.list_by_asset(asset.id)
+        if not valuations:
             return None
-        realized = current - invested
-        return realized if realized != 0 else None
+        last = max(valuations, key=lambda v: v.date)
+        return (last.date, last.value_inr / 100.0)

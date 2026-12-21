@@ -42,6 +42,12 @@ class ParsedTransaction:
     scheme_category: Optional[str] = None
     asset_class: Optional[str] = None     # e.g. "EQUITY", "DEBT" — overrides ASSET_CLASS_MAP if set
     forex_rate: Optional[float] = None    # USD/INR rate used for conversion
+    # CAS only: the row as printed (unsigned), whose PAN it belongs to, and the unit
+    # ratio of a face-value change (new units per old unit).
+    stated_amount_inr: Optional[float] = None
+    stated_units: Optional[float] = None
+    holder_pan: Optional[str] = None
+    split_ratio: Optional[float] = None
 
 
 @dataclass
@@ -54,6 +60,7 @@ class ParsedFundSnapshot:
     nav_price_inr: float        # INR per unit (not paise)
     market_value_inr: float     # total INR
     total_cost_inr: float       # cost basis INR
+    holder_pan: Optional[str] = None
 
 
 @dataclass
@@ -69,6 +76,9 @@ class ImportResult:
     # ids). Snapshot sources (fidelity_open) use it to tell unchanged rows
     # (dedup-skipped, still current) apart from stale rows (absent, prune).
     all_txn_ids: list[str] = field(default_factory=list)
+    # CAS only: (id of a stored row, the same row as parsed now). Commit refreshes these
+    # in place instead of inserting a second copy.
+    superseded: list[tuple[int, ParsedTransaction]] = field(default_factory=list)
     closing_valuation_inr: Optional[float] = None
     closing_valuation_date: Optional[date] = None
     closing_valuation_source: Optional[str] = None

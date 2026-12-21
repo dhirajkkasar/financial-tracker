@@ -1,5 +1,5 @@
 """
-MFPostProcessor — persists CAS snapshots after an MF import commit.
+MFPostProcessor — stores the CAS closing balance of a fund and sets its open/closed status.
 """
 from typing import ClassVar
 import logging
@@ -11,26 +11,31 @@ class MFPostProcessor:
     asset_types: ClassVar[list[str]] = ["MF"]
 
     def process(self, asset, import_result, uow) -> None:
-        with uow:
-            snapshot_count = 0
-            
-            for snap in import_result.snapshots or []:
-                if not (snap.isin == asset.identifier or snap.asset_name == asset.name):
-                    continue
+        # One section per folio: a fund held in two folios is only closed when both are empty.
+        sections = [s for s in import_result.snapshots or []
+                    if s.isin == asset.identifier or s.asset_name == asset.name]
+        if not sections:
+            return
+        latest = max(sections, key=lambda s: s.date)
+        closing_units = sum(s.closing_units for s in sections)
 
-                uow.cas_snapshots.create(
-                    asset_id=asset.id,
-                    date=snap.date,
-                    closing_units=snap.closing_units,
-                    nav_price_inr=round(snap.nav_price_inr * 100),
-                    market_value_inr=round(snap.market_value_inr * 100),
-                    total_cost_inr=round(snap.total_cost_inr * 100),
-                )
-                asset.is_active = snap.closing_units > 0
-                snapshot_count += 1
-                logger.info(
-                    "CAS snapshot saved for %s (id=%s): units=%.3f active=%s",
-                    asset.name, asset.id, snap.closing_units, asset.is_active,
-                )
-            logger.info("MFPostProcessor: %d snapshots saved for asset %s (id=%s)",
-                        snapshot_count, asset.name, asset.id)
+        previous = uow.cas_snapshots.get_latest_by_asset_id(asset.id)
+        if previous is not None:
+            if latest.date < previous.date:
+                return      # an older statement says nothing about today
+        # Set before create(): its flush saves the status together with the balance.
+        asset.is_active = closing_units > 0
+        if (previous is not None and latest.date == previous.date
+                and abs(previous.closing_units - closing_units) < 0.0005):
+            return          # same balance already on record
+
+        uow.cas_snapshots.create(
+            asset_id=asset.id,
+            date=latest.date,
+            closing_units=closing_units,
+            nav_price_inr=round(latest.nav_price_inr * 100),
+            market_value_inr=round(sum(s.market_value_inr for s in sections) * 100),
+            total_cost_inr=round(sum(s.total_cost_inr for s in sections) * 100),
+        )
+        logger.info("CAS snapshot saved for asset id=%s: units=%.3f active=%s",
+                    asset.id, closing_units, asset.is_active)

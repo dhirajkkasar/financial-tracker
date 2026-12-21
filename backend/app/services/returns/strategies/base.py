@@ -112,13 +112,15 @@ class AssetReturnsStrategy(ABC):
             if t.type.value not in EXCLUDED_TYPES
         ]
 
-    def get_inactive_realized_gain(self, asset, uow: UnitOfWork) -> Optional[float]:
-        """
-        Realized gain from a closed/inactive position for portfolio all-time P&L.
+    def get_alltime_pnl(self, asset, uow: UnitOfWork, current_value: Optional[float]) -> Optional[float]:
+        """Money out + today's value − money in, over the asset's whole life.
 
-        Returns None by default — market-based assets track realized gains through
-        the lot engine (st_realised_gain / lt_realised_gain) and need no extra pass.
-        ValuationBasedStrategy overrides this for fixed-income assets where the
-        terminal gain = final_value − invested.
+        Covers unrealised and realised profit, dividends and fees with one sum, from the
+        same cashflows XIRR uses, so the two can never disagree. None when the history
+        cannot support a figure (no cashflows, or an open holding without a price).
         """
-        return None
+        flows = self.get_portfolio_cashflows(asset, uow)
+        if not flows or (asset.is_active and current_value is None):
+            return None
+        held = (current_value or 0.0) if asset.is_active else 0.0
+        return round(sum(amount for _, amount in flows) + held, 2)

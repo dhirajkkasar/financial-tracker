@@ -39,11 +39,14 @@ class FDStrategy(ValuationBasedStrategy):
             fd_detail.maturity_date,
         )
 
-    def get_inactive_realized_gain(self, asset, uow: UnitOfWork) -> Optional[float]:
+    def _closing_cashflow(self, asset, uow: UnitOfWork):
         fd = uow.fd.get_by_asset_id(asset.id)
-        if fd is None or not fd.is_matured or fd.maturity_amount is None:
-            return super().get_inactive_realized_gain(asset, uow)
-        return (fd.maturity_amount - fd.principal_amount) / 100.0
+        if fd is None:
+            return super()._closing_cashflow(asset, uow)
+        if fd.maturity_amount is not None:
+            return (fd.maturity_date, fd.maturity_amount / 100.0)
+        payout = self.get_current_value(asset, uow)     # not recorded: use the formula
+        return (fd.maturity_date, payout) if payout is not None else None
 
     def build_cashflows(self, asset, uow: UnitOfWork):
         """XIRR uses maturity_amount at maturity_date (the contractual terminal cash flow)."""
@@ -85,6 +88,7 @@ class FDStrategy(ValuationBasedStrategy):
             current_value=current,
             current_pnl=pnl,
             current_pnl_pct=pnl_pct,
+            alltime_pnl=self.get_alltime_pnl(asset, uow, current),
             xirr=xirr,
         )
 

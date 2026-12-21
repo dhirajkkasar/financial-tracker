@@ -655,20 +655,19 @@ def test_valuation_based_get_portfolio_cashflows_outflows_only():
     assert all(f[1] < 0 for f in flows)
 
 
-def test_epf_get_portfolio_cashflows_outflows_only():
-    """EPF inherits ValuationBasedStrategy: interest excluded from portfolio cashflows."""
+def test_epf_portfolio_cashflows_count_money_leaving_but_not_interest():
+    """Interest stays in the balance; a transfer out has left it, so it is money received."""
     from app.services.returns.strategies.asset_types.epf import EPFStrategy
     strategy = EPFStrategy()
     asset = _make_asset(asset_type="EPF")
     txns = [
         _make_txn("CONTRIBUTION", -2_400_000, date(2023, 1, 1)),
         _make_txn("INTEREST",        480_000, date(2023, 12, 31)),
-        _make_txn("TRANSFER",        100_000, date(2024, 1, 1)),   # inflow — excluded
+        _make_txn("TRANSFER",        100_000, date(2024, 1, 1)),   # left the account — counted
     ]
     uow = _make_uow(transactions=txns)
     flows = strategy.get_portfolio_cashflows(asset, uow)
-    assert len(flows) == 1
-    assert flows[0][1] == -24_000.0   # -2_400_000 paise / 100
+    assert [amount for _, amount in flows] == [-24_000.0, 1_000.0]
 
 
 def test_fd_get_portfolio_cashflows_no_maturity_terminal():
@@ -689,20 +688,9 @@ def test_fd_get_portfolio_cashflows_no_maturity_terminal():
     assert flows[0][1] == -100_000.0   # principal in INR
 
 
-# ── get_inactive_realized_gain — base (MarketBasedStrategy) ───────────────
+# ── get_alltime_pnl — closed positions ───────────────────
 
-def test_base_get_inactive_realized_gain_returns_none():
-    """Market-based assets handle realized gains via lot engine — base returns None."""
-    from app.services.returns.strategies.asset_types.stock_in import StockINStrategy
-    strategy = StockINStrategy()
-    asset = _make_asset(asset_type="STOCK_IN", is_active=False)
-    uow = _make_uow()
-    assert strategy.get_inactive_realized_gain(asset, uow) is None
-
-
-# ── get_inactive_realized_gain — ValuationBasedStrategy ───────────────────
-
-def test_valuation_based_get_inactive_realized_gain_returns_terminal_gain():
+def test_valuation_based_closed_alltime_pnl_returns_terminal_gain():
     """PPF inactive: returns last_valuation - contributions."""
     from app.services.returns.strategies.asset_types.ppf import PPFStrategy
     strategy = PPFStrategy()
@@ -715,22 +703,22 @@ def test_valuation_based_get_inactive_realized_gain_returns_terminal_gain():
         _make_txn("CONTRIBUTION",  -2_000_000, date(2021, 1, 1)),
     ]
     uow = _make_uow(valuations=[v], transactions=txns)
-    gain = strategy.get_inactive_realized_gain(asset, uow)
+    gain = strategy.get_alltime_pnl(asset, uow, None)
     # current_value=150000, invested=120000 → gain=30000
     assert gain is not None
     assert abs(gain - 30_000.0) < 0.01
 
 
-def test_valuation_based_get_inactive_realized_gain_no_valuation_returns_none():
+def test_valuation_based_closed_alltime_pnl_no_valuation_returns_none():
     """No valuation entry → current_value is None → return None."""
     from app.services.returns.strategies.asset_types.ppf import PPFStrategy
     strategy = PPFStrategy()
     asset = _make_asset(asset_type="PPF", is_active=False)
     uow = _make_uow(valuations=[], transactions=[])
-    assert strategy.get_inactive_realized_gain(asset, uow) is None
+    assert strategy.get_alltime_pnl(asset, uow, None) is None
 
 
-def test_fd_get_inactive_realized_gain_returns_earned_interest():
+def test_fd_closed_alltime_pnl_returns_earned_interest():
     """Matured FD: realized gain = maturity_amount - principal."""
     from app.services.returns.strategies.asset_types.fd import FDStrategy
     strategy = FDStrategy()
@@ -744,13 +732,13 @@ def test_fd_get_inactive_realized_gain_returns_earned_interest():
     )
     contrib = _make_txn("CONTRIBUTION", -10_000_000, date(2022, 1, 1))
     uow = _make_uow(fd_detail=fd, transactions=[contrib])
-    gain = strategy.get_inactive_realized_gain(asset, uow)
+    gain = strategy.get_alltime_pnl(asset, uow, None)
     # Matured FD: falls back to formula (maturity_amount=None) → current_value - principal
     assert gain is not None
     assert gain > 0   # earned interest is positive
 
 
-def test_rd_get_inactive_realized_gain_returns_earned_interest():
+def test_rd_closed_alltime_pnl_returns_earned_interest():
     """Matured RD: realized gain = rd_maturity_amount - total_contributions."""
     from app.services.returns.strategies.asset_types.rd import RDStrategy
     strategy = RDStrategy()
@@ -763,7 +751,7 @@ def test_rd_get_inactive_realized_gain_returns_earned_interest():
     )
     contribs = [_make_txn("CONTRIBUTION", -500_000, date(2023, i, 1)) for i in range(1, 13)]
     uow = _make_uow(fd_detail=fd, transactions=contribs)
-    gain = strategy.get_inactive_realized_gain(asset, uow)
+    gain = strategy.get_alltime_pnl(asset, uow, None)
     # Falls back to formula (maturity_amount=None) → compute_rd_maturity - total_invested
     assert gain is not None
     assert gain > 0

@@ -16,6 +16,24 @@ LOT_TYPES = {"BUY", "SIP", "CONTRIBUTION", "VEST"}
 ALLOWED_PAGE_SIZES = {10, 25, 50}
 
 
+_MONEY_IN = {"BUY", "SIP", "CONTRIBUTION", "VEST", "SWITCH_IN"}
+_MONEY_OUT = {"SELL", "REDEMPTION", "DIVIDEND", "WITHDRAWAL", "SWITCH_OUT", "TRANSFER"}
+
+
+def _signed_paise(txn_type: str, amount_inr: float) -> int:
+    """Paise with the sign the type implies (purchases negative, proceeds positive).
+
+    A purchase typed as a positive amount would count as money received and inflate XIRR.
+    INTEREST, BILLING and BONUS keep the caller's sign: corrections and TDS go either way.
+    """
+    paise = round(amount_inr * 100)
+    if txn_type in _MONEY_IN:
+        return -abs(paise)
+    if txn_type in _MONEY_OUT:
+        return abs(paise)
+    return paise
+
+
 def _generate_txn_id(asset_id: int, txn_type: str, date: str, amount_paise: int, units) -> str:
     raw = f"{asset_id}|{txn_type}|{date}|{amount_paise}|{units or ''}"
     return hashlib.sha256(raw.encode()).hexdigest()
@@ -31,7 +49,7 @@ class TransactionService:
             if not asset:
                 raise NotFoundError(f"Asset {asset_id} not found")
 
-            amount_paise = round(body.amount_inr * 100)
+            amount_paise = _signed_paise(body.type.value, body.amount_inr)
             charges_paise = round(body.charges_inr * 100)
 
             txn_id = body.txn_id or _generate_txn_id(
@@ -74,7 +92,8 @@ class TransactionService:
                 raise NotFoundError(f"Transaction {txn_id_int} not found for asset {asset_id}")
             update_data = body.model_dump(exclude_none=True)
             if "amount_inr" in update_data:
-                update_data["amount_inr"] = round(update_data["amount_inr"] * 100)
+                txn_type = (body.type or txn.type).value
+                update_data["amount_inr"] = _signed_paise(txn_type, update_data["amount_inr"])
             if "charges_inr" in update_data:
                 update_data["charges_inr"] = round(update_data["charges_inr"] * 100)
             return uow.transactions.update(txn, **update_data)

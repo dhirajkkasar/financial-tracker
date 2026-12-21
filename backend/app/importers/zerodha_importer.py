@@ -65,7 +65,7 @@ class ZerodhaImporter(BaseImporter):
         sym = symbol.strip().upper()
         # Sovereign Gold Bonds: NSE symbols start with 'SGB'
         if sym.startswith("SGB"):
-            return "GOLD"
+            return "SGB"
         # Gold ETFs: exact match against known tickers
         if sym in self._GOLD_ETF_SYMBOLS:
             return "GOLD"

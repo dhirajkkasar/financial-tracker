@@ -35,6 +35,12 @@ class _OpenLot:
     unrealised_gain: Optional[float]
 
 
+# Fund houses round units to 3-4 decimals, so a full exit can leave a sliver.
+_UNIT_TOLERANCE = 0.01
+# Float noise left after matching sells to lots; no provider issues units this small.
+_ROUNDING_UNITS = 1e-6
+
+
 def _compute_total_units(txns) -> float:
     """Sum net units across transactions using add/sub type sets."""
     total = 0.0
@@ -80,6 +86,15 @@ class MarketBasedStrategy(AssetReturnsStrategy):
         price_inr = price_entry.price_inr / 100  # paise -> INR
         return round(total_units * price_inr, 2)
 
+    def get_portfolio_cashflows(self, asset, uow: UnitOfWork):
+        """All real cash events; none when more units were sold than ever bought.
+
+        A sale whose purchase was never recorded would otherwise count as pure profit.
+        """
+        if _compute_total_units(uow.transactions.list_by_asset(asset.id)) < -_UNIT_TOLERANCE:
+            return []
+        return super().get_portfolio_cashflows(asset, uow)
+
     def _build_lots_sells(self, txns) -> tuple[list[_Lot], list[_Sell]]:
         """Build _Lot and _Sell lists from transactions (sorted by date)."""
         return LotHelper(stcg_days=self.stcg_days).build_lots_sells(txns)
@@ -105,7 +120,7 @@ class MarketBasedStrategy(AssetReturnsStrategy):
         open_lots: list[_OpenLot] = []
         for lot in lots:
             units_remaining = lot.units - sold_units.get(lot.lot_id, 0.0)
-            if units_remaining <= 0:
+            if units_remaining <= _ROUNDING_UNITS:
                 continue
 
             scale = units_remaining / lot.units if lot.units else 0.0
@@ -150,7 +165,7 @@ class MarketBasedStrategy(AssetReturnsStrategy):
 
         open_lots, _ = self._match_and_get_open_lots(lots, sells, current_price=None)
 
-        if not open_lots:
+        if not open_lots or not asset.is_active:
             # Fully redeemed — no remaining position; return total historical cost for gains display
             return sum(lot.buy_amount_inr for lot in lots)
 
@@ -205,9 +220,10 @@ class MarketBasedStrategy(AssetReturnsStrategy):
             except Exception:
                 pass
 
-        # all-time P&L = current unrealised P&L + realised
-        current_pnl = base.current_pnl
-        alltime_pnl = (current_pnl or 0.0) + (st_realised or 0.0) + (lt_realised or 0.0)
+        alltime_pnl = self.get_alltime_pnl(asset, uow, base.current_value)
+        message = base.message
+        if total_units < -_UNIT_TOLERANCE:
+            message = "Sold more units than were bought. Add the missing purchase to see profit and XIRR."
 
         # CAGR
         cagr = None
@@ -226,6 +242,7 @@ class MarketBasedStrategy(AssetReturnsStrategy):
             "st_realised_gain": st_realised,
             "lt_realised_gain": lt_realised,
             "alltime_pnl": alltime_pnl,
+            "message": message,
             "cagr": cagr,
             "price_is_stale": price_entry.is_stale if price_entry else None,
             "price_fetched_at": price_entry.fetched_at.isoformat() if price_entry and price_entry.fetched_at else None,

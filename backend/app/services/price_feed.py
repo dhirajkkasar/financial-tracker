@@ -371,7 +371,7 @@ FETCHER_REGISTRY: dict[AssetType, PriceFetcher] = {
     AssetType.RSU:        YFinanceFetcher(suffix=""),
     AssetType.GOLD:       GoldFetcher(),
     AssetType.NPS:        NPSNavFetcher(),
-    # SGB: no live feed — skip (valuation-based in practice)
+    AssetType.SGB:        GoldFetcher(),   # NSE quote, by symbol in the asset name
 }
 # PPF, EPF, FD, RD, REAL_ESTATE → no entry = no price feed
 

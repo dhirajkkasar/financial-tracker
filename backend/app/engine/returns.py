@@ -38,6 +38,9 @@ def compute_xirr(cashflows: list[tuple[date, float]], asset_name="unknown") -> f
     amounts = [cf[1] for cf in cashflows]
     if not any(a < 0 for a in amounts) or not any(a > 0 for a in amounts):
         return None
+    # Money in and out on one day has no holding period to annualise.
+    if len({cf[0] for cf in cashflows}) < 2:
+        return None
 
     try:
         dates = [cf[0] for cf in cashflows]

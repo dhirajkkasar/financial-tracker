@@ -38,41 +38,44 @@ class RDStrategy(ValuationBasedStrategy):
         elapsed = max(0, min(elapsed, total_months))
         return compute_rd_maturity(principal_inr, fd_detail.interest_rate_pct, elapsed)
 
-    def get_inactive_realized_gain(self, asset, uow: UnitOfWork) -> Optional[float]:
+    @staticmethod
+    def _installments(fd, count: int) -> list[tuple[date_cls, float]]:
+        """The first `count` monthly installments, on the start date's day of the month."""
+        amount = fd.principal_amount / 100.0
+        flows = []
+        for i in range(count):
+            raw_month = fd.start_date.month + i
+            year = fd.start_date.year + (raw_month - 1) // 12
+            month = ((raw_month - 1) % 12) + 1
+            day = min(fd.start_date.day, calendar.monthrange(year, month)[1])
+            flows.append((date_cls(year, month, day), -amount))
+        return flows
+
+    def get_portfolio_cashflows(self, asset, uow: UnitOfWork):
+        """Installments paid so far (only the first is stored as a transaction) + maturity if closed."""
         fd = uow.fd.get_by_asset_id(asset.id)
-        if fd is None or not fd.is_matured or fd.maturity_amount is None:
-            return super().get_inactive_realized_gain(asset, uow)
-        invested = self.get_invested_value(asset, uow)
-        if invested is None:
-            return None
-        return fd.maturity_amount / 100.0 - invested
+        if fd is None:
+            return super().get_portfolio_cashflows(asset, uow)
+        total = _calendar_months(fd.start_date, fd.maturity_date)
+        if asset.is_active:
+            paid = max(0, min(_calendar_months(fd.start_date, date_cls.today()), total))
+            return self._installments(fd, paid)
+        payout = (fd.maturity_amount / 100.0 if fd.maturity_amount is not None
+                  else compute_rd_maturity(fd.principal_amount / 100.0, fd.interest_rate_pct, total))
+        return self._installments(fd, total) + [(fd.maturity_date, payout)]
 
     def build_cashflows(self, asset, uow: UnitOfWork):
         """XIRR: monthly installments as outflows + maturity_amount as terminal inflow."""
         fd = uow.fd.get_by_asset_id(asset.id)
-        cashflows = []
-
-        if fd is not None:
-            principal_inr = fd.principal_amount / 100.0
-            total_months = _calendar_months(fd.start_date, fd.maturity_date)
-
-            # One outflow per month on the same day-of-month as start_date
-            start = fd.start_date
-            for i in range(total_months):
-                raw_month = start.month + i
-                year = start.year + (raw_month - 1) // 12
-                month = ((raw_month - 1) % 12) + 1
-                day = min(start.day, calendar.monthrange(year, month)[1])
-                cashflows.append((date_cls(year, month, day), -principal_inr))
-
-            # Terminal inflow at maturity
-            if fd.is_matured and fd.maturity_amount is not None:
-                maturity_inr = fd.maturity_amount / 100.0
-            else:
-                maturity_inr = compute_rd_maturity(principal_inr, fd.interest_rate_pct, total_months)
-            cashflows.append((fd.maturity_date, maturity_inr))
-
-        return cashflows
+        if fd is None:
+            return []
+        total_months = _calendar_months(fd.start_date, fd.maturity_date)
+        if fd.is_matured and fd.maturity_amount is not None:
+            maturity_inr = fd.maturity_amount / 100.0
+        else:
+            maturity_inr = compute_rd_maturity(
+                fd.principal_amount / 100.0, fd.interest_rate_pct, total_months)
+        return self._installments(fd, total_months) + [(fd.maturity_date, maturity_inr)]
 
     def compute(self, asset, uow: UnitOfWork) -> AssetReturnsResponse:
         """Use build_cashflows directly — the maturity terminal is already included."""
@@ -91,5 +94,6 @@ class RDStrategy(ValuationBasedStrategy):
             current_value=current,
             current_pnl=pnl,
             current_pnl_pct=pnl_pct,
+            alltime_pnl=self.get_alltime_pnl(asset, uow, current),
             xirr=xirr,
         )

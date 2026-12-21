@@ -21,6 +21,7 @@ class ReturnResponse(BaseModel):
     xirr: Optional[float] = None
     cagr: Optional[float] = None
     absolute_return: Optional[float] = None
+    alltime_pnl: Optional[float] = None  # unrealised + realised + dividends − fees
     total_invested: Optional[float] = None
     current_value: Optional[float] = None
     message: Optional[str] = None
@@ -64,6 +65,8 @@ class LotsResponse(BaseModel):
 class OverviewReturnsResponse(BaseModel):
     total_invested: float  # INR
     total_current_value: float  # INR
+    current_pnl: Optional[float] = None  # unrealised, open holdings
+    alltime_pnl: Optional[float] = None  # unrealised + realised + dividends, closed holdings included
     absolute_return: Optional[float] = None
     xirr: Optional[float] = None
     st_unrealised_gain: Optional[float] = None

@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import hashlib
+from dataclasses import dataclass
 from datetime import date
+from typing import Collection, Optional
 
-from app.middleware.error_handler import AppError, ValidationError
+from app.middleware.error_handler import AppError, ConflictError, ValidationError
 from app.repositories.unit_of_work import IUnitOfWorkFactory
 from app.schemas.inbox import (
     ConnectionTestResponse, IdentifiedFile, IdentifiedMessage, InboxSettingsResponse, InboxSettingsUpdate,
@@ -24,6 +26,25 @@ def birth_date_key(member_id: int) -> str:
 class MailboxUnavailable(AppError):
     status_code = 502
     code = "MAILBOX_UNAVAILABLE"
+
+
+@dataclass(frozen=True)
+class OpenedFile:
+    header: MessageHeader
+    digest: str                 # of the file as sent
+    filename: str
+    status: str                 # ready, waiting or duplicate
+    reason: Optional[str]
+    kind: Optional[str]
+    member_id: Optional[int]
+    content: bytes              # without password; empty when it could not be opened
+
+
+@dataclass(frozen=True)
+class OpenedMessage:
+    header: MessageHeader
+    reason: Optional[str]       # why it was ignored
+    files: list[OpenedFile]
 
 
 class InboxService:
@@ -92,8 +113,11 @@ class InboxService:
         return [Person(i, pan, name, date.fromisoformat(births[i]) if births[i] else None, tuple(addresses.get(i, ())))
                 for i, pan, name in members]
 
-    def identify(self) -> list[IdentifiedMessage]:
-        """What each waiting file is and whose. Files are opened in memory; nothing is saved."""
+    def open_waiting(self, settled: Collection[tuple[str, str]] = (), done: Collection[str] = ()) -> list[OpenedMessage]:
+        """Unprocessed emails with their files opened, in memory only.
+
+        `settled` files, (message key, digest), are left out. A file in `done` came in another email before.
+        """
         people = self._people()
         own = {a for p in people for a in p.addresses}
         try:
@@ -103,29 +127,30 @@ class InboxService:
         except MailboxError as exc:
             raise MailboxUnavailable(str(exc)) from exc
         cams_password = self._secrets.get(CAMS_PASSWORD)
-        seen: set[str] = set()
+        seen = set(done)
         found = []
         for h in headers:
-            files, reason = [], reasons[h.key]
-            if reason is None:
-                addresses = [h.sender.lower(), *recipients(raw[h.key])]
-                by_household = h.sent_from_here or h.sender.lower() in own
-                subject = h.subject if by_household else ""
-                files = [self._identify_file(a, people, addresses, subject, cams_password, seen) for a in attachments(raw[h.key])]
-                reason = None if files else "no PDF or CSV attached"
-            found.append(IdentifiedMessage(key=h.key, sender=h.sender, subject=h.subject, received_at=h.received_at,
-                                           status="read" if files else "ignored", reason=reason, files=files))
+            if reasons[h.key] is not None:
+                found.append(OpenedMessage(h, reasons[h.key], []))
+                continue
+            by_household = h.sent_from_here or h.sender.lower() in own
+            addresses, subject = [h.sender.lower(), *recipients(raw[h.key])], h.subject if by_household else ""
+            attached = {hashlib.sha256(a.content).hexdigest(): a for a in attachments(raw[h.key])}
+            files = []
+            for digest, a in attached.items():
+                if (h.key, digest) not in settled:
+                    files.append(self._open(h, digest, a, people, addresses, subject, cams_password, digest in seen))
+                    seen.add(digest)
+            found.append(OpenedMessage(h, None if attached else "no PDF or CSV attached", files))
         return found
 
     @staticmethod
-    def _identify_file(a: Attachment, people, addresses, subject, cams_password, seen: set[str]) -> IdentifiedFile:
-        def result(status, reason=None, kind=None, member_id=None):
-            return IdentifiedFile(filename=a.filename, status=status, reason=reason, kind=kind, member_id=member_id)
+    def _open(h: MessageHeader, digest: str, a: Attachment, people, addresses, subject, cams_password, repeated) -> OpenedFile:
+        def result(status, reason=None, kind=None, member_id=None, content=b""):
+            return OpenedFile(h, digest, a.filename, status, reason, kind, member_id, content)
 
-        digest = hashlib.sha256(a.content).hexdigest()
-        if digest in seen:
+        if repeated:
             return result("duplicate", "the same file is in another email")
-        seen.add(digest)
         try:
             opened = open_file(a.filename, a.content, people, cams_password)
         except CannotRead as exc:
@@ -135,7 +160,34 @@ class InboxService:
             return result("waiting", "did not recognise this statement")
         member_id, unsure = find_member(opened, people, addresses, subject)
         reason = unsure or (None if kind in IMPORTABLE else "format not supported yet")
-        return result("waiting" if reason else "ready", reason, kind, member_id)
+        return result("waiting" if reason else "ready", reason, kind, member_id, opened.content)
+
+    def reopen(self, row, member_id: int) -> OpenedFile:
+        """Fetch a file seen before again. Its email was trusted then, and cannot have changed."""
+        try:
+            raw = self._mailbox.fetch([row.message_key]).get(row.message_key)
+        except MailboxError as exc:
+            raise MailboxUnavailable(str(exc)) from exc
+        same = [a for a in attachments(raw or b"") if hashlib.sha256(a.content).hexdigest() == row.digest]
+        if not same:
+            raise ConflictError("This email is no longer in the mailbox. Send the file again.")
+        try:
+            opened = open_file(same[0].filename, same[0].content, self._people(), self._secrets.get(CAMS_PASSWORD))
+        except CannotRead as exc:
+            raise ConflictError(f"This file cannot be opened: {exc}.") from exc
+        header = MessageHeader(row.message_key, row.sender, row.subject, row.received_at, ())
+        return OpenedFile(header, row.digest, row.filename, "ready", None, row.kind, member_id, opened.content)
+
+    def identify(self) -> list[IdentifiedMessage]:
+        """What each waiting file is and whose. Nothing is saved."""
+        return [
+            IdentifiedMessage(
+                key=m.header.key, sender=m.header.sender, subject=m.header.subject, received_at=m.header.received_at,
+                status="ignored" if m.reason else "read", reason=m.reason,
+                files=[IdentifiedFile(filename=f.filename, kind=f.kind, member_id=f.member_id, status=f.status, reason=f.reason)
+                       for f in m.files])
+            for m in self.open_waiting()
+        ]
 
     def unprocessed(self) -> list[MessageHeader]:
         try:

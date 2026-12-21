@@ -81,6 +81,14 @@ class ParsedDeposit:
         return f"{self.bank}:{self.account}:{self.start_date}"
 
 
+@dataclass(frozen=True)
+class ClosingUnits:
+    """Units of one holding at the end of a statement, as printed."""
+    name: str
+    day: date
+    units: float
+
+
 @dataclass
 class ImportResult:
     """Result of parsing a file."""
@@ -88,7 +96,8 @@ class ImportResult:
     transactions: list[ParsedTransaction] = field(default_factory=list)
     snapshots: list[ParsedFundSnapshot] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
-    warnings: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)       # something may be wrong
+    notices: list[str] = field(default_factory=list)        # worth showing, nothing wrong
     duplicate_count: int = 0
     # Every parsed txn_id before deduplication (superset of transactions'
     # ids). Snapshot sources (fidelity_open) use it to tell unchanged rows
@@ -99,6 +108,8 @@ class ImportResult:
     superseded: list[tuple[int, ParsedTransaction]] = field(default_factory=list)
     # Rows the deduplicator left out because their txn_id is already stored.
     recognised: list[ParsedTransaction] = field(default_factory=list)
+    # NPS only.
+    closing_units: list[ClosingUnits] = field(default_factory=list)
     # FD advices only: the terms, and the stored FD they are about if there is one.
     deposit: Optional[ParsedDeposit] = None
     deposit_asset_id: Optional[int] = None

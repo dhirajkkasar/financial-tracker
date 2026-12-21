@@ -2,6 +2,7 @@ import re
 from datetime import date, datetime
 from typing import Literal, Optional
 
+from app.schemas.responses.imports import ParsedTransactionPreview
 from pydantic import BaseModel, ConfigDict, SecretStr, field_validator
 
 
@@ -89,3 +90,28 @@ class IdentifiedMessage(BaseModel):
     status: Literal["read", "ignored"]
     reason: Optional[str] = None
     files: list[IdentifiedFile] = []
+
+
+class CheckedFile(BaseModel):
+    """What became of a file, or in a dry run would. `matched` means everything in it was already in the tracker."""
+    model_config = ConfigDict(from_attributes=True)
+
+    id: Optional[int] = None
+    filename: str
+    sender: str
+    subject: str
+    received_at: Optional[datetime] = None
+    kind: Optional[str] = None
+    member_id: Optional[int] = None
+    status: Literal["saved", "matched", "waiting", "duplicate", "dismissed"]
+    reasons: list[str] = []
+    added: int = 0
+    matched: int = 0
+    batch_id: Optional[int] = None
+    new: list[ParsedTransactionPreview] = []        # only in the answer to a check
+
+
+class CheckResponse(BaseModel):
+    dry_run: bool
+    files: list[CheckedFile]
+    ignored: int        # emails from others, or without a statement

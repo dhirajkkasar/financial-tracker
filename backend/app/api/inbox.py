@@ -1,10 +1,14 @@
-from fastapi import APIRouter, Depends
+from typing import Literal, Optional
 
-from app.api.dependencies import get_inbox_service
+from fastapi import APIRouter, Depends, Query
+
+from app.api.dependencies import get_inbox_service, get_statement_check_service
 from app.schemas.inbox import (
+    CheckedFile, CheckResponse,
     ConnectionTestResponse, IdentifiedMessage, InboxMessageHeader, InboxSettingsResponse, InboxSettingsUpdate,
 )
 from app.services.inbox.inbox_service import InboxService
+from app.services.inbox.check_service import StatementCheckService
 
 router = APIRouter(prefix="/inbox", tags=["inbox"])
 
@@ -35,3 +39,35 @@ def list_unprocessed_messages(service: InboxService = Depends(get_inbox_service)
 def identify_messages(service: InboxService = Depends(get_inbox_service)):
     """Open what is waiting and say what each file is and whose. Saves nothing."""
     return service.identify()
+
+
+@router.post("/check", response_model=CheckResponse)
+def check_now(
+    dry_run: bool = Query(False, description="Report what would happen, and write nothing"),
+    service: StatementCheckService = Depends(get_statement_check_service),
+):
+    """Import what is waiting. Only files that raise no doubt are saved; the others wait with a reason."""
+    return service.check(dry_run=dry_run)
+
+
+@router.get("/files", response_model=list[CheckedFile])
+def list_inbox_files(
+    status: Optional[Literal["waiting", "saved", "matched", "dismissed", "duplicate"]] = None,
+    service: StatementCheckService = Depends(get_statement_check_service),
+):
+    return service.files(status)
+
+
+@router.post("/files/{file_id}/approve", response_model=CheckedFile)
+def approve_inbox_file(
+    file_id: int,
+    member_id: Optional[int] = Query(None, description="Whose file it is, when the tracker could not tell"),
+    service: StatementCheckService = Depends(get_statement_check_service),
+):
+    """Save a waiting file in spite of its reasons. 409 if those are no longer the ones shown."""
+    return service.approve(file_id, member_id)
+
+
+@router.post("/files/{file_id}/dismiss", response_model=CheckedFile)
+def dismiss_inbox_file(file_id: int, service: StatementCheckService = Depends(get_statement_check_service)):
+    return service.dismiss(file_id)

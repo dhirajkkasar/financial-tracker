@@ -949,6 +949,42 @@ def cmd_inbox_identify() -> list:
     return messages
 
 
+def _print_inbox_file(f: dict, names: dict, dry_run: bool = False) -> None:
+    status = {"saved": "would save"}.get(f["status"], f["status"]) if dry_run else f["status"]
+    number = f"#{f['id']} " if f["id"] else ""
+    print(f"{status:10}  {f['kind'] or '?':15}  {names.get(f['member_id'], '?'):12}  {number}{f['filename']}"
+          f"  (new: {f['added']}, already there: {f['matched']})")
+    for reason in f["reasons"]:
+        print(f"            - {reason}")
+
+
+def cmd_inbox_check(dry_run: bool = False) -> dict:
+    names = {m["id"]: m["name"] for m in _api("get", "/members")}
+    result = _api("post", f"/inbox/check?dry_run={str(dry_run).lower()}")
+    for f in result["files"]:
+        _print_inbox_file(f, names, dry_run)
+    print(f"{result['ignored']} other email(s) ignored." + (" Dry run: nothing was saved." if dry_run else ""))
+    if not dry_run and any(f["status"] == "waiting" for f in result["files"]):
+        print("Waiting files: fintrack inbox approve <number>, or fintrack inbox dismiss <number>")
+    return result
+
+
+def cmd_inbox_waiting() -> list:
+    names = {m["id"]: m["name"] for m in _api("get", "/members")}
+    files = _api("get", "/inbox/files?status=waiting")
+    for f in files:
+        _print_inbox_file(f, names)
+    print(f"{len(files)} file(s) waiting")
+    return files
+
+
+def cmd_inbox_settle(action: str, file_id: int, pan: str | None = None) -> dict:
+    query = f"?member_id={resolve_or_create_member(pan)}" if pan else ""
+    f = _api("post", f"/inbox/files/{file_id}/{action}{query}")
+    print(f"{f['filename']}: {f['status']}")
+    return f
+
+
 def cmd_backup(folder: str | None = None):
     import backup as _backup
     _backup.backup_to_drive(folder_name=folder)
@@ -1261,6 +1297,14 @@ def build_parser() -> argparse.ArgumentParser:
     inbox_sub.add_parser("setup", help="Enter the mailbox and statement passwords (kept in the Keychain)")
     inbox_sub.add_parser("test", help="Check that the mailbox can be read")
     inbox_sub.add_parser("identify", help="Open waiting statements and say what and whose they are; saves nothing")
+    p_check = inbox_sub.add_parser("check", help="Import waiting statements; anything doubtful waits for you")
+    p_check.add_argument("--dry-run", action="store_true", help="Say what would happen and save nothing")
+    inbox_sub.add_parser("waiting", help="List files waiting for a decision, and why")
+    p_approve = inbox_sub.add_parser("approve", help="Save a waiting file in spite of its reasons")
+    p_approve.add_argument("file_id", type=int)
+    p_approve.add_argument("--pan", help="Whose file it is, when the tracker could not tell")
+    p_dismiss = inbox_sub.add_parser("dismiss", help="Finish with a waiting file without saving it")
+    p_dismiss.add_argument("file_id", type=int)
     inbox_sub.add_parser("list", help="List messages not processed yet, and who signed them")
 
     p_itr = sub.add_parser("itr", help="ITR preparation (per PAN, per assessment year)")
@@ -1338,7 +1382,9 @@ def main():
                             auto_yes=args.auto_yes)
 
     elif args.command == "inbox":
-        {"setup": cmd_inbox_setup, "test": cmd_inbox_test, "list": cmd_inbox_list,
+        {"check": lambda: cmd_inbox_check(args.dry_run), "waiting": cmd_inbox_waiting,
+         "approve": lambda: cmd_inbox_settle("approve", args.file_id, args.pan),
+         "dismiss": lambda: cmd_inbox_settle("dismiss", args.file_id), "setup": cmd_inbox_setup, "test": cmd_inbox_test, "list": cmd_inbox_list,
          "identify": cmd_inbox_identify}[args.inbox_command]()
 
     elif args.command == "add-member":

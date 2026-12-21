@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from app.models import ImportBatch, ImportChange, InboxMessage, MemberAddress
+from app.models import ImportBatch, ImportChange, InboxFile, InboxMessage, MemberAddress
 
 BACKEND = Path(__file__).resolve().parents[2]
 
@@ -27,7 +27,7 @@ def test_fresh_sqlite_database_upgrades_to_head(tmp_path):
     _upgrade(db)
     with sqlite3.connect(db) as conn:
         assert {"itr_returns", "tax_loss_carryforwards", "transactions",
-                "import_batches", "import_changes", "inbox_messages", "member_addresses"} <= _tables(conn)
+                "import_batches", "import_changes", "inbox_messages", "inbox_files", "member_addresses"} <= _tables(conn)
 
 
 def test_database_in_use_gains_import_batches_and_keeps_its_rows(tmp_path):
@@ -43,6 +43,6 @@ def test_database_in_use_gains_import_batches_and_keeps_its_rows(tmp_path):
     _upgrade(db)
     with sqlite3.connect(db) as conn:
         assert conn.execute("select * from assets").fetchall() == before
-        for model in (ImportBatch, ImportChange, InboxMessage, MemberAddress):
+        for model in (ImportBatch, ImportChange, InboxFile, InboxMessage, MemberAddress):
             columns = {r[1] for r in conn.execute(f"pragma table_info({model.__tablename__})")}
             assert columns == {c.name for c in model.__table__.columns}

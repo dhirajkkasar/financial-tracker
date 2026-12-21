@@ -121,7 +121,7 @@ def _pdf_kind(text: str) -> Optional[str]:
     if "consolidated account statement" in t and "cdsl demat account" in t:
         return "cdsl"
     if "nps transaction statement" in t:
-        return "nps_pdf"
+        return "nps"
     if "passbook" in t and re.search(r"provident fund|epfo", t):
         return "epf"
     if "paasa" in t or ("weekly snapshot" in t and "direct investing" in t):

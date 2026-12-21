@@ -34,17 +34,20 @@ class NPSImporter(BaseImporter):
                 return result
             schemes = self._parse_scheme_blocks(txn_section)
             for scheme_name, rows in schemes:
-                for row in rows:
-                    txn = self._parse_transaction_row(row, scheme_name, tier)
-                    if txn is not None:
-                        result.transactions.append(txn)
-                    elif not self._is_balance(row) and (row["amount"] or row["units"]):
-                        result.warnings.append(
-                            f"{scheme_name}: row not understood and left out: {row['date']} {row['description']}")
-                self._check_total(scheme_name, rows, result)
+                self._read_scheme(scheme_name, rows, tier, result)
         except Exception as e:
             result.errors.append(f"Failed to parse NPS file: {e}")
         return result
+
+    def _read_scheme(self, scheme_name: str, rows: list[dict], tier: str, result: ImportResult) -> None:
+        for row in rows:
+            txn = self._parse_transaction_row(row, scheme_name, tier)
+            if txn is not None:
+                result.transactions.append(txn)
+            elif not self._is_balance(row) and (row["amount"] or row["units"]):
+                result.warnings.append(
+                    f"{scheme_name}: row not understood and left out: {row['date']} {row['description']}")
+        self._check_total(scheme_name, rows, result)
 
     @staticmethod
     def _is_balance(row: dict) -> bool:
@@ -139,9 +142,9 @@ class NPSImporter(BaseImporter):
 
     @staticmethod
     def _parse_date(s: str):
-        """Accept %d-%b-%Y, %Y-%m-%d, and %d/%m/%Y."""
+        """Accept %d-%b-%Y, %d-%b-%y, %Y-%m-%d, and %d/%m/%Y."""
         s = (s or "").strip()
-        for fmt in ("%d-%b-%Y", "%Y-%m-%d", "%d/%m/%Y"):
+        for fmt in ("%d-%b-%Y", "%d-%b-%y", "%Y-%m-%d", "%d/%m/%Y"):
             try:
                 return datetime.strptime(s, fmt).date()
             except ValueError:

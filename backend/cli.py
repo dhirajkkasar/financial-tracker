@@ -191,9 +191,10 @@ def cmd_import_cas(file_path: str, member_id: int) -> dict:
 
 
 def cmd_import_nps(file_path: str, member_id: int) -> dict:
-    _check_file(file_path, (".csv",))
+    _check_file(file_path, (".csv", ".pdf"))
+    fmt = "pdf" if file_path.lower().endswith(".pdf") else "csv"
     with open(file_path, "rb") as f:
-        preview = _api("post", f"/import/preview-file?source=nps&format=csv&member_id={member_id}", files={"file": f})
+        preview = _api("post", f"/import/preview-file?source=nps&format={fmt}&member_id={member_id}", files={"file": f})
     result = _api("post", f"/import/commit-file/{preview['preview_id']}")
     cmd_refresh_prices()
     _print_import_summary("NPS", inserted=result["inserted"], skipped=result["skipped"])

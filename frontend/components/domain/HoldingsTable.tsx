@@ -11,6 +11,7 @@ interface HoldingRow extends Asset {
   total_invested?: number
   gain?: number
   xirr?: number | null
+  alltime_pnl?: number | null
   total_units?: number | null
   avg_price?: number | null
   st_unrealised_gain?: number | null
@@ -89,19 +90,9 @@ function SortIcon({ dir }: { dir: SortDir | null }) {
 function computeRow(a: HoldingRow) {
   const invested = a.total_invested ?? null
   const current = a.current_value ?? null
-  const hasLotGains = a.st_unrealised_gain != null || a.lt_unrealised_gain != null
-  const current_pnl = hasLotGains
-    ? (a.st_unrealised_gain ?? 0) + (a.lt_unrealised_gain ?? 0)
-    : current != null && invested != null ? current - invested : null
-  // Inactive (closed/redeemed): all-time P&L = realised gains only — no current value to factor in
-  // Active: current P&L + realised gains
-  const alltime_pnl = !a.is_active
-    ? (a.st_realised_gain != null || a.lt_realised_gain != null)
-      ? (a.st_realised_gain ?? 0) + (a.lt_realised_gain ?? 0)
-      : null
-    : current_pnl != null
-      ? current_pnl + (a.st_realised_gain ?? 0) + (a.lt_realised_gain ?? 0)
-      : null
+  const current_pnl = a.is_active && current != null && invested != null ? current - invested : null
+  // Computed by the backend: unrealised + realised + dividends − fees, open or closed
+  const alltime_pnl = a.alltime_pnl ?? null
   return { invested, current, current_pnl, alltime_pnl }
 }
 

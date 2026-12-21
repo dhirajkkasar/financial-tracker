@@ -7,11 +7,12 @@ import { usePrivateMoney } from '@/hooks/usePrivateMoney'
 import { useMembers } from '@/context/MemberContext'
 import {
   TaxSummaryResponse,
-  UnrealisedResponse, UnrealisedLot, HarvestResponse, HarvestOpportunity, AssetType,
+  UnrealisedResponse, UnrealisedLot, HarvestResponse, AssetType,
 } from '@/types'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { ErrorBanner } from '@/components/ui/ErrorBanner'
 import { Pagination } from '@/components/ui/Pagination'
+import { TaxIncomeCard } from '@/components/domain/TaxIncomeCard'
 import { maskPan } from '@/lib/formatters'
 
 function inferCurrentFy(): string {
@@ -47,20 +48,6 @@ function rollupUnrealised(lots: UnrealisedLot[]): UnrealisedRow[] {
     else map[cls].lt += lot.unrealised_gain
   }
   return Object.values(map).sort((a, b) => Math.abs(b.st + b.lt) - Math.abs(a.st + a.lt))
-}
-
-interface HarvestRow { asset_id: number; asset_name: string; asset_type: string; st_loss: number; lt_loss: number; total_loss: number }
-
-function rollupHarvest(opps: HarvestOpportunity[]): HarvestRow[] {
-  const map: Record<number, HarvestRow> = {}
-  for (const o of opps) {
-    if (!map[o.asset_id]) map[o.asset_id] = { asset_id: o.asset_id, asset_name: o.asset_name, asset_type: o.asset_type, st_loss: 0, lt_loss: 0, total_loss: 0 }
-    const r = map[o.asset_id]
-    if (o.is_short_term) r.st_loss += o.unrealised_loss
-    else r.lt_loss += o.unrealised_loss
-    r.total_loss += o.unrealised_loss
-  }
-  return Object.values(map).sort((a, b) => b.total_loss - a.total_loss)
 }
 
 // ── Shared styles ─────────────────────────────────────────────────────────────
@@ -99,6 +86,9 @@ export default function TaxPage() {
   const [unrealisedError, setUnrealisedError] = useState<string | null>(null)
   const [harvestError, setHarvestError] = useState<string | null>(null)
 
+  // Bumped when income is saved: tax and savings depend on it
+  const [incomeVersion, setIncomeVersion] = useState(0)
+
   const [harvestPage, setHarvestPage] = useState(1)
   const [harvestPageSize, setHarvestPageSize] = useState(10)
 
@@ -125,7 +115,7 @@ export default function TaxPage() {
     setHarvestError(null)
     api.tax.unrealised(taxMemberId).then(setUnrealised).catch((e: Error) => setUnrealisedError(e.message)).finally(() => setLoadingUnrealised(false))
     api.tax.harvestOpportunities(taxMemberId).then(setHarvest).catch((e: Error) => setHarvestError(e.message)).finally(() => setLoadingHarvest(false))
-  }, [taxMemberId])
+  }, [taxMemberId, incomeVersion])
 
   useEffect(() => {
     if (!fy || taxMemberId === null) return
@@ -142,10 +132,11 @@ export default function TaxPage() {
         setLoadingSummary(false)
       }
     })()
-  }, [fy, taxMemberId])
+  }, [fy, taxMemberId, incomeVersion])
 
   const unrealisedRows = useMemo(() => rollupUnrealised(unrealised?.lots ?? []), [unrealised])
-  const harvestRows = useMemo(() => rollupHarvest(harvest?.opportunities ?? []), [harvest])
+  const harvestRows = harvest?.opportunities ?? []
+  const profit = harvest?.profit
 
   const harvestTotal = harvestRows.length
   const harvestTotalPages = Math.max(1, Math.ceil(harvestTotal / harvestPageSize))
@@ -185,6 +176,17 @@ export default function TaxPage() {
           </select>
         </div>
       </div>
+
+      {summary && taxMemberId !== null && (
+        <TaxIncomeCard
+          key={`${taxMemberId}-${fy}`}
+          fy={fy}
+          memberId={taxMemberId}
+          income={summary.total_income_inr}
+          sourceFy={summary.income_source_fy}
+          onSaved={() => setIncomeVersion((v) => v + 1)}
+        />
+      )}
 
       {/* ── Short-Term Capital Gains ── */}
       <div className={card} style={cardStyle}>
@@ -230,7 +232,7 @@ export default function TaxPage() {
           </table>
         )}
         {summary?.stcg.has_slab_items && !loadingSummary && (
-          <p className="mt-3 text-[11px] text-tertiary">* Slab-rate estimates use the configured SLAB_RATE. Actual tax depends on your income bracket.</p>
+          <p className="mt-3 text-[11px] text-tertiary">* Taxed at your slab rate, from the total income above.</p>
         )}
       </div>
 
@@ -288,7 +290,7 @@ export default function TaxPage() {
           </table>
         )}
         {summary?.ltcg.has_slab_items && !loadingSummary && (
-          <p className="mt-3 text-[11px] text-tertiary">* Slab-rate estimates use the configured SLAB_RATE. Actual tax depends on your income bracket.</p>
+          <p className="mt-3 text-[11px] text-tertiary">* Taxed at your slab rate, from the total income above.</p>
         )}
       </div>
 
@@ -381,45 +383,111 @@ export default function TaxPage() {
         )}
       </div>
 
-      {/* ── Tax-loss harvesting ── */}
+      {/* ── Tax-profit harvesting ── */}
       <div className={card} style={cardStyle}>
-        <div className="mb-1">
-          <h2 className="text-[10px] font-semibold uppercase tracking-[0.12em] text-tertiary">Tax-Loss Harvesting Opportunities</h2>
-          <p className="mt-1 text-xs text-tertiary">Positions with unrealised losses — consider selling to offset gains</p>
+        <div className="mb-1 flex items-baseline justify-between gap-3 flex-wrap">
+          <h2 className="text-[10px] font-semibold uppercase tracking-[0.12em] text-tertiary">
+            Tax-Profit Harvesting Opportunities{harvest ? ` — FY ${harvest.fy}` : ''}
+          </h2>
+          {profit && (
+            <span className="text-xs text-tertiary">
+              Tax-free gain left: <span className="font-mono text-gain">{formatINR(profit.exemption_remaining)}</span>
+              {' '}of {formatINR(profit.exemption_limit)}
+            </span>
+          )}
         </div>
+        <p className="mt-1 text-xs text-tertiary">
+          Long-term gains on Indian shares and equity funds are tax-free up to the yearly limit. Selling these units and
+          buying them back raises your purchase cost, so less is taxed later.
+        </p>
         {loadingHarvest ? (
           <div className="mt-4 space-y-3">{[1,2,3].map((i) => <Skeleton key={i} className="h-10 rounded" />)}</div>
-        ) : harvestRows.length === 0 ? (
-          <p className="py-8 text-center text-sm text-tertiary">No loss-making positions</p>
+        ) : !profit?.opportunities.length ? (
+          <p className="py-8 text-center text-sm text-tertiary">
+            {profit && profit.exemption_remaining <= 0
+              ? 'The tax-free limit for this year is already used'
+              : 'No long-term equity gains to harvest'}
+          </p>
         ) : (
           <>
             <table className="mt-4 w-full text-sm">
               <thead>
                 <tr className="border-b border-border">
                   <th className={th}>Asset</th>
-                  <th className={th}>Type</th>
+                  <th className={thr}>Units to Sell</th>
+                  <th className={thr}>Sale Value</th>
+                  <th className={thr}>Tax-Free Gain</th>
+                  <th className={thr}>Future Tax Saved</th>
+                </tr>
+              </thead>
+              <tbody>
+                {profit.opportunities.map((row) => (
+                  <tr key={row.asset_id} className="border-b border-border last:border-0 hover:bg-accent-subtle/30 transition-colors">
+                    <td className="py-2.5 pr-4">
+                      <Link href={`/assets/detail?id=${row.asset_id}`} className="font-medium text-accent hover:underline">{row.asset_name}</Link>
+                      <span className="ml-2 text-[10px] text-tertiary">{ASSET_TYPE_LABELS[row.asset_type]}</span>
+                    </td>
+                    <td className="py-2.5 pr-4 text-right font-mono">{row.units_to_sell.toLocaleString('en-IN', { maximumFractionDigits: 3 })}</td>
+                    <td className="py-2.5 pr-4 text-right font-mono">{formatINR(row.sale_value)}</td>
+                    <td className="py-2.5 pr-4 text-right font-mono text-gain">{formatINR(row.gain)}</td>
+                    <td className="py-2.5 text-right font-mono font-semibold text-gain">{formatINR(row.tax_saved)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="mt-3 text-[11px] text-tertiary">
+              Each row is an alternative. If you combine them, keep the total gain within {formatINR(profit.exemption_remaining)}.
+              Units are sold oldest first. Units you buy back need another 12 months to be long-term, and exit loads or
+              brokerage are not included.
+            </p>
+          </>
+        )}
+      </div>
+
+      {/* ── Tax-loss harvesting ── */}
+      <div className={card} style={cardStyle}>
+        <div className="mb-1 flex items-baseline justify-between gap-3 flex-wrap">
+          <h2 className="text-[10px] font-semibold uppercase tracking-[0.12em] text-tertiary">
+            Tax-Loss Harvesting Opportunities{harvest ? ` — FY ${harvest.fy}` : ''}
+          </h2>
+          {harvestRows.length > 0 && harvest && (
+            <span className="text-xs text-tertiary">
+              All together: <span className="font-mono text-loss">{formatINR(harvest.loss_totals.loss)}</span> loss,
+              saves <span className="font-mono text-gain">{formatINR(harvest.loss_totals.tax_saved)}</span>
+            </span>
+          )}
+        </div>
+        <p className="mt-1 text-xs text-tertiary">Selling these books a loss that is set off against gains you have already booked this year.</p>
+        {loadingHarvest ? (
+          <div className="mt-4 space-y-3">{[1,2,3].map((i) => <Skeleton key={i} className="h-10 rounded" />)}</div>
+        ) : harvestRows.length === 0 ? (
+          <p className="py-8 text-center text-sm text-tertiary">No losses that can be booked</p>
+        ) : (
+          <>
+            <table className="mt-4 w-full text-sm">
+              <thead>
+                <tr className="border-b border-border">
+                  <th className={th}>Asset</th>
+                  <th className={thr}>Units to Sell</th>
+                  <th className={thr}>Sale Value</th>
                   <th className={thr}>ST Loss</th>
                   <th className={thr}>LT Loss</th>
-                  <th className={thr}>Total Loss</th>
+                  <th className={thr}>Tax Saved This Year</th>
                 </tr>
               </thead>
               <tbody>
                 {harvestSlice.map((row) => (
                   <tr key={row.asset_id} className="border-b border-border last:border-0 hover:bg-loss-subtle/30 transition-colors">
                     <td className="py-2.5 pr-4">
-                      <Link href={`/assets/detail?id=${row.asset_id}`} className="font-medium text-accent hover:underline">
-                        {row.asset_name}
-                      </Link>
+                      <Link href={`/assets/detail?id=${row.asset_id}`} className="font-medium text-accent hover:underline">{row.asset_name}</Link>
+                      <span className="ml-2 text-[10px] text-tertiary">{ASSET_TYPE_LABELS[row.asset_type]}</span>
                     </td>
-                    <td className="py-2.5 pr-4 text-xs text-secondary">{ASSET_TYPE_LABELS[row.asset_type as AssetType]}</td>
-                    <td className="py-2.5 pr-4 text-right font-mono text-loss">
-                      {row.st_loss > 0 ? formatINR(row.st_loss) : '—'}
-                    </td>
-                    <td className="py-2.5 pr-4 text-right font-mono text-loss">
-                      {row.lt_loss > 0 ? formatINR(row.lt_loss) : '—'}
-                    </td>
-                    <td className="py-2.5 text-right font-mono font-semibold text-loss">
-                      {formatINR(row.total_loss)}
+                    <td className="py-2.5 pr-4 text-right font-mono">{row.units_to_sell.toLocaleString('en-IN', { maximumFractionDigits: 3 })}</td>
+                    <td className="py-2.5 pr-4 text-right font-mono">{formatINR(row.sale_value)}</td>
+                    <td className="py-2.5 pr-4 text-right font-mono text-loss">{row.st_loss ? formatINR(row.st_loss) : '—'}</td>
+                    <td className="py-2.5 pr-4 text-right font-mono text-loss">{row.lt_loss ? formatINR(row.lt_loss) : '—'}</td>
+                    <td className="py-2.5 text-right font-mono font-semibold text-gain">
+                      {row.tax_saved > 0 ? formatINR(row.tax_saved) : <span className="font-normal text-tertiary">carries forward</span>}
                     </td>
                   </tr>
                 ))}
@@ -433,6 +501,10 @@ export default function TaxPage() {
               onPageChange={(p) => setHarvestPage(Math.min(Math.max(1, p), harvestTotalPages))}
               onPageSizeChange={(s) => { setHarvestPageSize(s); setHarvestPage(1) }}
             />
+            <p className="mt-3 text-[11px] text-tertiary">
+              Indian shares and funds are sold oldest first, so losses that sit behind older gains are not listed. A loss you
+              cannot use this year carries forward for 8 years if you file your return on time.
+            </p>
           </>
         )}
       </div>

@@ -106,7 +106,7 @@ export interface ReturnResult {
   xirr: number | null
   cagr: number | null
   absolute_return: number | null  // current P&L (unrealised only)
-  alltime_pnl?: number | null     // current P&L + realised gains; null when not computable
+  alltime_pnl?: number | null     // unrealised + realised + dividends − fees; null when not computable
   total_invested: number | null
   current_value: number | null
   message: string | null
@@ -143,6 +143,8 @@ export interface BulkReturnResponse {
 export interface OverviewReturns {
   total_invested: number
   total_current_value: number
+  current_pnl?: number | null     // unrealised, open holdings
+  alltime_pnl?: number | null     // unrealised + realised + dividends − fees, closed holdings included
   absolute_return: number
   xirr: number | null
   st_unrealised_gain?: number | null
@@ -298,6 +300,8 @@ export interface InterestSection {
 }
 
 export interface TaxSummaryResponse {
+  total_income_inr: number
+  income_source_fy: string | null   // null = nothing entered, top slab assumed
   fy: string
   stcg: StcgSection
   ltcg: LtcgSection
@@ -333,12 +337,36 @@ export interface UnrealisedResponse {
   totals: UnrealisedTotals
 }
 
-export interface HarvestOpportunity extends UnrealisedLot {
+interface HarvestRow {
+  asset_id: number
+  asset_name: string
+  asset_type: AssetType
+  asset_class: AssetClass
+  units_to_sell: number
+  sale_value: number
+  tax_saved: number
+}
+
+export interface LossOpportunity extends HarvestRow {
   unrealised_loss: number
+  st_loss: number
+  lt_loss: number
+}
+
+export interface ProfitOpportunity extends HarvestRow {
+  gain: number
 }
 
 export interface HarvestResponse {
-  opportunities: HarvestOpportunity[]
+  fy: string
+  opportunities: LossOpportunity[]
+  loss_totals: { loss: number; tax_saved: number }
+  profit: {
+    exemption_limit: number
+    exemption_used: number
+    exemption_remaining: number
+    opportunities: ProfitOpportunity[]   // alternatives: each alone fits in exemption_remaining
+  }
 }
 
 // ── ITR preparation ───────────────────────────────────────────────────────────

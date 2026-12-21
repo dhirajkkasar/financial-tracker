@@ -9,6 +9,7 @@ import logging
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Optional
 
 from app.importers.base import ImportResult
@@ -19,7 +20,8 @@ from app.repositories.workspace import IWorkspace
 from app.schemas.inbox import CheckedFile, CheckResponse
 from app.schemas.responses.imports import ParsedTransactionPreview
 from app.services.imports.nps_reconciler import scheme_key
-from app.services.inbox.checks import Balance, balance_problems, units_on
+from app.services.imports.cas_reconciler import MAX_DAYS_APART
+from app.services.inbox.checks import Balance, Held, balance_problems, demat_differences, units_near, units_on
 from app.services.inbox.identify import IMPORTABLE
 from app.services.inbox.inbox_service import InboxService, OpenedFile
 
@@ -37,6 +39,7 @@ class BackupFailed(AppError):
 class _Trial:
     problems: list[str] = field(default_factory=list)       # cannot be imported at all
     doubts: list[str] = field(default_factory=list)         # could be, if the user agrees
+    notes: list[str] = field(default_factory=list)          # worth telling, but no reason to wait
     balances_differ: bool = False
     added: int = 0
     matched: int = 0
@@ -46,6 +49,10 @@ class _Trial:
     @property
     def reasons(self) -> list[str]:
         return self.problems + self.doubts
+
+    @property
+    def shown(self) -> list[str]:
+        return self.reasons + self.notes
 
 
 @contextmanager
@@ -116,16 +123,16 @@ class StatementCheckService:
 
     def _import(self, save: "_Saver", f: OpenedFile, trial: _Trial) -> CheckedFile:
         if trial.reasons:
-            return self._result(f, "waiting", trial.reasons, added=trial.added, matched=trial.matched, new=trial.new)
+            return self._result(f, "waiting", trial.shown, added=trial.added, matched=trial.matched, new=trial.new)
         return self._save(save, f, trial)
 
     def _save(self, save: "_Saver", f: OpenedFile, trial: _Trial) -> CheckedFile:
         if trial.changes == 0:
-            return self._result(f, "matched", matched=trial.matched)
+            return self._result(f, "matched", trial.notes, matched=trial.matched)
         batch_id, errors = save(f)
         if errors:
             return self._result(f, "waiting", errors)
-        return self._result(f, "saved", added=trial.added, matched=trial.matched, new=trial.new, batch_id=batch_id)
+        return self._result(f, "saved", trial.notes, added=trial.added, matched=trial.matched, new=trial.new, batch_id=batch_id)
 
     @staticmethod
     def _record(target: IWorkspace, f: OpenedFile, result: CheckedFile) -> None:
@@ -157,8 +164,8 @@ class StatementCheckService:
                 raise ConflictError("Say which member this file belongs to.")
             f = self._inbox.reopen(shown, member_id)
             trial = _try(self._workspace, f.kind, member_id, f)
-            if trial.problems or (trial.reasons and trial.reasons != shown.reasons):
-                self._record(self._workspace, f, self._result(f, "waiting", trial.reasons))
+            if trial.problems or (trial.reasons and trial.shown != shown.reasons):
+                self._record(self._workspace, f, self._result(f, "waiting", trial.shown))
                 raise ConflictError("; ".join(trial.problems) if trial.problems else
                                     "What this file would do has changed since the last check: " + "; ".join(trial.reasons))
             result = self._save(_Saver(self._workspace, self._backup), f, trial)
@@ -232,14 +239,17 @@ def _try(workspace: IWorkspace, kind: str, member_id: int, f: OpenedFile) -> _Tr
             return _Trial(problems=["the file could not be read"])
         with copy.uow_factory() as uow:
             differ = balance_problems(_balances(result, uow, member_id))
+            if differ and result.source == "cdsl":
+                differ.append(_statement_needed(result, uow, member_id))
+            notes = _demat_notes(result, uow, member_id)
             changes = uow.import_batches.get(done.batch_id).changes
-    return _Trial(problems=list(done.errors), doubts=result.warnings + differ, balances_differ=bool(differ),
+    return _Trial(problems=list(done.errors), doubts=result.warnings + differ, notes=notes, balances_differ=bool(differ),
                   added=done.inserted, matched=done.skipped, changes=changes, new=new)
 
 
 def _balances(result: ImportResult, uow, member_id: int) -> list[Balance]:
     """Printed closing units next to the tracker's, per holding. A holding can have several folios or plans."""
-    if result.source == "cas":
+    if result.source in ("cas", "cdsl"):
         kind = AssetType.MF
         printed = [(s.isin, s.asset_name, max(s.date, result.period_end or s.date), s.closing_units) for s in result.snapshots]
         def key(asset): return asset.identifier
@@ -256,6 +266,28 @@ def _balances(result: ImportResult, uow, member_id: int) -> list[Balance]:
     found = []
     for k, parts in grouped.items():
         day = max(p[1] for p in parts)
-        held = units_on(uow.transactions.list_by_asset(assets[k].id), day) if k in assets else 0.0
-        found.append(Balance(parts[-1][0], day, sum(p[2] for p in parts), held))
+        total = sum(p[2] for p in parts)
+        rows = uow.transactions.list_by_asset(assets[k].id) if k in assets else []
+        # A purchase near the end of a month can be in the next month's CDSL statement.
+        held = units_near(rows, day, total, MAX_DAYS_APART, MAX_DAYS_APART) if result.source == "cdsl" else units_on(rows, day)
+        found.append(Balance(parts[-1][0], day, total, held))
     return found
+
+
+def _statement_needed(result: ImportResult, uow, member_id: int) -> str:
+    """Which CAMS statement would fill the gap: from the last balance on record to the end of this one."""
+    end = max(s.date for s in result.snapshots)
+    isins = {s.isin for s in result.snapshots}
+    known = [uow.cas_snapshots.get_latest_by_asset_id(a.id, before=result.statement_start)
+             for a in uow.assets.list(asset_type=AssetType.MF, active=None, member_ids=[member_id]) if a.identifier in isins]
+    dates = [s.date for s in known if s is not None]
+    start = f"from {max(dates) + timedelta(days=1):%d %b %Y}" if dates else "from your first investment"
+    return f"If a month is missing, request a CAMS statement {start} to {end:%d %b %Y}."
+
+
+def _demat_notes(result: ImportResult, uow, member_id: int) -> list[str]:
+    if not result.demat:
+        return []
+    assets = [a for kind in (AssetType.STOCK_IN, AssetType.GOLD, AssetType.SGB)
+              for a in uow.assets.list(asset_type=kind, active=None, member_ids=[member_id])]
+    return demat_differences(result.demat, [Held(a.name, a.identifier, uow.transactions.list_by_asset(a.id)) for a in assets])

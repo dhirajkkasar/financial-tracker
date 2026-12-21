@@ -15,7 +15,7 @@ import pypdfium2.raw as pdfium_c
 logger = logging.getLogger(__name__)
 
 # Kinds an importer can read today. The value is the importer's source name.
-IMPORTABLE = {"cas", "epf", "ppf", "nps", "zerodha", "ibkr", "fidelity_open", "fidelity_closed", "sbi_fd", "icici_fd", "hdfc_fd"}
+IMPORTABLE = {"cas", "cdsl", "epf", "ppf", "nps", "zerodha", "ibkr", "fidelity_open", "fidelity_closed", "sbi_fd", "icici_fd", "hdfc_fd"}
 
 
 class CannotRead(Exception):

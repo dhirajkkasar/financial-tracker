@@ -89,6 +89,15 @@ class ClosingUnits:
     units: float
 
 
+@dataclass(frozen=True)
+class DematHolding:
+    """Units of one security in a demat account, as printed."""
+    isin: str
+    name: str
+    day: date
+    units: float
+
+
 @dataclass
 class ImportResult:
     """Result of parsing a file."""
@@ -110,6 +119,9 @@ class ImportResult:
     recognised: list[ParsedTransaction] = field(default_factory=list)
     # NPS only.
     closing_units: list[ClosingUnits] = field(default_factory=list)
+    # CDSL only: compared with the tracker, never imported.
+    demat: list[DematHolding] = field(default_factory=list)
+    statement_start: Optional[date] = None
     # FD advices only: the terms, and the stored FD they are about if there is one.
     deposit: Optional[ParsedDeposit] = None
     deposit_asset_id: Optional[int] = None

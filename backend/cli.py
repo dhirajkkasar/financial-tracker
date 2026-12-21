@@ -44,12 +44,15 @@ Set PORTFOLIO_API env var to override the default base URL (http://localhost:800
 
 import argparse
 import calendar
+import getpass
 import hashlib
 import json
 import os
 import re
 import sys
+from datetime import datetime
 from difflib import get_close_matches
+from urllib.parse import urlparse
 
 import requests
 
@@ -876,6 +879,60 @@ def cmd_itr_download(pan: str, fy: str, out: str) -> None:
     _itr_write_json(return_id, out)
 
 
+def _day(typed: str) -> str:
+    """DD-MM-YYYY as typed, to the API's YYYY-MM-DD."""
+    try:
+        return datetime.strptime(typed, "%d-%m-%Y").date().isoformat()
+    except ValueError:
+        sys.exit("Birth dates must look like 31-12-1980.")
+
+
+def cmd_inbox_setup() -> None:
+    """Ask for the mailbox details. Secrets are typed hidden and kept in the Keychain by the server."""
+    url = urlparse(BASE)
+    if url.scheme != "https" and url.hostname not in ("localhost", "127.0.0.1", "::1"):
+        sys.exit("Passwords are only sent to this computer or over https. Check PORTFOLIO_API.")
+    saved = _api("get", "/inbox/settings")
+    print("Press Enter to keep a saved value or skip.\n")
+
+    def keep(is_set) -> str:
+        return " [saved]" if is_set else ""
+
+    body = {
+        "address": input(f"Gmail address that receives the statements{keep(saved['address'])}: ").strip(),
+        "app_password": getpass.getpass(f"App password for it, 16 letters{keep(saved['app_password_set'])}: ").strip(),
+        "cams_password": getpass.getpass(f"Password you choose on the CAMS form{keep(saved['cams_password_set'])}: ").strip(),
+    }
+    births = {}
+    for m in _api("get", "/members"):
+        typed = input(f"Birth date of {m['name']}, DD-MM-YYYY{keep(m['id'] in saved['members_with_birth_date'])}: ").strip()
+        if typed:
+            births[str(m["id"])] = _day(typed)
+    body = {k: v for k, v in {**body, "birth_dates": births}.items() if v}
+    if body:
+        _api("put", "/inbox/settings", json=body)
+        print("Saved.")
+    cmd_inbox_test()
+
+
+def cmd_inbox_test() -> dict:
+    result = _api("post", "/inbox/test")
+    if result["ok"]:
+        print(f"Connected. Messages not read yet: {result['unprocessed']}")
+    else:
+        print(f"Not connected: {result['reason']}")
+    return result
+
+
+def cmd_inbox_list() -> list:
+    messages = _api("get", "/inbox/messages")
+    for m in messages:
+        signed = ", ".join(m["dkim_domains"]) or "NOT VERIFIED"
+        print(f"{(m['received_at'] or '')[:10]:10}  {m['sender']}  (signed by: {signed})\n            {m['subject']}")
+    print(f"{len(messages)} message(s) not read yet")
+    return messages
+
+
 def cmd_backup(folder: str | None = None):
     import backup as _backup
     _backup.backup_to_drive(folder_name=folder)
@@ -1183,6 +1240,12 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Specific asset ID; omit to process all STOCK_IN assets")
 
     # ── itr ───────────────────────────────────────────────────────────────────
+    p_inbox = sub.add_parser("inbox", help="Statements mailbox: setup, connection test, unread list")
+    inbox_sub = p_inbox.add_subparsers(dest="inbox_command", required=True)
+    inbox_sub.add_parser("setup", help="Enter the mailbox and statement passwords (kept in the Keychain)")
+    inbox_sub.add_parser("test", help="Check that the mailbox can be read")
+    inbox_sub.add_parser("list", help="List messages not processed yet, and who signed them")
+
     p_itr = sub.add_parser("itr", help="ITR preparation (per PAN, per assessment year)")
     itr_sub = p_itr.add_subparsers(dest="itr_action")
 
@@ -1256,6 +1319,9 @@ def main():
             cmd_import_ibkr(args.file, member_id,
                             exchange_rates=_parse_exchange_rates_json(args.exchange_rates),
                             auto_yes=args.auto_yes)
+
+    elif args.command == "inbox":
+        {"setup": cmd_inbox_setup, "test": cmd_inbox_test, "list": cmd_inbox_list}[args.inbox_command]()
 
     elif args.command == "add-member":
         cmd_add_member(args.pan, args.member_name)

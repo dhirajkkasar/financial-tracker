@@ -64,6 +64,7 @@ fintrack itr assemble --pan ABCDE1234F --fy 2025-26   # returns the draft (bucke
 fintrack itr generate --pan ABCDE1234F --fy 2025-26   # build + validate the AY JSON
 fintrack itr download --pan ABCDE1234F --fy 2025-26 --out itr.json
 
+fintrack inbox setup                 # statements mailbox; also: inbox test, inbox list
 fintrack fetch-corp-actions          # NSE bonus/split/dividend
 fintrack refresh-prices
 fintrack snapshot
@@ -215,6 +216,14 @@ Every commit writes an `import_batches` row plus one `import_changes` row per st
   and a new per-asset table must be added to its `_TABLES`
 - **Nothing called during an import may commit**: it would split the import and its record
 - Undo is a 409, changing nothing, if a later import touched the same holdings or a row was edited since
+
+### Statements Inbox (`services/inbox/`)
+Reads a Gmail account that holds only statements, over IMAP with an app password.
+- **Read-only:** the mailbox is opened with `readonly=True` and fetched with `BODY.PEEK`
+- **Secrets live in the macOS Keychain** (`ISecretStore`), entered with `fintrack inbox setup`. Never in the DB,
+  `.env`, logs, error messages or API responses. `keyring` is a macOS-only dependency
+- **Trust is Gmail's own DKIM result**, the first `Authentication-Results` header only (`dkim_domains()`), never `From`
+- Tests override `get_secret_store` and `get_mailbox` with `tests/inbox_fakes.py`
 
 ### US Stock Lot Matching (Fidelity)
 Fidelity lot CSVs carry a per-row `acquisition_date`, enabling specific-lot tax accounting

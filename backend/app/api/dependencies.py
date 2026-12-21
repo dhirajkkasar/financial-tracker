@@ -25,6 +25,9 @@ from app.services.imports.post_processors.mf import MFPostProcessor
 from app.services.imports.post_processors.ppf import PPFPostProcessor
 from app.services.imports.post_processors.epf import EPFPostProcessor
 from app.services.imports.preview_store import PreviewStore
+from app.services.inbox.inbox_service import InboxService
+from app.services.inbox.mailbox import GmailMailbox, IMailbox
+from app.services.inbox.secret_store import ISecretStore, KeychainSecretStore
 
 # ---------------------------------------------------------------------------
 # Core: UnitOfWork factory
@@ -63,6 +66,22 @@ def get_import_orchestrator(db: Session = Depends(get_db)) -> ImportOrchestrator
         event_bus=_event_bus,
         record_batches=True,
     )
+
+
+def get_secret_store() -> ISecretStore:
+    return KeychainSecretStore()
+
+
+def get_mailbox(secrets: ISecretStore = Depends(get_secret_store)) -> IMailbox:
+    return GmailMailbox(secrets)
+
+
+def get_inbox_service(
+    db: Session = Depends(get_db),
+    secrets: ISecretStore = Depends(get_secret_store),
+    mailbox: IMailbox = Depends(get_mailbox),
+) -> InboxService:
+    return InboxService(uow_factory=lambda: UnitOfWork(db), secrets=secrets, mailbox=mailbox)
 
 
 def get_import_batch_service(db: Session = Depends(get_db)) -> ImportBatchService:

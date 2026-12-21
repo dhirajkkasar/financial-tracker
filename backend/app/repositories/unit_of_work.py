@@ -33,6 +33,7 @@ from app.repositories.member_tax_profile_repo import MemberTaxProfileRepository
 from app.repositories.tax_loss_carryforward_repo import TaxLossCarryForwardRepository
 from app.repositories.itr_return_repo import ItrReturnRepository
 from app.repositories.import_batch_repo import ImportBatchRepository
+from app.repositories.inbox_message_repo import InboxMessageRepository
 
 
 class UnitOfWork:
@@ -55,6 +56,7 @@ class UnitOfWork:
         self.tax_loss_carryforwards = TaxLossCarryForwardRepository(session)
         self.itr_returns = ItrReturnRepository(session)
         self.import_batches = ImportBatchRepository(session)
+        self.inbox_messages = InboxMessageRepository(session)
 
     def __enter__(self) -> "UnitOfWork":
         return self

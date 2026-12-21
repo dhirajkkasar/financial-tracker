@@ -15,7 +15,10 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.importers.pipeline import ImportPipeline
 from app.importers.registry import ImporterRegistry
+from app.repositories.local_backup import IBackup, LocalBackup
+from app.repositories.workspace import Workspace
 from app.repositories.unit_of_work import UnitOfWork, IUnitOfWorkFactory
+from app.services.inbox.check_service import StatementCheckService
 from app.services.event_bus import SyncEventBus
 from app.services.imports.batch_service import ImportBatchService
 from app.services.imports.deduplicator import DBDeduplicator
@@ -83,6 +86,18 @@ def get_inbox_service(
     mailbox: IMailbox = Depends(get_mailbox),
 ) -> InboxService:
     return InboxService(uow_factory=lambda: UnitOfWork(db), secrets=secrets, mailbox=mailbox)
+
+
+def get_backup(db: Session = Depends(get_db)) -> IBackup:
+    return LocalBackup(db)
+
+
+def get_statement_check_service(
+    db: Session = Depends(get_db),
+    inbox: InboxService = Depends(get_inbox_service),
+    backup: IBackup = Depends(get_backup),
+) -> StatementCheckService:
+    return StatementCheckService(inbox=inbox, workspace=Workspace(db, get_import_orchestrator), backup=backup)
 
 
 def get_import_batch_service(db: Session = Depends(get_db)) -> ImportBatchService:

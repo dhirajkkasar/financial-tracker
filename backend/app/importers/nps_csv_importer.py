@@ -6,7 +6,7 @@ import re
 from datetime import datetime
 from typing import Optional
 
-from app.importers.base import ParsedTransaction, ImportResult, BaseImporter
+from app.importers.base import BaseImporter, ClosingUnits, ImportResult, ParsedTransaction
 from app.importers.registry import register_importer
 
 logger = logging.getLogger(__name__)
@@ -54,6 +54,9 @@ class NPSImporter(BaseImporter):
         """Opening units plus every row must give the closing units printed."""
         printed = {row["description"].split()[0].lower(): self._parse_amount(row["units"])
                    for row in rows if self._is_balance(row)}
+        closing = next((r for r in rows if re.match("closing balance", r["description"], re.I)), None)
+        if closing and printed.get("closing") is not None and (day := self._parse_date(closing["date"])):
+            result.closing_units.append(ClosingUnits(scheme_name, day, printed["closing"]))
         if printed.get("opening") is None or printed.get("closing") is None:
             return
         signs = {"BILLING": -1, "SWITCH_OUT": -1, "WITHDRAWAL": -1}

@@ -163,8 +163,12 @@ class ImportOrchestrator:
             new_count=len(result.transactions),
             duplicate_count=getattr(result, "duplicate_count", 0),
             transactions=txn_previews,
-            warnings=result.warnings,
+            warnings=result.warnings + result.notices,
         )
+
+    def pending(self, preview_id: str) -> Optional[ImportResult]:
+        """What the importer read, as it will be committed."""
+        return self._store.get(preview_id)
 
     # ------------------------------------------------------------------
     # commit

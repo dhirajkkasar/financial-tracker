@@ -64,7 +64,7 @@ fintrack itr assemble --pan ABCDE1234F --fy 2025-26   # returns the draft (bucke
 fintrack itr generate --pan ABCDE1234F --fy 2025-26   # build + validate the AY JSON
 fintrack itr download --pan ABCDE1234F --fy 2025-26 --out itr.json
 
-fintrack inbox setup                 # statements mailbox; also: inbox test, list, identify
+fintrack inbox setup                 # statements mailbox; also: inbox check [--dry-run], waiting, approve, dismiss, test, list, identify
 fintrack fetch-corp-actions          # NSE bonus/split/dividend
 fintrack refresh-prices
 fintrack snapshot
@@ -239,7 +239,12 @@ Reads a Gmail account that holds only statements, over IMAP with an app password
 - `identify.py` decides kind (from content, never file name) and member: PAN or the password that opened it, then the
   printed holder name, then a name in the subject (household emails only), then the email address. Unclear means wait. Nominees are members too, so a bare name proves nothing
 - A kind outside `IMPORTABLE` waits with "format not supported yet"; add it there when its importer exists
-- Tests override `get_secret_store` and `get_mailbox` with `tests/inbox_fakes.py`
+- **Check now** (`check_service.py`, `POST /api/inbox/check?dry_run=`): every file is first imported into an in-memory copy
+  of the database (`Workspace.copy()`). Any importer warning, or a printed closing balance the tracker does not reach, makes
+  it wait. Only a clean file is then imported for real, after one backup (`inbox-backups/`, last six kept)
+- Put information in `ImportResult.notices` and doubts in `.warnings`: **a warning stops automatic saving**
+- `inbox_files` has one row per file. Waiting ones are tried again at each check; an email is finished once none of its files wait
+- Tests override `get_secret_store`, `get_mailbox` and `get_backup` (`tests/inbox_fakes.py`, `tests/integration/test_inbox_check.py`)
 
 ### US Stock Lot Matching (Fidelity)
 Fidelity lot CSVs carry a per-row `acquisition_date`, enabling specific-lot tax accounting

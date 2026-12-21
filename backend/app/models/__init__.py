@@ -13,6 +13,7 @@ from app.models.member_tax_profile import MemberTaxProfile
 from app.models.tax_loss_carryforward import TaxLossCarryForward, LossType
 from app.models.itr_return import ItrReturn
 from app.models.import_batch import ImportBatch, ImportChange
+from app.models.inbox_message import InboxMessage
 
 __all__ = [
     "Member",
@@ -30,4 +31,5 @@ __all__ = [
     "TaxLossCarryForward", "LossType",
     "ItrReturn",
     "ImportBatch", "ImportChange",
+    "InboxMessage",
 ]

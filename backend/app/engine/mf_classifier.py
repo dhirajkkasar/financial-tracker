@@ -1,6 +1,7 @@
 from typing import Protocol, runtime_checkable
 
 import logging
+import re
 
 from app.models.asset import AssetClass
 
@@ -32,6 +33,33 @@ def classify_mf(scheme_category: str | None) -> AssetClass:
         return AssetClass.EQUITY
     logger.warning("classify_mf: unknown scheme_category %r — defaulting to EQUITY", scheme_category)
     return AssetClass.EQUITY
+
+
+_OVERSEAS = re.compile(
+    r"overseas|international|global|\bus\b|\bu\. ?s\.|nasdaq|nyse|s&p 500|hang seng|world|china|"
+    r"europe|asian?\b|asean|emerging markets|japan|taiwan|brazil", re.I)
+_PRECIOUS_METAL = re.compile(r"\bgold\b|\bsilver\b", re.I)
+_INDIAN_INDEX = re.compile(r"msci india|bse india", re.I)
+_BONDS = re.compile(r"treasury|\bdebt\b|\bbond\b", re.I)
+_FUND_OF_FUNDS = re.compile(r"\bfof\b|funds? of funds?", re.I)
+_ETF = re.compile(r"\betf\b|exchange traded", re.I)
+
+
+def fund_tax_class(scheme_category: str, scheme_name: str) -> str | None:
+    """Tax class of a fund that is sold as equity but holds under 65% in Indian shares.
+
+    NON_EQUITY: overseas shares, gold or silver. NON_EQUITY_LISTED: the same as an ETF,
+    long-term a year sooner. DEBT: overseas bonds. None: the fund's asset class decides.
+    """
+    if not scheme_category.startswith(("Other Scheme", "Equity Scheme")) or _INDIAN_INDEX.search(scheme_name):
+        return None
+    overseas = "overseas" in scheme_category.lower() or _OVERSEAS.search(scheme_name)
+    if not overseas and not _PRECIOUS_METAL.search(scheme_name):
+        return None
+    if overseas and _BONDS.search(scheme_name):
+        return "DEBT"
+    listed = _ETF.search(scheme_name) and not _FUND_OF_FUNDS.search(scheme_name)
+    return "NON_EQUITY_LISTED" if listed else "NON_EQUITY"
 
 
 # ---------------------------------------------------------------------------

@@ -6,9 +6,8 @@ Inactive fund: invested = 0 (no open lots); current = 0; alltime_pnl = st_realis
 XIRR is computed from transaction cashflows for both states.
 
 ST/LT classification is per-lot via TaxRuleResolver (not the 365-day class
-default): debt funds use 730 days, specified funds (<=35% equity) bought
-on/after 01-Apr-2023 are slab-rated, and ISIN overrides apply. The FY used
-for resolution is derived from the sell/as-of date.
+default): debt, overseas and gold funds use 730 days. The FY used for
+resolution is derived from the sell/as-of date.
 """
 from datetime import date
 from pathlib import Path
@@ -19,7 +18,6 @@ from app.services.returns.strategies.base import register_strategy
 from app.services.returns.strategies.market_based import MarketBasedStrategy
 
 _RESOLVER = TaxRuleResolver(Path("app/config/tax_rates"))
-_FALLBACK_STCG_DAYS = 365
 
 
 def _fy_label_for(d: date) -> str:
@@ -28,17 +26,17 @@ def _fy_label_for(d: date) -> str:
     return f"{d.year - 1}-{str(d.year)[-2:]}"
 
 
-def _rule_stcg_days(asset, buy_date: date, ref_date: date) -> int:
+def _rule_stcg_days(asset, buy_date: date, ref_date: date, fallback: int = 365) -> int:
     try:
         rule = _RESOLVER.resolve(
-            _fy_label_for(ref_date), "MF",
+            _fy_label_for(ref_date), asset.asset_type.value,
             asset_class=asset.asset_class.value,
             isin=asset.identifier,
             buy_date=buy_date,
         )
         return rule.stcg_days
     except Exception:
-        return _FALLBACK_STCG_DAYS
+        return fallback
 
 
 @register_strategy("MF")
@@ -58,7 +56,7 @@ class MFStrategy(MarketBasedStrategy):
             return open_lots, matched
         ref = as_of or date.today()
         for ol in open_lots:
-            stcg_days = _rule_stcg_days(asset, ol.lot.buy_date, ref)
+            stcg_days = _rule_stcg_days(asset, ol.lot.buy_date, ref, self.stcg_days)
             ol.is_short_term = ((ref - ol.lot.buy_date).days < stcg_days)
         for m in matched:
             buy_date = m["buy_date"]
@@ -67,7 +65,7 @@ class MFStrategy(MarketBasedStrategy):
                 buy_date = date.fromisoformat(buy_date)
             if isinstance(sell_date, str):
                 sell_date = date.fromisoformat(sell_date)
-            stcg_days = _rule_stcg_days(asset, buy_date, sell_date)
+            stcg_days = _rule_stcg_days(asset, buy_date, sell_date, self.stcg_days)
             m["is_short_term"] = ((sell_date - buy_date).days < stcg_days)
         return open_lots, matched
 

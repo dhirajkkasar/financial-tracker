@@ -8,10 +8,10 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
 
 from typing import Optional
 
+from app.engine.capital_gains import BUCKETS, apply_setoff, whole_rupees
 from app.engine.itr.ay import fy_to_ay
 from app.engine.itr.foreign_holdings import FOREIGN_ASSET_TYPES
 from app.engine.itr.form_selector import FormSelectionInput, select_form
@@ -103,23 +103,15 @@ def other_interest_total(inp: ReturnInput, summary: dict) -> tuple[float, dict]:
     return total, {"fd_interest": fd_interest, "term_deposit_used": term_deposit}
 
 
-_BUCKETS = ("stcg_111a", "stcg_slab", "ltcg_112a", "ltcg_other_12_5")
-
-
-def _rupees(x: float) -> float:
-    """Whole rupees, so every schedule built from a figure adds up exactly."""
-    return float(Decimal(str(x or 0)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
-
-
 def _bucket_gains(summary: dict, warnings: list[str]) -> tuple[dict, dict, dict]:
     """(gains, losses, sales) per rate bucket; losses are positive numbers.
 
     ``sales`` holds the consideration Schedule CG reports, and the part of it from
     foreign shares (which the form treats as unquoted).
     """
-    gains = dict.fromkeys(_BUCKETS, 0.0)
-    losses = dict.fromkeys(_BUCKETS, 0.0)
-    sales = {b: {"sale": 0.0, "foreign": 0.0} for b in _BUCKETS}
+    gains = dict.fromkeys(BUCKETS, 0.0)
+    losses = dict.fromkeys(BUCKETS, 0.0)
+    sales = {b: {"sale": 0.0, "foreign": 0.0} for b in BUCKETS}
     for term in ("stcg", "ltcg"):
         for a in summary.get(term, {}).get("assets", []):
             if a.get("is_slab"):
@@ -144,9 +136,9 @@ def _bucket_gains(summary: dict, warnings: list[str]) -> tuple[dict, dict, dict]
             if a.get("asset_type") in FOREIGN_ASSET_TYPES:
                 sales[bucket]["foreign"] += sale
     return (
-        {k: _rupees(v) for k, v in gains.items()},
-        {k: _rupees(v) for k, v in losses.items()},
-        {k: {n: _rupees(x) for n, x in v.items()} for k, v in sales.items()},
+        {k: whole_rupees(v) for k, v in gains.items()},
+        {k: whole_rupees(v) for k, v in losses.items()},
+        {k: {n: whole_rupees(x) for n, x in v.items()} for k, v in sales.items()},
     )
 
 
@@ -265,12 +257,12 @@ def _foreign_asset_rows(
             "nature": str(ov.get("nature") or "LISTED FOREIGN COMPANY"),
             "acquire_date": str(ov.get("acquire_date") or holding.get("first_acquired") or ""),
             "initial": _amount("initial") if "initial" in ov
-            else _rupees(holding.get("initial_inr", 0.0)),
+            else whole_rupees(holding.get("initial_inr", 0.0)),
             "peak": _amount("peak"),
             "closing": _amount("closing"),
             "gross_paid": _amount("gross_paid"),
             "gross_proceeds": _amount("gross_proceeds") if "gross_proceeds" in ov
-            else _rupees(holding.get("gross_proceeds_inr", 0.0)),
+            else whole_rupees(holding.get("gross_proceeds_inr", 0.0)),
         })
         covered |= _keys(ov)
         if "NA" in (rows[-1]["address"], rows[-1]["zip_code"]):
@@ -310,71 +302,6 @@ def _foreign_asset_rows(
                 "fa_asset_overrides entry with its country and calendar-year balances"
             )
     return rows
-
-
-def _absorb(pools: dict, loss: float) -> tuple[dict, float]:
-    """(pools after offsetting ``loss`` pro-rata, the unused remainder)."""
-    total = sum(pools.values())
-    used = min(loss, total)
-    out, left = {}, used
-    keys = [k for k, v in pools.items() if v > 0]
-    for i, key in enumerate(keys):
-        take = left if i == len(keys) - 1 else min(left, _rupees(pools[key] * used / total))
-        out[key] = pools[key] - take
-        left -= take
-    return {k: out.get(k, 0.0) for k in pools}, loss - used
-
-
-def _apply_setoff(gains: dict, losses: dict, cf_stcl: float, cf_ltcl: float):
-    """Set losses off in the order the ITR does.
-
-    1. Within a rate class (20% STCG, slab STCG, 12.5% LTCG).
-    2. A class's net STCL against the other STCG class, then LTCG.
-    3. Brought forward: STCL against STCG; LTCL against LTCG, its only use; then
-       any STCL left against LTCG.
-    """
-    net = {b: gains[b] - losses[b] for b in _BUCKETS}
-    ltcg_net = {k: net[k] for k in ("ltcg_112a", "ltcg_other_12_5")}
-    ltcg, ltcl_left = _absorb(
-        {k: max(0.0, v) for k, v in ltcg_net.items()},
-        sum(max(0.0, -v) for v in ltcg_net.values()),
-    )
-    stcg = {k: max(0.0, net[k]) for k in ("stcg_111a", "stcg_slab")}
-    class_income = {**stcg, "ltcg": sum(ltcg.values())}
-
-    cross: dict[str, dict] = {}
-    stcl_left = 0.0
-    for source, other in (("stcg_111a", "stcg_slab"), ("stcg_slab", "stcg_111a")):
-        loss = max(0.0, -net[source])
-        after_stcg, rest = _absorb({other: stcg[other]}, loss)
-        ltcg, unused = _absorb(ltcg, rest)
-        stcg.update(after_stcg)
-        cross[source] = {"loss": loss, "stcg": loss - rest, "ltcg": rest - unused,
-                         "left": unused}
-        stcl_left += unused
-
-    stcg_loss = losses["stcg_111a"] + losses["stcg_slab"]
-    stcl_on_ltcg = sum(c["ltcg"] for c in cross.values())
-    ltcg_loss = losses["ltcg_112a"] + losses["ltcg_other_12_5"]
-    cyl = {**stcg, **ltcg}
-
-    stcg, stcl_rest = _absorb(stcg, cf_stcl)
-    ltcg, ltcl_rest = _absorb(ltcg, cf_ltcl)
-    ltcg, stcl_unused = _absorb(ltcg, stcl_rest)
-
-    applied = {
-        "stcl_on_stcg": stcg_loss - stcl_on_ltcg - stcl_left,
-        "stcl_on_ltcg": stcl_on_ltcg,
-        "ltcl_on_ltcg": ltcg_loss - ltcl_left,
-        "cf_stcl_used": cf_stcl - stcl_unused,
-        "cf_stcl_left": stcl_unused,
-        "cf_ltcl_used": cf_ltcl - ltcl_rest,
-        "cf_ltcl_left": ltcl_rest,
-        # Schedule CG's set-off table works on class-net figures.
-        "class_income": class_income,
-        "cross": cross,
-    }
-    return stcg, ltcg, applied, {"stcl": stcl_left, "ltcl": ltcl_left}, cyl, net
 
 
 def _collect_112a_lots(summary: dict, warnings: list[str]) -> list[Schedule112ALot]:
@@ -429,9 +356,9 @@ def assemble_draft(
 
     salary = taxable_salary(inp)
     interest, interest_detail = other_interest_total(inp, summary)
-    salary, interest = _rupees(salary), _rupees(interest)
-    dividends = _rupees(inp.other_income.dividends)
-    foreign_dividends = _rupees(inp.foreign.dividends)
+    salary, interest = whole_rupees(salary), whole_rupees(interest)
+    dividends = whole_rupees(inp.other_income.dividends)
+    foreign_dividends = whole_rupees(inp.foreign.dividends)
 
     if not inp.salary:
         warnings.append("No Form 16 attached — salary is taken as zero")
@@ -470,8 +397,8 @@ def assemble_draft(
         elif drift:
             (gains if drift > 0 else losses)["ltcg_112a"] += abs(drift)
 
-    stcg_net, ltcg_net, applied, new_cf, cyl, net = _apply_setoff(
-        gains, losses, _rupees(cf_stcl), _rupees(cf_ltcl)
+    stcg_net, ltcg_net, applied, new_cf, cyl, net = apply_setoff(
+        gains, losses, whole_rupees(cf_stcl), whole_rupees(cf_ltcl)
     )
 
     buckets = IncomeBuckets(

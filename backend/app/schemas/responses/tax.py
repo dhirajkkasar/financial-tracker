@@ -89,6 +89,7 @@ class TaxSummaryResponse(BaseModel):
     fy: str
     member_id: Optional[int] = None
     total_income_inr: float = 0.0
+    income_source_fy: Optional[str] = None      # None = nothing entered, top slab assumed
     stcg: StcgSection = StcgSection()
     ltcg: LtcgSection = LtcgSection()
     interest: InterestSection = InterestSection()

@@ -26,12 +26,20 @@
 
 ---
 
-### 1.3 Gold ETFs / International Funds / FoFs
-(Treated similar to debt funds)
+### 1.3 Funds that do not hold Indian shares
+What a fund holds decides its tax, not that it is called an equity fund.
 
-- ≤24 months: Taxed at slab rate
-- >24 months: LTCG taxed at ~12.5%
-- Indexation: Not applicable (current regime)
+| Fund holds | Long-term after | STCG | LTCG | ₹1.25L exemption |
+|---|---|---|---|---|
+| ≥65% Indian listed shares | 12 months | 20% | 12.5% | Yes |
+| Overseas shares, gold or silver (index fund, FoF) | 24 months | Slab | 12.5% | No |
+| Overseas, gold or silver **ETF** (listed) | 12 months | Slab | 12.5% | No |
+| >65% debt, or a FoF with ≥65% in such funds; bought from 1 April 2023 | Never | Slab | Slab | No |
+
+- The last row is a "specified mutual fund" (s.50AA; s.76(5)(b) of the Income-tax Act 2025).
+- **Sold before 1 April 2025** the definition was "at most 35% in Indian shares", so overseas, gold and
+  silver units bought from 1 April 2023 were slab-taxed too.
+- Source: ICICI Prudential AMC tax reckoner, FY 2026-27.
 
 ---
 
@@ -94,7 +102,7 @@
 | Equity (Shares/MF/ETF) | 20% | 12.5% | ₹1.25L | Most tax-efficient |
 | Debt MF (Post-2023) | Slab | Slab | None | No LTCG benefit |
 | Debt MF (Pre-2023) | Slab | LTCG (indexed earlier) | None | Legacy benefit |
-| Gold ETF / Intl Funds | Slab | 12.5% | None | Treated like debt |
+| Gold ETF / Intl Funds | Slab | 12.5% | None | See 1.3 |
 | Physical Gold | Slab | 12.5% | None | Similar to debt |
 | Foreign Stocks | Slab | 12.5% | None | No exemption |
 | Real Estate | Slab | 12.5% / 20% indexed | None | Dual regime |
@@ -105,7 +113,7 @@
 
 - Equity assets are most tax-efficient due to exemption + lower LTCG
 - Debt funds lost LTCG/indexation benefits post-2023
-- Gold and international funds are taxed like debt
+- International and gold funds get 12.5% LTCG, but no exemption
 - STCL is flexible (can offset all gains)
 - LTCL is restrictive (only LTCG)
 - Tax optimization strategies rely heavily on loss harvesting

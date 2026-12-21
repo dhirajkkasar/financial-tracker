@@ -3,21 +3,24 @@ from datetime import date
 from pathlib import Path
 
 import app.services.tax.strategies  # noqa: F401 — triggers @register_tax_strategy decorators
+from app.engine.capital_gains import (
+    BUCKETS,
+    LTCG_112A_EXEMPTION_INR,
+    bucket_for,
+    compute_tax,
+)
 from app.engine.income_tax import (
     IncomeTaxConfig,
-    TaxComputation,
-    compute_capital_gains_tax,
-    compute_income_tax,
 )
 from app.engine.lot_engine import _STCG_DAYS, EQUITY_STCG_DAYS, compute_lot_unrealised
 from app.engine.lot_helper import LotHelper
 from app.engine.tax_engine import (
     TaxRuleResolver,
     parse_fy,
-    apply_ltcg_exemption,
-    find_harvest_opportunities,
 )
+from app.engine.tax_harvest import loss_opportunities, profit_opportunities
 from app.models.tax_loss_carryforward import LossType
+from app.middleware.error_handler import NotFoundError
 from app.repositories.unit_of_work import IUnitOfWorkFactory
 from app.services.tax.strategies.base import AssetTaxGainsResult, TaxStrategyRegistry
 
@@ -46,14 +49,23 @@ class TaxService:
 
     # ── Member tax profile ──────────────────────────────────────────────────────
 
-    def _get_member_total_income(self, uow, member_id: int | None, fy_label: str) -> float:
-        """Get total income for slab/surcharge/rebate computation."""
+    def _get_member_total_income(
+        self, uow, member_id: int | None, fy_label: str
+    ) -> tuple[float, str | None]:
+        """(total income, the FY it was entered for); an earlier year stands in for a missing one."""
         if member_id is not None:
-            profile = uow.member_tax_profiles.get(member_id, fy_label)
+            profile = uow.member_tax_profiles.latest_up_to(member_id, fy_label)
             if profile is not None:
-                return profile.total_income_inr
-        # Default: assume top slab if no profile
-        return DEFAULT_TOTAL_INCOME_INR
+                return profile.total_income_inr, profile.fy_label
+        # Nothing entered: assume the top slab, so tax is never understated
+        return DEFAULT_TOTAL_INCOME_INR, None
+
+    def set_total_income(self, member_id: int, fy_label: str, total_income_inr: float) -> dict:
+        with self._uow_factory() as uow:
+            if uow.members.get_by_id(member_id) is None:
+                raise NotFoundError(f"Member {member_id} not found")
+            uow.member_tax_profiles.upsert(member_id, fy_label, total_income_inr)
+        return {"member_id": member_id, "fy": fy_label, "total_income_inr": total_income_inr}
 
     def _get_income_tax_config(self, fy_label: str) -> IncomeTaxConfig:
         """Load income tax config for FY."""
@@ -143,12 +155,10 @@ class TaxService:
         fy_start, fy_end = parse_fy(fy_label)
         income_tax_config = self._get_income_tax_config(fy_label)
 
-        all_results: list[AssetTaxGainsResult] = []
-        asset_identifiers: dict[int, str] = {}
         member_ids = [member_id] if member_id else None
 
         with self._uow_factory() as uow:
-            total_income = self._get_member_total_income(uow, member_id, fy_label)
+            total_income, income_source_fy = self._get_member_total_income(uow, member_id, fy_label)
             carryforwards = self._get_carryforwards(uow, member_id, fy_label)
             # Set-off below consumes these in place; the ITR applies them itself.
             carryforward_opening = {
@@ -156,25 +166,11 @@ class TaxService:
                 for lt, rows in carryforwards.items()
             }
 
-            for asset in uow.assets.list(active=None, member_ids=member_ids):
-                atype = asset.asset_type.value
-                if atype in SKIPPED_ASSET_TYPES:
-                    continue
-                strategy = self._registry.get(atype, asset.asset_class.value)
-                if strategy is None:
-                    continue
-                asset_identifiers[asset.id] = asset.identifier
-                try:
-                    result = strategy.compute(asset, uow, fy_label, fy_start, fy_end)
-                except Exception as e:
-                    logger.warning("Tax gains error for asset %d: %s", asset.id, str(e))
-                    continue
-                all_results.append(result)
+            all_results, asset_identifiers = self._gains_per_asset(uow, fy_label, member_ids)
 
         # Separate FD/RD (interest income) from capital gains assets
         interest_results = [r for r in all_results if r.asset_type in {"FD", "RD"}]
-        cg_results = [r for r in all_results if r.asset_type not in {"FD", "RD"}
-                      and (r.st_gain or r.lt_gain or r.st_sale_value or r.lt_sale_value)]
+        cg_results = self._capital_gains_only(all_results)
 
         # ── Aggregate raw gains/losses ───────────────────────────────────────────
         total_st_gain = sum(r.st_gain for r in cg_results)
@@ -239,19 +235,19 @@ class TaxService:
                 total_interest, total_income, income_tax_config
             )
 
-        # STCG: slab-rated items use slab, fixed-rate items use their rate
-        stcg_tax = self._compute_cg_tax(cg_results, "st", stcg_final, total_income, income_tax_config)
-
-        # LTCG: apply 112A exemption on exempt-eligible gains, then tax
-        ltcg_tax, exemption_used = self._compute_ltcg_tax(
-            cg_results, ltcg_final, total_income, income_tax_config
+        # Losses, the 112A exemption, surcharge and cess: same rules as harvesting and the ITR
+        gains, losses, deemed_st = self._buckets(cg_results)
+        cg = compute_tax(
+            gains, losses, total_income, income_tax_config,
+            cf_stcl=sum(r["remaining_inr"] for r in carryforward_opening.get("stcl", [])),
+            cf_ltcl=sum(r["remaining_inr"] for r in carryforward_opening.get("ltcl", [])),
         )
-
-        # ── Surcharge + cess on capital gains ───────────────────────────────────
-        cg_tax = stcg_tax + ltcg_tax
-        cg_surcharge, cg_cess, cg_tax_total = compute_capital_gains_tax(
-            cg_tax, total_income, income_tax_config
-        )
+        exemption_used = cg.exemption_used
+        # Debt-fund gains held long are listed under LTCG here but taxed at slab.
+        deemed_tax = cg.tax["stcg_slab"] * (deemed_st / gains["stcg_slab"] if gains["stcg_slab"] else 0.0)
+        stcg_tax = cg.tax["stcg_111a"] + cg.tax["stcg_slab"] - deemed_tax
+        ltcg_tax = cg.tax["ltcg_112a"] + cg.tax["ltcg_other_12_5"] + deemed_tax
+        cg_tax, cg_surcharge, cg_cess, cg_tax_total = stcg_tax + ltcg_tax, cg.surcharge, cg.cess, cg.total
 
         # ── Surcharge + cess on interest/slab income ────────────────────────────
         slab_surcharge, slab_cess, slab_tax_total = self._compute_slab_tax_with_cess(
@@ -351,6 +347,7 @@ class TaxService:
             "fy": fy_label,
             "member_id": member_id,
             "total_income_inr": total_income,
+            "income_source_fy": income_source_fy,
             "stcg": {
                 "total_gain": total_st_gain,
                 "net_gain_after_setoff": stcg_final,
@@ -449,67 +446,43 @@ class TaxService:
                 break
         return tax * applicable_rate / 100.0
 
-    def _compute_cg_tax(
-        self, results: list[AssetTaxGainsResult], gain_type: str,
-        net_gain: float, total_income: float, config: IncomeTaxConfig
-    ) -> float:
-        """
-        Compute tax on capital gains.
-        gain_type: 'st' or 'lt'.
-        Uses marginal slab rate for slab-rated items, fixed rate for others.
-        """
-        if net_gain <= 0:
-            return 0.0
-
-        tax = 0.0
-        marginal_rate = self._get_marginal_slab_rate(total_income, config)
-
-        for r in results:
-            gain = r.st_gain if gain_type == "st" else r.lt_gain
-            if gain <= 0:
+    def _gains_per_asset(
+        self, uow, fy_label: str, member_ids: list[int] | None
+    ) -> tuple[list[AssetTaxGainsResult], dict[int, str]]:
+        """Realised gains of the year per asset, and each asset's identifier."""
+        fy_start, fy_end = parse_fy(fy_label)
+        results: list[AssetTaxGainsResult] = []
+        identifiers: dict[int, str] = {}
+        for asset in uow.assets.list(active=None, member_ids=member_ids):
+            atype = asset.asset_type.value
+            if atype in SKIPPED_ASSET_TYPES:
                 continue
-            if gain_type == "st":
-                if r.has_slab:
-                    tax += gain * marginal_rate / 100.0
-                else:
-                    tax += gain * 20.0 / 100.0
-            else:
-                if r.ltcg_slab:
-                    tax += gain * marginal_rate / 100.0
-                else:
-                    tax += gain * 12.5 / 100.0
-
-        return tax
-
-    def _compute_ltcg_tax(
-        self, results: list[AssetTaxGainsResult], net_ltcg: float,
-        total_income: float, config: IncomeTaxConfig
-    ) -> tuple[float, float]:
-        """
-        Compute LTCG tax with 112A exemption.
-        Returns (tax, exemption_used).
-        """
-        # Always compute exemption if there are exempt-eligible gains,
-        # even if net_ltcg is zero or negative (e.g., after set-off).
-        exempt_eligible = sum(
-            max(0.0, r.lt_gain) for r in results if r.ltcg_exempt_eligible
-        )
-        exemption_result = apply_ltcg_exemption(exempt_eligible, "STOCK_IN")
-        exemption_used = exemption_result["exemption_used"]
-        taxable_exempt = exemption_result["taxable_lt_gain"]
-
-        tax = taxable_exempt * 12.5 / 100.0
-        marginal_rate = self._get_marginal_slab_rate(total_income, config)
-
-        for r in results:
-            if r.ltcg_exempt_eligible:
+            strategy = self._registry.get(atype, asset.asset_class.value)
+            if strategy is None:
                 continue
-            if r.ltcg_slab:
-                tax += max(0.0, r.lt_gain) * marginal_rate / 100.0
-            else:
-                tax += max(0.0, r.lt_gain) * 12.5 / 100.0
+            identifiers[asset.id] = asset.identifier
+            try:
+                results.append(strategy.compute(asset, uow, fy_label, fy_start, fy_end))
+            except Exception as e:
+                logger.warning("Tax gains error for asset %d: %s", asset.id, str(e))
+        return results, identifiers
 
-        return tax, exemption_used
+    @staticmethod
+    def _capital_gains_only(results: list[AssetTaxGainsResult]) -> list[AssetTaxGainsResult]:
+        return [r for r in results if r.asset_type not in {"FD", "RD"}
+                and (r.st_gain or r.lt_gain or r.st_sale_value or r.lt_sale_value)]
+
+    @staticmethod
+    def _buckets(results: list[AssetTaxGainsResult]) -> tuple[dict, dict, float]:
+        """(gains, losses, gains held long but taxed at slab) per rate bucket."""
+        gains, losses = dict.fromkeys(BUCKETS, 0.0), dict.fromkeys(BUCKETS, 0.0)
+        deemed_st = 0.0
+        for r in results:
+            for gain, short, slab in ((r.st_gain, True, r.has_slab), (r.lt_gain, False, r.ltcg_slab)):
+                (gains if gain >= 0 else losses)[bucket_for(short, slab, r.ltcg_exempt_eligible)] += abs(gain)
+                if slab and not short:
+                    deemed_st += max(0.0, gain)
+        return gains, losses, deemed_st
 
     # ── Unrealised gains ──────────────────────────────────────────────────────
 
@@ -548,7 +521,7 @@ class TaxService:
         open_lots = []
         for lot in lots:
             units_remaining = lot.units - sold_units.get(lot.lot_id, 0.0)
-            if units_remaining <= 0:
+            if units_remaining <= 1e-6:     # float noise after matching
                 continue
 
             # Resolve per-lot rule using buy_date for correct stcg_days
@@ -561,8 +534,14 @@ class TaxService:
                     buy_date=lot.buy_date,
                 )
                 lot_stcg_days = lot_rule.stcg_days
+                treatment = {
+                    "ltcg_exempt_eligible": lot_rule.ltcg_exempt_eligible,
+                    "stcg_slab": lot_rule.stcg_rate_pct is None,
+                    "ltcg_slab": lot_rule.ltcg_rate_pct is None,
+                }
             else:
                 lot_stcg_days = stcg_days
+                treatment = {"ltcg_exempt_eligible": False, "stcg_slab": False, "ltcg_slab": False}
 
             entry = {
                 "lot_id": lot.lot_id,
@@ -570,6 +549,7 @@ class TaxService:
                 "units": units_remaining,
                 "buy_price_per_unit": lot.buy_price_per_unit,
                 "buy_amount_inr": lot.buy_amount_inr,
+                **treatment,
             }
             if current_price is not None:
                 unrealised = compute_lot_unrealised(lot, current_price, stcg_days=lot_stcg_days)
@@ -660,10 +640,50 @@ class TaxService:
     # ── Harvest opportunities ─────────────────────────────────────────────────
 
     def get_harvest_opportunities(self, member_id: int | None = None) -> dict:
-        summary = self.get_unrealised_summary(member_id=member_id)
-        for lot in summary["lots"]:
-            if not isinstance(lot.get("buy_date"), str):
-                lot["buy_date"] = str(lot["buy_date"])
+        """What can still be sold this tax year to save tax: losses to set off, and
+        long-term equity gains that fit in the unused part of the 112A exemption."""
+        fy_label = self._current_fy_label()
+        config = self._get_income_tax_config(fy_label)
+        with self._uow_factory() as uow:
+            income, _ = self._get_member_total_income(uow, member_id, fy_label)
+            forward = self._get_carryforwards(uow, member_id, fy_label)
+            results, _ = self._gains_per_asset(uow, fy_label, [member_id] if member_id else None)
+        gains, losses, _ = self._buckets(self._capital_gains_only(results))
+        cf_stcl, cf_ltcl = (sum(r["remaining_inr"] for r in forward.get(t, []))
+                            for t in (LossType.STCL, LossType.LTCL))
 
-        opportunities = find_harvest_opportunities(summary["lots"])
-        return {"opportunities": opportunities}
+        def tax_with(extra: dict[str, float]):
+            g, l = dict(gains), dict(losses)
+            for bucket, loss in extra.items():
+                if loss >= 0:
+                    l[bucket] += loss
+                else:
+                    g[bucket] -= loss
+            return compute_tax(g, l, income, config, cf_stcl, cf_ltcl)
+
+        now = tax_with({})
+        taxed_later = compute_tax(     # tax on a 112A gain once the exemption is gone
+            {**dict.fromkeys(BUCKETS, 0.0), "ltcg_112a": LTCG_112A_EXEMPTION_INR + 100.0},
+            dict.fromkeys(BUCKETS, 0.0), income, config).total / 100.0
+        left = LTCG_112A_EXEMPTION_INR - now.exemption_used
+
+        lots = self.get_unrealised_summary(member_id=member_id)["lots"]
+        loss_rows = loss_opportunities(lots, lambda extra: now.total - tax_with(extra).total)
+        everything: dict[str, float] = {}
+        for row in loss_rows:
+            for bucket, loss in row.pop("buckets").items():
+                everything[bucket] = everything.get(bucket, 0.0) + loss
+        return {
+            "fy": fy_label,
+            "opportunities": loss_rows,
+            "loss_totals": {
+                "loss": round(sum(r["unrealised_loss"] for r in loss_rows), 2),
+                "tax_saved": round(now.total - tax_with(everything).total, 2),
+            },
+            "profit": {
+                "exemption_limit": LTCG_112A_EXEMPTION_INR,
+                "exemption_used": round(now.exemption_used, 2),
+                "exemption_remaining": round(left, 2),
+                "opportunities": profit_opportunities(lots, left, lambda g: g * taxed_later, date.today()),
+            },
+        }

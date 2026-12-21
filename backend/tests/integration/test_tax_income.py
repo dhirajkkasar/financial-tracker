@@ -1,0 +1,61 @@
+"""The income a member enters sets their slab rate and surcharge; a year without one uses the last known."""
+import pytest
+
+DEFAULT = 25_000_000
+
+
+@pytest.fixture
+def member(client):
+    return client.post("/members", json={"pan": "ABCDE1234F", "name": "Asha"}).json()["id"]
+
+
+def save(client, member, fy, income):
+    return client.put("/tax/income", json={"member_id": member, "fy": fy, "total_income_inr": income})
+
+
+def income(client, member, fy):
+    s = client.get(f"/tax/summary?fy={fy}&member_id={member}").json()
+    return s["total_income_inr"], s["income_source_fy"]
+
+
+def test_saved_income_is_used_and_can_be_changed(client, member):
+    assert income(client, member, "2026-27") == (DEFAULT, None)
+    assert save(client, member, "2026-27", 13_000_000).status_code == 200
+    assert income(client, member, "2026-27") == (13_000_000, "2026-27")
+    save(client, member, "2026-27", 14_000_000)
+    assert income(client, member, "2026-27") == (14_000_000, "2026-27")
+
+
+def test_a_year_without_income_uses_the_latest_earlier_year(client, member):
+    save(client, member, "2024-25", 9_000_000)
+    save(client, member, "2025-26", 11_000_000)
+    assert income(client, member, "2027-28") == (11_000_000, "2025-26")
+    assert income(client, member, "2025-26") == (11_000_000, "2025-26")
+
+
+def test_later_years_and_other_members_are_never_borrowed_from(client, member):
+    other = client.post("/members", json={"pan": "PQRSX6789K", "name": "Ravi"}).json()["id"]
+    save(client, member, "2026-27", 13_000_000)
+    assert income(client, member, "2025-26") == (DEFAULT, None)
+    assert income(client, other, "2026-27") == (DEFAULT, None)
+
+
+def test_income_lowers_the_surcharge_on_slab_taxed_gains(client, member):
+    a = client.post("/assets", json={"name": "US", "identifier": "US", "asset_type": "STOCK_US",
+        "asset_class": "EQUITY", "currency": "INR", "member_id": member}).json()["id"]
+    for kind, day, rate in (("BUY", "2025-05-01", 100.0), ("SELL", "2025-06-01", 1100.0)):
+        client.post(f"/assets/{a}/transactions", json={"type": kind, "date": day, "units": 100,
+            "price_per_unit": rate, "amount_inr": 100 * rate})
+    tax = lambda: client.get(f"/tax/summary?fy=2025-26&member_id={member}").json()["total_tax"]
+    assert tax() == pytest.approx(39_000)                 # 30% + 25% surcharge + 4% cess
+    save(client, member, "2025-26", 13_000_000)
+    assert tax() == pytest.approx(35_880)                 # 15% surcharge
+
+
+@pytest.mark.parametrize("body,status", [
+    ({"fy": "2026-27", "total_income_inr": -1}, 422),
+    ({"fy": "bad", "total_income_inr": 100}, 422),
+    ({"member_id": 9999, "fy": "2026-27", "total_income_inr": 100}, 404),
+])
+def test_bad_input_is_refused(client, member, body, status):
+    assert client.put("/tax/income", json={"member_id": member, **body}).status_code == status

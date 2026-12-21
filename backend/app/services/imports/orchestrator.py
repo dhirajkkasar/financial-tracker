@@ -33,6 +33,7 @@ from app.schemas.responses.imports import (
     ParsedTransactionPreview,
 )
 from app.services.event_bus import ImportCompletedEvent, IEventBus
+from app.services.imports.nps_reconciler import drop_stored_rows, plan, scheme_key
 from app.services.imports.cas_reconciler import (
     keep_members_rows, match_stored_rows, split_events, unit_factor,
 )
@@ -132,6 +133,9 @@ class ImportOrchestrator:
                 member = uow.members.get_by_id(member_id) if member_id is not None else None
                 keep_members_rows(result, member.pan if member else None)
                 match_stored_rows(result, uow, member_id)
+        if result.source == "nps":
+            with self._uow_factory() as uow:
+                drop_stored_rows(result, uow, member_id)
         if result.source == "fidelity_open":
             self._warn_stale_open_lots(result, member_id, importer_kwargs)
         preview_id = self._store.put(result)
@@ -357,6 +361,17 @@ class ImportOrchestrator:
                         latest = max((t.date for t in uow.transactions.list_by_asset(a.id)), default=None)
                         if latest is None or parsed_txn.date >= latest:
                             a.identifier = parsed_txn.asset_identifier
+                        return a
+
+            # An NPS holding outlives its scheme's name, code and plan.
+            if parsed_txn.asset_type == "NPS" and (key := scheme_key(parsed_txn.asset_name)):
+                for a in candidates:
+                    if a.asset_type == AssetType.NPS and scheme_key(a.name, a.identifier) == key:
+                        if plan(a.name) != plan(parsed_txn.asset_name):
+                            latest = max((t.date for t in uow.transactions.list_by_asset(a.id)), default=None)
+                            if latest is None or parsed_txn.date >= latest:
+                                # Each plan has its own price, looked up by this name.
+                                a.name = a.identifier = parsed_txn.asset_name
                         return a
 
             # Match by name

@@ -45,6 +45,7 @@ class InMemoryDeduplicator:
             transactions=new_txns,
             warnings=warnings,
             duplicate_count=duplicate_count,
+            recognised=[t for t in result.transactions if t.txn_id in self._existing],
             all_txn_ids=[t.txn_id for t in result.transactions],
             period_start=min(dates, default=None),
             period_end=max(dates, default=None),

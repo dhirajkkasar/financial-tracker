@@ -15,6 +15,13 @@ class MemberTaxProfileRepository:
             MemberTaxProfile.fy_label == fy_label,
         ).first()
 
+    def latest_up_to(self, member_id: int, fy_label: str) -> Optional[MemberTaxProfile]:
+        """This year's profile, else the most recent earlier year's ("2025-26" sorts by year)."""
+        return self.db.query(MemberTaxProfile).filter(
+            MemberTaxProfile.member_id == member_id,
+            MemberTaxProfile.fy_label <= fy_label,
+        ).order_by(MemberTaxProfile.fy_label.desc()).first()
+
     def upsert(self, member_id: int, fy_label: str, total_income_inr: float) -> MemberTaxProfile:
         profile = self.get(member_id, fy_label)
         if profile is None:

@@ -7,6 +7,7 @@ from app.api.dependencies import get_tax_service
 from app.middleware.error_handler import ValidationError
 from app.services.tax_service import TaxService
 from app.engine.tax_engine import parse_fy
+from app.schemas.tax import MemberIncomeUpdate
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/tax", tags=["tax"])
@@ -28,6 +29,15 @@ def get_tax_summary(
     except ValueError as e:
         raise ValidationError(str(e))
     return svc.get_tax_summary(fy, member_id=member_id)
+
+
+@router.put("/income")
+def set_income(body: MemberIncomeUpdate, svc: TaxService = Depends(get_tax_service)):
+    try:
+        parse_fy(body.fy)
+    except ValueError as e:
+        raise ValidationError(str(e))
+    return svc.set_total_income(body.member_id, body.fy, body.total_income_inr)
 
 
 @router.get("/unrealised")

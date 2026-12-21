@@ -2,7 +2,7 @@
 # rate changes; Income-tax Act, 2025 in force from 01-Apr-2026, same rates).
 # Holding periods: listed equity 12 months; nearly all other assets 24 months.
 # Rates: equity STCG 20% / LTCG 12.5% above Rs 1.25L; others LTCG 12.5%
-# without indexation; STCG at slab. Specified MF units (<=35% equity) bought
+# without indexation; STCG at slab. Specified MF units (>65% debt) bought
 # on/after 01-Apr-2023 are deemed short-term (slab) irrespective of holding.
 # SGB RBI-redemption exemption (Budget 2026 amendment w.e.f. 01-Apr-2026):
 # exempt ONLY for bonds subscribed at primary issuance AND held continuously
@@ -35,6 +35,10 @@ GOLD:
   stcg_rate_pct: null
   ltcg_rate_pct: 12.5
   stcg_days: 730
+  overrides:
+    - match:
+        fund_units: true      # gold ETFs are listed: long-term after 12 months
+      stcg_days: 365
 
 SGB:
   stcg_rate_pct: null
@@ -66,18 +70,22 @@ MF:
           bought_on_or_after: "2023-04-01"
         ltcg_rate_pct: null
 
-  EQUITY:
-    overrides:
-      - match:
-          isins: ["INF247L01AG2", "INF959L01FV0"]
-        stcg_days: 730
-        stcg_rate_pct: null
-        ltcg_exemption_inr: 0
-        ltcg_exempt_eligible: false
-      - match:
-          isins: ["INF247L01AG2", "INF959L01FV0"]
-          bought_on_or_after: "2023-04-01"
-        ltcg_rate_pct: null
+  # Overseas, gold and silver funds: under 65% in Indian shares, so no 112A rate or exemption.
+  # Not "specified" funds either: from 01-Apr-2025 that means over 65% in debt
+  # (s.50AA as amended; s.76(5)(b) of the 2025 Act).
+  NON_EQUITY:
+    stcg_rate_pct: null
+    ltcg_rate_pct: 12.5
+    stcg_days: 730
+    ltcg_exemption_inr: 0
+    ltcg_exempt_eligible: false
+
+  NON_EQUITY_LISTED:
+    stcg_rate_pct: null
+    ltcg_rate_pct: 12.5
+    stcg_days: 365
+    ltcg_exemption_inr: 0
+    ltcg_exempt_eligible: false
 
 NPS:
   stcg_rate_pct: null

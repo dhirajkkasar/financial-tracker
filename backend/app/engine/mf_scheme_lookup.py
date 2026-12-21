@@ -17,10 +17,10 @@ logger = logging.getLogger(__name__)
 
 _CSV_PATH = Path(__file__).parent.parent / "config" / "mf_scheme_codes" / "mf_schemes.csv"
 
-_CACHE: dict[str, tuple[str, str]] | None = None
+_CACHE: dict[str, tuple[str, str, str]] | None = None
 
 
-def _load() -> dict[str, tuple[str, str]]:
+def _load() -> dict[str, tuple[str, str, str]]:
     global _CACHE
     if _CACHE is not None:
         return _CACHE
@@ -40,7 +40,7 @@ def _load() -> dict[str, tuple[str, str]]:
                 for i in range(0, len(isin_field), 12):
                     isin = isin_field[i:i + 12]
                     if len(isin) == 12:
-                        _CACHE[isin] = (scheme_code, scheme_category)
+                        _CACHE[isin] = (scheme_code, scheme_category, row[2].strip())
     except Exception as e:
         logger.warning("MFSchemeLookup: failed to load %s: %s", _CSV_PATH, e)
 
@@ -52,4 +52,10 @@ def lookup_by_isin(isin: str) -> Optional[tuple[str, str]]:
     """Return (scheme_code, scheme_category) for the given ISIN, or None if not found."""
     if not isin:
         return None
-    return _load().get(isin)
+    row = _load().get(isin)
+    return row[:2] if row else None
+
+
+def scheme_name_by_isin(isin: str) -> Optional[str]:
+    row = _load().get(isin)
+    return row[2] if row else None

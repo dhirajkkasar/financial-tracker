@@ -32,6 +32,14 @@ GOLD:
   stcg_rate_pct: null
   ltcg_rate_pct: 12.5
   stcg_days: 730
+  overrides:
+    - match:
+        fund_units: true      # gold ETFs are listed: long-term after 12 months
+      stcg_days: 365
+    - match:
+        fund_units: true
+        bought_on_or_after: "2023-04-01"
+      ltcg_rate_pct: null
 
 SGB:
   stcg_rate_pct: null
@@ -63,16 +71,27 @@ MF:
           bought_on_or_after: "2023-04-01"
         ltcg_rate_pct: null
 
-  EQUITY:
+  # Overseas, gold and silver funds: under 65% in Indian shares, so no 112A rate or exemption.
+  # Sold before 01-Apr-2025, units bought from 01-Apr-2023 were still "specified" funds (slab).
+  NON_EQUITY:
+    stcg_rate_pct: null
+    ltcg_rate_pct: 12.5
+    stcg_days: 730
+    ltcg_exemption_inr: 0
+    ltcg_exempt_eligible: false
     overrides:
       - match:
-          isins: ["INF247L01AG2", "INF959L01FV0"]
-        stcg_days: 730
-        stcg_rate_pct: null
-        ltcg_exemption_inr: 0
-        ltcg_exempt_eligible: false
+          bought_on_or_after: "2023-04-01"
+        ltcg_rate_pct: null
+
+  NON_EQUITY_LISTED:
+    stcg_rate_pct: null
+    ltcg_rate_pct: 12.5
+    stcg_days: 365
+    ltcg_exemption_inr: 0
+    ltcg_exempt_eligible: false
+    overrides:
       - match:
-          isins: ["INF247L01AG2", "INF959L01FV0"]
           bought_on_or_after: "2023-04-01"
         ltcg_rate_pct: null
 

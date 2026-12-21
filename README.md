@@ -179,7 +179,7 @@ All import commands require `--pan` to identify which household member the data 
 fintrack import ppf <ppf_csv_file> --pan ABCDE1234F        # SBI PPF account statement CSV
 fintrack import epf <epf_pdf_file> --pan ABCDE1234F        # EPFO member passbook PDF
 fintrack import cas <cas_pdf_file> --pan ABCDE1234F        # CAMS/KFintech CAS PDF (mutual funds)
-fintrack import nps <nps_csv_file> --pan ABCDE1234F        # NPS transaction CSV
+fintrack import nps <nps_file> --pan ABCDE1234F            # NPS statement, CSV or PDF without password
 fintrack import zerodha <tradebook_csv> --pan ABCDE1234F   # Zerodha tradebook CSV
 fintrack import fidelity-lots --open <open_lots.csv> --closed <closed_lots.csv> --ticker AMZN --pan ABCDE1234F
 fintrack import ibkr <flex_trades.csv> --pan ABCDE1234F    # Interactive Brokers trades

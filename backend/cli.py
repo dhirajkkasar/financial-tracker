@@ -903,12 +903,17 @@ def cmd_inbox_setup() -> None:
         "app_password": getpass.getpass(f"App password for it, 16 letters{keep(saved['app_password_set'])}: ").strip(),
         "cams_password": getpass.getpass(f"Password you choose on the CAMS form{keep(saved['cams_password_set'])}: ").strip(),
     }
-    births = {}
+    births, addresses = {}, {}
     for m in _api("get", "/members"):
         typed = input(f"Birth date of {m['name']}, DD-MM-YYYY{keep(m['id'] in saved['members_with_birth_date'])}: ").strip()
         if typed:
             births[str(m["id"])] = _day(typed)
-    body = {k: v for k, v in {**body, "birth_dates": births}.items() if v}
+        known = ", ".join(saved["member_addresses"].get(str(m["id"]), []))
+        typed = input(f"Email addresses {m['name']} forwards statements from, separated by commas"
+                      f"{f' [{known}]' if known else ''}: ")
+        if typed.strip():
+            addresses[str(m["id"])] = [a.strip() for a in typed.split(",") if a.strip()]
+    body = {k: v for k, v in {**body, "birth_dates": births, "member_addresses": addresses}.items() if v}
     if body:
         _api("put", "/inbox/settings", json=body)
         print("Saved.")
@@ -930,6 +935,17 @@ def cmd_inbox_list() -> list:
         signed = ", ".join(m["dkim_domains"]) or "NOT VERIFIED"
         print(f"{(m['received_at'] or '')[:10]:10}  {m['sender']}  (signed by: {signed})\n            {m['subject']}")
     print(f"{len(messages)} message(s) not read yet")
+    return messages
+
+
+def cmd_inbox_identify() -> list:
+    names = {m["id"]: m["name"] for m in _api("get", "/members")}
+    messages = _api("post", "/inbox/identify")
+    for m in messages:
+        for f in m["files"]:
+            who = names.get(f["member_id"], "?")
+            print(f"{f['status']:9}  {f['kind'] or '?':15}  {who:12}  {f['filename']}" + (f"\n           {f['reason']}" if f["reason"] else ""))
+    print(f"{sum(m['status'] == 'ignored' for m in messages)} other email(s) ignored. Nothing was saved.")
     return messages
 
 
@@ -1244,6 +1260,7 @@ def build_parser() -> argparse.ArgumentParser:
     inbox_sub = p_inbox.add_subparsers(dest="inbox_command", required=True)
     inbox_sub.add_parser("setup", help="Enter the mailbox and statement passwords (kept in the Keychain)")
     inbox_sub.add_parser("test", help="Check that the mailbox can be read")
+    inbox_sub.add_parser("identify", help="Open waiting statements and say what and whose they are; saves nothing")
     inbox_sub.add_parser("list", help="List messages not processed yet, and who signed them")
 
     p_itr = sub.add_parser("itr", help="ITR preparation (per PAN, per assessment year)")
@@ -1321,7 +1338,8 @@ def main():
                             auto_yes=args.auto_yes)
 
     elif args.command == "inbox":
-        {"setup": cmd_inbox_setup, "test": cmd_inbox_test, "list": cmd_inbox_list}[args.inbox_command]()
+        {"setup": cmd_inbox_setup, "test": cmd_inbox_test, "list": cmd_inbox_list,
+         "identify": cmd_inbox_identify}[args.inbox_command]()
 
     elif args.command == "add-member":
         cmd_add_member(args.pan, args.member_name)

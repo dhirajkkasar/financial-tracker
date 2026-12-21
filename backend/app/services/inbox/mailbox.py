@@ -8,7 +8,7 @@ import imaplib
 import logging
 import re
 import ssl
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from email.utils import parseaddr, parsedate_to_datetime
@@ -42,6 +42,10 @@ class IMailbox(Protocol):
         """Every message in the mailbox except those with a key in `skip`. Raises MailboxError."""
         ...
 
+    def fetch(self, keys: list[str]) -> dict[str, bytes]:
+        """The complete messages. Raises MailboxError."""
+        ...
+
 
 def dkim_domains(results: list[str]) -> tuple[str, ...]:
     """Domains whose DKIM signature Gmail verified, from the Authentication-Results headers.
@@ -67,7 +71,7 @@ def dkim_domains(results: list[str]) -> tuple[str, ...]:
     return tuple(found)
 
 
-def _parse(key: str, raw: bytes) -> MessageHeader:
+def parse_header(key: str, raw: bytes) -> MessageHeader:
     msg = email.message_from_bytes(raw, policy=email.policy.compat32)
     try:
         received = parsedate_to_datetime(msg["Date"])
@@ -77,7 +81,8 @@ def _parse(key: str, raw: bytes) -> MessageHeader:
         subject = str(email.header.make_header(email.header.decode_header(msg["Subject"] or "")))
     except (LookupError, ValueError):
         subject = str(msg["Subject"])
-    return MessageHeader(key=key, sender=parseaddr(str(msg["From"] or ""))[1], subject=subject, received_at=received,
+    return MessageHeader(key=key, sender=parseaddr(str(msg["From"] or ""))[1],
+                         subject=" ".join(subject.split()), received_at=received,
                          dkim_domains=dkim_domains(msg.get_all("Authentication-Results") or []))
 
 
@@ -104,6 +109,20 @@ class GmailMailbox:
         self._connect = connect
 
     def headers(self, skip: Collection[str]) -> list[MessageHeader]:
+        with self._inbox() as (conn, validity):
+            return self._read_headers(conn, validity, skip)
+
+    def fetch(self, keys: list[str]) -> dict[str, bytes]:
+        if not keys:
+            return {}
+        with self._inbox() as (conn, validity):
+            if any(k.partition(":")[0] != validity for k in keys):
+                raise MailboxError("Gmail renumbered the mailbox. Check again to read it afresh.")
+            # One at a time: statements are large.
+            return {k: raw for k in keys for raw in self._fetch(conn, [k.partition(":")[2]], "BODY.PEEK[]").values()}
+
+    @contextmanager
+    def _inbox(self):
         address, password = self._secrets.get(ADDRESS), self._secrets.get(APP_PASSWORD)
         if not address or not password:
             raise MailboxError("The mailbox is not set up yet. Run: fintrack inbox setup")
@@ -111,7 +130,7 @@ class GmailMailbox:
             conn = self._connect()
             try:
                 self._login(conn, address, password)
-                return self._read_headers(conn, skip)
+                yield conn, self._open(conn)
             finally:
                 with suppress(OSError, imaplib.IMAP4.error):    # must not hide the real reason
                     conn.logout()
@@ -132,24 +151,29 @@ class GmailMailbox:
                                "if this one was removed or the Google password was changed.") from exc
 
     @staticmethod
-    def _read_headers(conn, skip: Collection[str]) -> list[MessageHeader]:
+    def _open(conn) -> str:
         # readonly: Gmail itself then rejects any change, including marking a message as read.
         status, _ = conn.select("INBOX", readonly=True)
         if status != "OK":
             raise MailboxError("Gmail did not open the inbox.")
         # Message numbers are only unique together with this value.
-        validity = conn.response("UIDVALIDITY")[1][0].decode()
+        return conn.response("UIDVALIDITY")[1][0].decode()
+
+    @classmethod
+    def _read_headers(cls, conn, validity: str, skip: Collection[str]) -> list[MessageHeader]:
         status, found = conn.uid("SEARCH", "ALL")
         if status != "OK":
             raise MailboxError("Gmail did not list the inbox.")
         uids = [u for u in (found[0] or b"").decode().split() if f"{validity}:{u}" not in skip]
         messages = []
         for i in range(0, len(uids), _BATCH):
-            status, data = conn.uid("FETCH", ",".join(uids[i:i + _BATCH]), "(UID BODY.PEEK[HEADER])")
-            if status != "OK":
-                raise MailboxError("Gmail did not return the messages.")
-            for item in data:
-                if isinstance(item, tuple):
-                    uid = re.search(rb"UID (\d+)", item[0])[1].decode()
-                    messages.append(_parse(f"{validity}:{uid}", item[1]))
+            batch = cls._fetch(conn, uids[i:i + _BATCH], "BODY.PEEK[HEADER]")
+            messages += [parse_header(f"{validity}:{uid}", raw) for uid, raw in batch.items()]
         return messages
+
+    @staticmethod
+    def _fetch(conn, uids: list[str], what: str) -> dict[str, bytes]:
+        status, data = conn.uid("FETCH", ",".join(uids), f"(UID {what})")
+        if status != "OK":
+            raise MailboxError("Gmail did not return the messages.")
+        return {re.search(rb"UID (\d+)", item[0])[1].decode(): item[1] for item in data if isinstance(item, tuple)}

@@ -11,7 +11,7 @@ from tests.inbox_fakes import FakeSecretStore
 HEADER = (b"Delivered-To: statements@example.com\r\n"
           b"Authentication-Results: mx.google.com;\r\n       dkim=pass header.i=@provider.example header.s=k1;\r\n"
           b"       spf=pass (google.com: domain of a@fwd.example designates 1.2.3.4) smtp.mailfrom=a@fwd.example\r\n"
-          b"From: Provider <eCAS@provider.example>\r\nSubject: =?utf-8?q?Your_statement?=\r\n"
+          b"From: Provider <eCAS@provider.example>\r\nSubject: =?utf-8?q?Your?=\r\n statement\r\n"
           b"Date: Wed, 09 Dec 2026 10:00:00 +0530\r\n\r\n")
 
 
@@ -76,6 +76,14 @@ def test_failures_become_a_plain_reason_without_the_password(error, hint):
     with pytest.raises(MailboxError) as e:
         box(Connection(login_error=error)).headers(skip=set())
     assert hint in str(e.value) and "abcdefghijklmnop" not in str(e.value)
+
+
+def test_fetches_whole_messages_only_from_the_same_mailbox():
+    conn = Connection()
+    assert box(conn).fetch(["42:7"]) == {"42:7": HEADER}
+    assert [c[1:] for c in conn.calls if c[0] == "FETCH"] == [("7", "(UID BODY.PEEK[])")]
+    with pytest.raises(MailboxError, match="again"):
+        box(Connection()).fetch(["41:7"])       # Gmail renumbered the mailbox since
 
 
 def test_failed_logout_does_not_hide_the_reason():

@@ -64,7 +64,7 @@ fintrack itr assemble --pan ABCDE1234F --fy 2025-26   # returns the draft (bucke
 fintrack itr generate --pan ABCDE1234F --fy 2025-26   # build + validate the AY JSON
 fintrack itr download --pan ABCDE1234F --fy 2025-26 --out itr.json
 
-fintrack inbox setup                 # statements mailbox; also: inbox test, inbox list
+fintrack inbox setup                 # statements mailbox; also: inbox test, list, identify
 fintrack fetch-corp-actions          # NSE bonus/split/dividend
 fintrack refresh-prices
 fintrack snapshot
@@ -223,6 +223,9 @@ Reads a Gmail account that holds only statements, over IMAP with an app password
 - **Secrets live in the macOS Keychain** (`ISecretStore`), entered with `fintrack inbox setup`. Never in the DB,
   `.env`, logs, error messages or API responses. `keyring` is a macOS-only dependency
 - **Trust is Gmail's own DKIM result**, the first `Authentication-Results` header only (`dkim_domains()`), never `From`
+- `identify.py` decides kind (from content, never file name) and member: PAN or the password that opened it, then the
+  printed holder name, then the email address. Unclear means wait. Nominees are members too, so a bare name proves nothing
+- A kind outside `IMPORTABLE` waits with "format not supported yet"; add it there when its importer exists
 - Tests override `get_secret_store` and `get_mailbox` with `tests/inbox_fakes.py`
 
 ### US Stock Lot Matching (Fidelity)

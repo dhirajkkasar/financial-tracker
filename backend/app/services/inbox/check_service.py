@@ -9,19 +9,14 @@ import logging
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import timedelta
 from typing import Optional
 
-from app.importers.base import ImportResult
-from app.middleware.error_handler import AppError, ConflictError, NotFoundError, ValidationError
-from app.models.asset import AssetType
+from app.middleware.error_handler import AppError, BackupFailed, ConflictError, NotFoundError, ValidationError
 from app.repositories.local_backup import IBackup
 from app.repositories.workspace import IWorkspace
 from app.schemas.inbox import CheckedFile, CheckResponse
 from app.schemas.responses.imports import ParsedTransactionPreview
-from app.services.imports.nps_reconciler import scheme_key
-from app.services.imports.cas_reconciler import MAX_DAYS_APART
-from app.services.inbox.checks import Balance, Held, balance_problems, demat_differences, units_near, units_on
+from app.services.imports.trial import assess
 from app.services.inbox.identify import IMPORTABLE
 from app.services.inbox.inbox_service import InboxService, OpenedFile
 
@@ -29,10 +24,6 @@ logger = logging.getLogger(__name__)
 
 _running = threading.Lock()
 _DONE = ("saved", "matched", "dismissed")
-
-
-class BackupFailed(AppError):
-    code = "BACKUP_FAILED"
 
 
 @dataclass
@@ -237,57 +228,6 @@ def _try(workspace: IWorkspace, kind: str, member_id: int, f: OpenedFile) -> _Tr
         except Exception as exc:
             logger.warning("A %s file could not be imported: %s", kind, type(exc).__name__)
             return _Trial(problems=["the file could not be read"])
-        with copy.uow_factory() as uow:
-            differ = balance_problems(_balances(result, uow, member_id))
-            if differ and result.source == "cdsl":
-                differ.append(_statement_needed(result, uow, member_id))
-            notes = _demat_notes(result, uow, member_id)
-            changes = uow.import_batches.get(done.batch_id).changes
-    return _Trial(problems=list(done.errors), doubts=result.warnings + differ, notes=notes, balances_differ=bool(differ),
-                  added=done.inserted, matched=done.skipped, changes=changes, new=new)
-
-
-def _balances(result: ImportResult, uow, member_id: int) -> list[Balance]:
-    """Printed closing units next to the tracker's, per holding. A holding can have several folios or plans."""
-    if result.source in ("cas", "cdsl"):
-        kind = AssetType.MF
-        printed = [(s.isin, s.asset_name, max(s.date, result.period_end or s.date), s.closing_units) for s in result.snapshots]
-        def key(asset): return asset.identifier
-    elif result.source == "nps":
-        kind = AssetType.NPS
-        printed = [(scheme_key(c.name) or c.name, c.name, c.day, c.units) for c in result.closing_units]
-        def key(asset): return scheme_key(asset.name, asset.identifier) or asset.name
-    else:
-        return []
-    assets = {key(a): a for a in uow.assets.list(asset_type=kind, active=None, member_ids=[member_id])}
-    grouped: dict = {}
-    for k, name, day, units in printed:
-        grouped.setdefault(k, []).append((name, day, units))
-    found = []
-    for k, parts in grouped.items():
-        day = max(p[1] for p in parts)
-        total = sum(p[2] for p in parts)
-        rows = uow.transactions.list_by_asset(assets[k].id) if k in assets else []
-        # A purchase near the end of a month can be in the next month's CDSL statement.
-        held = units_near(rows, day, total, MAX_DAYS_APART, MAX_DAYS_APART) if result.source == "cdsl" else units_on(rows, day)
-        found.append(Balance(parts[-1][0], day, total, held))
-    return found
-
-
-def _statement_needed(result: ImportResult, uow, member_id: int) -> str:
-    """Which CAMS statement would fill the gap: from the last balance on record to the end of this one."""
-    end = max(s.date for s in result.snapshots)
-    isins = {s.isin for s in result.snapshots}
-    known = [uow.cas_snapshots.get_latest_by_asset_id(a.id, before=result.statement_start)
-             for a in uow.assets.list(asset_type=AssetType.MF, active=None, member_ids=[member_id]) if a.identifier in isins]
-    dates = [s.date for s in known if s is not None]
-    start = f"from {max(dates) + timedelta(days=1):%d %b %Y}" if dates else "from your first investment"
-    return f"If a month is missing, request a CAMS statement {start} to {end:%d %b %Y}."
-
-
-def _demat_notes(result: ImportResult, uow, member_id: int) -> list[str]:
-    if not result.demat:
-        return []
-    assets = [a for kind in (AssetType.STOCK_IN, AssetType.GOLD, AssetType.SGB)
-              for a in uow.assets.list(asset_type=kind, active=None, member_ids=[member_id])]
-    return demat_differences(result.demat, [Held(a.name, a.identifier, uow.transactions.list_by_asset(a.id)) for a in assets])
+        found = assess(copy, result, done, member_id)
+    return _Trial(problems=list(done.errors), doubts=found.doubts, notes=found.notes, balances_differ=found.balances_differ,
+                  added=done.inserted, matched=done.skipped, changes=found.changes, new=new)

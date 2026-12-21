@@ -113,7 +113,7 @@ Commands are in `README.md`. The non-obvious parts:
 ### Environment Variables
 - **Backend** (`backend/.env`): always read `DATABASE_URL` from here before querying the DB directly — several stray `.db` files sit in the repo and backend dir, so guessing picks the wrong one
 - **Frontend** (`frontend/.env.local`): `NEXT_PUBLIC_API_URL=http://localhost:8000`
-- Everything the code reads: `DATABASE_URL`, `API_TOKEN`, `CORS_ORIGINS`, `EPF_AUTOFILL_ON_STARTUP`, `ITR_ARCHIVE_DIR` (also keep generated/filed ITR JSONs as files; unset = off), `GOOGLE_CLIENT_ID`/`_SECRET`, and `PORTFOLIO_API` (CLI target, default `localhost:8000`)
+- Everything the code reads: `DATABASE_URL`, `API_TOKEN`, `CORS_ORIGINS`, `ALLOW_MANUAL_ENTRY`, `EPF_AUTOFILL_ON_STARTUP`, `ITR_ARCHIVE_DIR` (also keep generated/filed ITR JSONs as files; unset = off), `GOOGLE_CLIENT_ID`/`_SECRET`, and `PORTFOLIO_API` (CLI target, default `localhost:8000`)
 - `API_TOKEN` unset or left as `changeme` = **auth disabled** (dev mode), logged as a warning on each request
 
 ## Authoritative Docs
@@ -233,6 +233,14 @@ letter + tier** (`scheme_key()` in `services/imports/nps_reconciler.py`; the `SM
 HDFC, ICICI and SBI cumulative advices (`fd_advice_importer.py`, sources `hdfc_fd` / `icici_fd` / `sbi_fd`). `fd_reconciler.py` matches a
 stored FD on member + bank + principal + start date, so one entered by hand is not doubled. Where they disagree the bank
 wins: the preview warns, and commit corrects the FD, reopening it if only a wrong maturity date had closed it.
+
+### Typing and Uploading by Hand (`services/entry_rules.py`)
+What the mailbox can import comes only by email. Enforced in the API, so no client can skip it; `EntryRules` is the one place for the rule.
+- **Typed entries** (POST/PUT/DELETE on assets, transactions, valuations, fd-detail): 403 for types with a statement (stocks, MF, NPS, EPF, PPF,
+  gold ETFs, FDs of HDFC/ICICI/SBI). Others are 409 `CONFIRMATION_NEEDED` with the risk, until sent with `?confirm=true`
+- **Uploads:** 403 once the mailbox is set up, except Fidelity and IBKR (rates are typed in). `FileImportService` tries a file on a copy
+  (`services/imports/trial.py`, shared with the inbox check) and returns `risks`; commit needs `?accept_risks=true` if there are any
+- A new asset type belongs in `_STATEMENT` or `_RISK`. `ALLOW_MANUAL_ENTRY=1` turns the typing and upload rules off for a repair; the test suite sets it
 
 ### Import Batches and Undo
 Every commit writes an `import_batches` row plus one `import_changes` row per stored row it changed

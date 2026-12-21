@@ -106,6 +106,7 @@ class ImportResult:
     snapshots: list[ParsedFundSnapshot] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)       # something may be wrong
+    risks: list[str] = field(default_factory=list)          # warnings, and what a trial import showed
     notices: list[str] = field(default_factory=list)        # worth showing, nothing wrong
     duplicate_count: int = 0
     # Every parsed txn_id before deduplication (superset of transactions'

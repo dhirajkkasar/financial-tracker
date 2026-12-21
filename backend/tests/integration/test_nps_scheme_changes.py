@@ -38,7 +38,7 @@ def stored(db, member, name, identifier, units=100.0):
 def load(client, member, text):
     p = client.post(f"/import/preview-file?source=nps&format=csv&member_id={member}", files={"file": ("n.csv", text.encode())})
     assert p.status_code == 200, p.text
-    r = client.post(f"/import/commit-file/{p.json()['preview_id']}")
+    r = client.post(f"/import/commit-file/{p.json()['preview_id']}?accept_risks=true")
     assert r.status_code == 200 and r.json()["errors"] == [], r.text
     return p.json(), r.json()
 

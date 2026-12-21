@@ -23,6 +23,8 @@ class ImportPreviewResponse(BaseModel):
     duplicate_count: int
     transactions: List[ParsedTransactionPreview]
     warnings: List[str] = []
+    risks: List[str] = []       # to be accepted before it is saved
+    notes: List[str] = []
 
 
 class ImportCommitResponse(BaseModel):

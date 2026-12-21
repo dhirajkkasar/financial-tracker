@@ -13,10 +13,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import cli  # noqa: E402 — imported after sys.path patch
 
 
+@pytest.fixture(autouse=True)
+def user_agrees(request, monkeypatch):
+    """Every question is answered yes, and typing is allowed. TestConfirmation does without."""
+    if request.cls is None or request.cls.__name__ != "TestConfirmation":
+        monkeypatch.setattr(cli, "_confirm_typing", lambda *a, **k: None)
+        monkeypatch.setattr(cli, "_ask", lambda prompt: "YES" if "YES" in prompt else "y")
+
+
 # ── helpers ──────────────────────────────────────────────────────────────────
 
 ASSET_LIST = [
-    {"id": 1, "name": "Sample Flat", "asset_type": "REAL_ESTATE", "asset_class": "REAL_ESTATE", "is_active": True},
+    {"id": 1, "name": "My Flat", "asset_type": "REAL_ESTATE", "asset_class": "REAL_ESTATE", "is_active": True},
     {"id": 2, "name": "AMZN RSU",     "asset_type": "STOCK_US",    "asset_class": "EQUITY",      "is_active": True},
     {"id": 3, "name": "Digital Gold", "asset_type": "GOLD",         "asset_class": "GOLD",        "is_active": True},
     {"id": 4, "name": "HDFC FD",      "asset_type": "FD",           "asset_class": "DEBT",        "is_active": True},
@@ -30,12 +38,12 @@ BASE = "http://localhost:8000/api"
 class TestFindAsset:
     def test_exact_match(self, requests_mock):
         requests_mock.get(f"{BASE}/assets", json=ASSET_LIST)
-        asset = cli.find_asset("Sample Flat")
+        asset = cli.find_asset("My Flat")
         assert asset["id"] == 1
 
     def test_fuzzy_match(self, requests_mock):
         requests_mock.get(f"{BASE}/assets", json=ASSET_LIST)
-        asset = cli.find_asset("sample")   # lowercase partial
+        asset = cli.find_asset("my flat")   # lowercase partial
         assert asset["id"] == 1
 
     def test_fuzzy_match_rsu(self, requests_mock):
@@ -260,13 +268,13 @@ class TestAddRD:
 
 class TestAddRealEstate:
     def test_creates_asset_txn_and_valuation(self, requests_mock):
-        requests_mock.post(f"{BASE}/assets", json={"id": 30, "name": "Sample Flat", "asset_type": "REAL_ESTATE"})
+        requests_mock.post(f"{BASE}/assets", json={"id": 30, "name": "My Flat", "asset_type": "REAL_ESTATE"})
         requests_mock.post(f"{BASE}/assets/30/transactions", json={"id": 1, "asset_id": 30, "type": "CONTRIBUTION"})
         requests_mock.post(f"{BASE}/assets/30/valuations", json={"id": 1, "asset_id": 30})
 
         cli.cmd_add_real_estate(
-            name="Sample Flat",
-            purchase_amount=7500000.0, purchase_date="2020-11-09",
+            name="My Flat",
+            purchase_amount=7500000.0, purchase_date="2021-01-15",
             current_value=12000000.0, value_date="2024-01-01", member_id=1,
         )
 
@@ -388,7 +396,7 @@ class TestAddValuation:
         requests_mock.get(f"{BASE}/assets", json=ASSET_LIST)
         requests_mock.post(f"{BASE}/assets/1/valuations", json={"id": 1, "asset_id": 1})
 
-        cli.cmd_add_valuation("Sample Flat", value=13000000.0, date="2025-01-01")
+        cli.cmd_add_valuation("My Flat", value=13000000.0, date="2025-01-01")
 
         assert requests_mock.last_request.path == "/api/assets/1/valuations"
 
@@ -396,7 +404,7 @@ class TestAddValuation:
         requests_mock.get(f"{BASE}/assets", json=ASSET_LIST)
         requests_mock.post(f"{BASE}/assets/1/valuations", json={"id": 2, "asset_id": 1})
 
-        cli.cmd_add_valuation("Sample", value=14000000.0, date="2025-06-01")
+        cli.cmd_add_valuation("My Flat", value=14000000.0, date="2025-06-01")
 
         body = requests_mock.last_request.json()
         assert body["value_inr"] == 14000000.0
@@ -639,7 +647,7 @@ class TestListAssets:
         requests_mock.get(f"{BASE}/assets", json=ASSET_LIST)
         cli.cmd_list_assets()
         out = capsys.readouterr().out
-        assert "Sample Flat" in out
+        assert "My Flat" in out
         assert "AMZN RSU" in out
         assert "HDFC FD" in out
 
@@ -862,3 +870,62 @@ class TestInboxSetup:
         monkeypatch.setattr(cli, "BASE", "http://tracker.example:8000")
         with pytest.raises(SystemExit, match="https"):
             cli.cmd_inbox_setup()
+
+
+class TestConfirmation:
+    RULES = f"{BASE}/entry-rules"
+    PREVIEW = f"{BASE}/import/preview-file"
+
+    @pytest.fixture
+    def answers(self, monkeypatch):
+        given, asked = [], []
+        monkeypatch.setattr(cli, "_ask", lambda prompt: (asked.append(prompt), given.pop(0))[1])
+        given_asked = type("A", (), {"given": given, "asked": asked})
+        return given_asked
+
+    def _file(self, requests_mock, tmp_path, risks):
+        f = tmp_path / "t.csv"
+        f.write_bytes(b"x")
+        requests_mock.post(self.PREVIEW, json={"preview_id": "p", "new_count": 1, "duplicate_count": 0, "risks": risks, "transactions": [
+            {"date": "2026-03-24", "txn_type": "BUY", "asset_name": "ACME", "units": 100.0, "amount_inr": -1000.0}]})
+        requests_mock.post(f"{BASE}/import/commit-file/p", json={"inserted": 1, "skipped": 0})
+        return str(f)
+
+    def _commits(self, requests_mock):
+        return [r.query for r in requests_mock.request_history if "commit-file" in r.path]
+
+    def test_clean_file_asks_once(self, requests_mock, tmp_path, answers, capsys):
+        answers.given += ["y"]
+        cli.cmd_import_broker_csv(self._file(requests_mock, tmp_path, []), "zerodha", 1)
+        assert self._commits(requests_mock) == [""] and "ACME" in capsys.readouterr().out
+
+    def test_risky_file_asks_twice_and_shows_the_risk(self, requests_mock, tmp_path, answers, capsys):
+        answers.given += ["y", "YES"]
+        cli.cmd_import_broker_csv(self._file(requests_mock, tmp_path, ["a purchase is missing"]), "zerodha", 1)
+        assert self._commits(requests_mock) == ["accept_risks=true"] and "a purchase is missing" in capsys.readouterr().out
+
+    @pytest.mark.parametrize("given, auto_yes", [(["n"], False), (["y", "y"], False), (["y"], True)])
+    def test_anything_but_a_clear_yes_saves_nothing(self, requests_mock, tmp_path, answers, given, auto_yes):
+        answers.given += given
+        with pytest.raises(SystemExit):
+            cli.cmd_import_broker_csv(self._file(requests_mock, tmp_path, ["risk"]), "zerodha", 1, auto_yes=auto_yes)
+        assert self._commits(requests_mock) == []
+
+    def test_without_a_terminal_nothing_is_saved(self, requests_mock, tmp_path):
+        with pytest.raises(SystemExit, match="confirmation"):
+            cli.cmd_import_broker_csv(self._file(requests_mock, tmp_path, []), "zerodha", 1)
+        assert self._commits(requests_mock) == []
+
+    def test_blocked_entry_sends_nothing(self, requests_mock):
+        requests_mock.get(self.RULES, json={"status": "blocked", "message": "Email the statement"})
+        with pytest.raises(SystemExit, match="Email the statement"):
+            cli.cmd_add_fd("F", "HDFC", 1000, 7, "2026-01-01", "2027-01-01", "QUARTERLY", 1)
+        assert {r.method for r in requests_mock.request_history} == {"GET"}
+
+    def test_risk_of_typing_is_shown_first(self, requests_mock, answers, capsys):
+        requests_mock.get(self.RULES, json={"status": "confirm", "message": "Nothing checks this"})
+        answers.given += ["no"]
+        with pytest.raises(SystemExit):
+            cli.cmd_add_gold("Bangles", "2026-01-01", 10, 9000, 1)
+        assert "Nothing checks this" in capsys.readouterr().out
+        assert {r.method for r in requests_mock.request_history} == {"GET"}

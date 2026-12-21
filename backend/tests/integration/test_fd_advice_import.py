@@ -32,7 +32,7 @@ def preview(client, member, source, content):
 def load(client, member, source, content):
     p = preview(client, member, source, content)
     assert p.status_code == 200, p.text
-    c = client.post(f"/import/commit-file/{p.json()['preview_id']}")
+    c = client.post(f"/import/commit-file/{p.json()['preview_id']}?accept_risks=true")
     assert c.status_code == 200 and c.json()["errors"] == [], c.text
     return p.json(), c.json()
 

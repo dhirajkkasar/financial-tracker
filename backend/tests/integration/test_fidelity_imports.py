@@ -42,7 +42,7 @@ def _preview(client, source, file_bytes, filename, user_inputs):
 
 
 def _commit(client, preview_id):
-    resp = client.post(f"/import/commit-file/{preview_id}")
+    resp = client.post(f"/import/commit-file/{preview_id}?accept_risks=true")
     assert resp.status_code == 200, resp.text
     return resp.json()
 

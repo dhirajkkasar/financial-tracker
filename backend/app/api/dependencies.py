@@ -23,6 +23,8 @@ from app.services.event_bus import SyncEventBus
 from app.services.imports.batch_service import ImportBatchService
 from app.services.imports.deduplicator import DBDeduplicator
 from app.services.imports.orchestrator import ImportOrchestrator
+from app.services.entry_rules import EntryRules
+from app.services.imports.file_import_service import FileImportService
 from app.services.imports.post_processors.fd import FDPostProcessor
 from app.services.imports.post_processors.stock import StockPostProcessor
 from app.services.imports.post_processors.mf import MFPostProcessor
@@ -30,7 +32,7 @@ from app.services.imports.post_processors.ppf import PPFPostProcessor
 from app.services.imports.post_processors.epf import EPFPostProcessor
 from app.services.imports.preview_store import PreviewStore
 from app.services.inbox.inbox_service import InboxService
-from app.services.inbox.mailbox import GmailMailbox, IMailbox
+from app.services.inbox.mailbox import ADDRESS, APP_PASSWORD, GmailMailbox, IMailbox
 from app.services.inbox.secret_store import ISecretStore, KeychainSecretStore
 
 # ---------------------------------------------------------------------------
@@ -98,6 +100,15 @@ def get_statement_check_service(
     backup: IBackup = Depends(get_backup),
 ) -> StatementCheckService:
     return StatementCheckService(inbox=inbox, workspace=Workspace(db, get_import_orchestrator), backup=backup)
+
+
+def get_file_import_service(db: Session = Depends(get_db), backup: IBackup = Depends(get_backup)) -> FileImportService:
+    return FileImportService(workspace=Workspace(db, get_import_orchestrator), backup=backup)
+
+
+def get_entry_rules(db: Session = Depends(get_db), secrets: ISecretStore = Depends(get_secret_store)) -> EntryRules:
+    return EntryRules(uow_factory=lambda: UnitOfWork(db), off=os.getenv("ALLOW_MANUAL_ENTRY", "0") == "1",
+                      mailbox_ready=lambda: bool(secrets.get(ADDRESS) and secrets.get(APP_PASSWORD)))
 
 
 def get_import_batch_service(db: Session = Depends(get_db)) -> ImportBatchService:

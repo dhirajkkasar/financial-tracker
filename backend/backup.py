@@ -2,7 +2,10 @@
 import gzip
 import json
 import os
+import sqlite3
 import sys
+import tempfile
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
@@ -37,6 +40,15 @@ def _resolve_db_path() -> Path:
     if not path.exists():
         sys.exit(f"DB file not found at {path}. Check DATABASE_URL in .env")
     return path
+
+
+def _snapshot(db_path: Path) -> bytes:
+    """A consistent copy, including recent changes still in SQLite's -wal side file."""
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = Path(tmp) / "snapshot.db"
+        with closing(sqlite3.connect(db_path)) as src, closing(sqlite3.connect(copy)) as dst:
+            src.backup(dst)
+        return copy.read_bytes()
 
 
 def _get_credentials() -> Credentials:
@@ -127,7 +139,7 @@ def backup_to_drive(folder_name: str | None = None) -> str:
 
     db_path = _resolve_db_path()
     print(f"  → Compressing {db_path.name}...")
-    compressed = gzip.compress(db_path.read_bytes())
+    compressed = gzip.compress(_snapshot(db_path))
 
     print("  → Authenticating with Google Drive...")
     creds = _get_credentials()

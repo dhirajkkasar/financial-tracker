@@ -227,19 +227,30 @@ class CorpActionsService:
                 # Applied splits rescaled the earlier purchases; undo those still to come.
                 later_splits = 1.0
                 for day, other in actions:
-                    if other["kind"] == "SPLIT" and day > ex_date and self.txn_repo.get_by_txn_id(
-                        f"corp_split_{isin}_{day.isoformat()}"
-                    ):
+                    if other["kind"] == "SPLIT" and day > ex_date and self._recorded(asset, "split", day):
                         later_splits *= other["ratio"]
                 held = units_held_at_date(txns, ex_date - timedelta(days=1)) / later_splits
                 self._apply_dividend(asset, isin, held, ex_date, parsed["per_share_inr"], result)
 
         return result
 
+    def _recorded(self, asset, kind: str, ex_date: date):
+        """This holding's row for an action. Not looked up by ID: that has the ISIN of the time, which can change."""
+        return next((t for t in self.txn_repo.list_by_asset(asset.id)
+                     if t.date == ex_date and t.txn_id.startswith(f"corp_{kind}_")), None)
+
+    def _new_id(self, kind: str, isin, ex_date: date) -> str:
+        base = txn_id = f"corp_{kind}_{isin}_{ex_date.isoformat()}"
+        n = 1
+        while self.txn_repo.get_by_txn_id(txn_id):      # another member holds the same share
+            n += 1
+            txn_id = f"{base}_{n}"
+        return txn_id
+
     def _apply_bonus(self, asset, isin, txns, ex_date, ratio, result):
-        txn_id = f"corp_bonus_{isin}_{ex_date.isoformat()}"
+        txn_id = self._new_id("bonus", isin, ex_date)
         # A bonus typed in by hand may carry the record or allotment date instead.
-        if self.txn_repo.get_by_txn_id(txn_id) or any(
+        if any(
             t.type == TransactionType.BONUS and abs((t.date - ex_date).days) <= 90 for t in txns
         ):
             result["bonus_skipped"] += 1
@@ -268,10 +279,10 @@ class CorpActionsService:
         )
 
     def _apply_split(self, asset, isin, txns, ex_date, ratio, result):
-        marker_id = f"corp_split_{isin}_{ex_date.isoformat()}"
-        if self.txn_repo.get_by_txn_id(marker_id):
+        if self._recorded(asset, "split", ex_date):
             result["split_skipped"] += 1
             return
+        marker_id = self._new_id("split", isin, ex_date)
 
         updated = 0
         # Rescale all buy-side AND sell-side transactions before ex_date so that
@@ -280,7 +291,7 @@ class CorpActionsService:
         for t in txns:
             if t.date >= ex_date:
                 continue
-            if t.type.value in ("BUY", "SIP", "VEST"):
+            if t.type.value in ("BUY", "SIP", "VEST", "BONUS"):
                 t.units = (t.units or 0.0) * ratio
                 t.price_per_unit = (
                     (t.price_per_unit or 0.0) / ratio
@@ -326,8 +337,7 @@ class CorpActionsService:
         amount_paise = round(total_inr * 100)
         notes = f"Corporate action: Dividend ₹{per_share_inr}/share (auto-imported from NSE)"
 
-        txn_id = f"corp_div_{isin}_{ex_date.isoformat()}"
-        existing = self.txn_repo.get_by_txn_id(txn_id)
+        existing = self._recorded(asset, "div", ex_date)
         if existing:
             if existing.amount_inr == amount_paise:
                 result["dividend_skipped"] += 1
@@ -341,7 +351,7 @@ class CorpActionsService:
             return
 
         self.txn_repo.create(
-            txn_id=txn_id,
+            txn_id=self._new_id("div", isin, ex_date),
             asset_id=asset.id,
             type=TransactionType.DIVIDEND,
             date=ex_date,

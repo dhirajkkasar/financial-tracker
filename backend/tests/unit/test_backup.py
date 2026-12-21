@@ -1,6 +1,7 @@
 """Unit tests for backup.py — Google Drive backup module."""
 import gzip
 import json
+import sqlite3
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -99,9 +100,14 @@ def test_get_or_create_folder_creates_when_missing():
 # backup_to_drive (integration-level, all Drive calls mocked)
 # ---------------------------------------------------------------------------
 
-def test_backup_to_drive_uploads_gzipped_file(tmp_path, monkeypatch):
+def test_backup_includes_changes_the_running_app_has_not_merged_yet(tmp_path, monkeypatch):
+    """In WAL mode the newest rows sit in a side file until SQLite merges them."""
     db_file = tmp_path / "portfolio.db"
-    db_file.write_bytes(b"SQLite format 3\x00" * 100)
+    live = sqlite3.connect(db_file)
+    live.execute("pragma journal_mode=wal")
+    live.execute("create table t (x)")
+    live.execute("insert into t values (42)")
+    live.commit()
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "test_id")
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test_secret")
@@ -127,14 +133,15 @@ def test_backup_to_drive_uploads_gzipped_file(tmp_path, monkeypatch):
     # verify the uploaded media is gzip-compressed
     call_kwargs = mock_service.files.return_value.create.call_args
     media = call_kwargs.kwargs.get("media_body") or call_kwargs[1].get("media_body")
-    raw = media._body
-    decompressed = gzip.decompress(raw)
-    assert decompressed == db_file.read_bytes()
+    restored = tmp_path / "restored.db"
+    restored.write_bytes(gzip.decompress(media._body))
+    assert sqlite3.connect(restored).execute("select x from t").fetchall() == [(42,)]
+    live.close()
 
 
 def test_backup_to_drive_filename_has_timestamp(tmp_path, monkeypatch):
     db_file = tmp_path / "portfolio.db"
-    db_file.write_bytes(b"SQLite format 3\x00")
+    sqlite3.connect(db_file).close()
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "test_id")
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test_secret")

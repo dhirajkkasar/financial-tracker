@@ -8,9 +8,11 @@ A personal, local-first investment portfolio tracker for Indian investors. Track
 - **Asset types** — Indian stocks, US stocks, mutual funds, FD/RD, PPF, EPF, NPS, gold, SGBs, real estate, RSUs
 - **Live price feeds** — MF NAV (mfapi.in), NPS NAV (npsnav.in), stocks/gold (yfinance), refreshed on-demand
 - **FIFO lot engine** — per-lot unrealized/realized gains, short-term vs long-term classification
-- **Tax module** — FY-aware realized/unrealized gains by asset class, LTCG exemption, harvest opportunities
+- **Tax module** — FY-aware gains with loss set-off, the ₹1.25L LTCG exemption, and your own income for slab and surcharge. Funds are taxed by what they hold (Indian shares, overseas, gold, debt)
+- **Tax harvesting** — how many units to sell to use the unused exemption, and which losses save tax this year
+- **ITR preparation** — offline ITR-1/ITR-2 JSON for the official Common Offline Utility, from Form 16 and your portfolio
 - **Goals** — allocate assets to financial goals, SIP calculator, progress tracking
-- **Idempotent imports** — CSV/PDF imports: Zerodha, PPF, EPF, NPS, CAS (CAMS/KFintech), Fidelity RSU & sale
+- **Idempotent imports** — CSV/PDF imports: Zerodha, PPF, EPF, NPS, CAS (CAMS/KFintech), Fidelity lots, IBKR trades
 - **Personal info** — store bank accounts, MF folios, identity docs, insurance details
 
 ## Tech Stack
@@ -21,8 +23,8 @@ A personal, local-first investment portfolio tracker for Indian investors. Track
 | Database | SQLite (local) → PostgreSQL (cloud, same `DATABASE_URL` switch) |
 | Returns engine | scipy (XIRR), numpy-financial (SIP/PMT), custom FIFO lot engine |
 | Price feeds | httpx + mfapi.in, npsnav.in, yfinance |
-| Frontend | Next.js 15 App Router, TypeScript, Tailwind CSS, Recharts |
-| Testing | pytest, pytest-cov (718 tests, 78% coverage) |
+| Frontend | Next.js 16 App Router, TypeScript, Tailwind CSS, Recharts |
+| Testing | pytest, pytest-cov |
 
 ---
 
@@ -115,9 +117,15 @@ NEXT_PUBLIC_API_URL=http://localhost:8000
 1. Download the account statement in **CSV format** (currently supports SBI PPF statements)
 
 ### US Stocks / RSUs (Fidelity)
-1. Download your **holding statement in CSV format**
-2. Rename the file to `<MARKET>_<TICKER>.csv` — e.g. `NASDAQ_AMZN.csv`
-3. Ensure the currency column in the CSV is **USD**
+1. For one ticker, download the **open lots** and **closed lots** CSVs
+2. Ensure the amounts are in **USD**
+3. Import them with `--ticker`; you are asked for each month's USD/INR rate
+
+Open lots are a snapshot: importing a newer export replaces that ticker's earlier open lots.
+
+### US Stocks (Interactive Brokers)
+1. Create an **Activity Flex Query** with the **Trades** section and export it as CSV
+2. Only USD stock trades are imported; dividends, options and withholding tax are skipped
 
 ### Fixed Deposits (Manual via CLI)
 FDs are added manually using the CLI — no statement download required:
@@ -173,13 +181,15 @@ fintrack import epf <epf_pdf_file> --pan ABCDE1234F        # EPFO member passboo
 fintrack import cas <cas_pdf_file> --pan ABCDE1234F        # CAMS/KFintech CAS PDF (mutual funds)
 fintrack import nps <nps_csv_file> --pan ABCDE1234F        # NPS transaction CSV
 fintrack import zerodha <tradebook_csv> --pan ABCDE1234F   # Zerodha tradebook CSV
-fintrack import fidelity-rsu <rsu_csv> --pan ABCDE1234F    # Fidelity RSU holding CSV (prompts for USD/INR rates)
-fintrack import fidelity-sale <sale_pdf> --pan ABCDE1234F  # Fidelity tax-cover sale PDF (prompts for USD/INR rates)
+fintrack import fidelity-lots --open <open_lots.csv> --closed <closed_lots.csv> --ticker AMZN --pan ABCDE1234F
+fintrack import ibkr <flex_trades.csv> --pan ABCDE1234F    # Interactive Brokers trades
 ```
 
 Optionally pass `--member-name "Name"` to auto-create the member if they don't exist yet.
 
-All imports are idempotent — re-importing the same file creates 0 new records.
+The two US imports ask for monthly USD/INR rates; pass `--exchange-rates '{"2025-03": 86.5}' --yes` to skip the prompts.
+
+All imports are idempotent — re-importing the same file creates 0 new records. CAS statements can also overlap or arrive in any order.
 
 ### Add Assets Manually
 
@@ -222,15 +232,28 @@ fintrack delete goal --name "Retirement"
 fintrack list assets      # List all assets
 fintrack refresh-prices   # Refresh prices for all market assets
 fintrack snapshot         # Create a portfolio snapshot
-fintrack backup           # Backup database to Google Drive
+fintrack fetch-corp-actions   # NSE bonus, split and dividend events
+fintrack backup           # Backup database to Google Drive (SQLite only; server not needed)
 fintrack backup --folder my-custom-folder
 ```
+
+### ITR Preparation
+
+```bash
+fintrack itr prepare  --pan ABCDE1234F --fy 2025-26
+fintrack itr form16   --pan ABCDE1234F --fy 2025-26 --file <form16.pdf>
+fintrack itr check    --pan ABCDE1234F --fy 2025-26   # what is still missing
+fintrack itr generate --pan ABCDE1234F --fy 2025-26
+fintrack itr download --pan ABCDE1234F --fy 2025-26 --out itr.json
+```
+
+Import the downloaded JSON into the official Common Offline Utility, then review and file it there. The app never contacts the tax portal.
 
 ---
 
 ## Price Feeds
 
-Prices are fetched on-demand via `fintrack refresh-prices` and also attempted in the background on server startup.
+Prices are fetched only on demand, with `fintrack refresh-prices`.
 
 | Asset class | Source | Staleness threshold |
 |---|---|---|
@@ -238,7 +261,8 @@ Prices are fetched on-demand via `fintrack refresh-prices` and also attempted in
 | NPS (NAV) | [npsnav.in](https://npsnav.in/api) — scheme auto-discovered by name | 1 day |
 | Indian stocks | [yfinance](https://finance.yahoo.com/) (NSE/BSE) | 6 hours |
 | US stocks + forex | yfinance | 6 hours |
-| Gold | yfinance | 6 hours |
+| Gold and gold ETFs | yfinance | 6 hours |
+| SGBs | NSE | 6 hours |
 
 Each fetcher self-registers via `@register_fetcher`. Adding a new price source requires only a new class — no changes to existing files.
 
@@ -289,10 +313,11 @@ Open `http://localhost:3000` after starting both servers. Navigate the tabs:
 | Deposits | FDs and RDs with maturity calculations |
 | PPF / EPF / NPS | Retirement accounts |
 | US Stocks | US market investments and RSUs |
-| Gold | Physical and digital gold |
+| Gold | Physical gold, gold ETFs and SGBs |
 | Real Estate | Property valuations |
 | Goals | Financial goal tracking and progress |
-| Tax | Realized/unrealized gains, harvest opportunities |
+| Tax | Your income, realized/unrealized gains, profit and loss harvesting |
+| ITR | Return preparation, regime comparison, JSON download |
 | Personal Info | Bank accounts, insurance, identity docs |
 
 ---
@@ -329,5 +354,5 @@ This is a personal project but contributions are welcome.
 - **TDD:** All new code requires a failing test first. Red → Green → Refactor.
 - **No business logic in API routes** — routes parse requests and return responses; all logic lives in services.
 - **No `db.commit()` in repositories** — the UnitOfWork context manager owns all commits.
-- **New asset type:** Add a 3-line leaf class in `backend/app/services/returns/strategies/asset_types/` with `@register_strategy`.
+- **New asset type:** Add a 3-line leaf class in `backend/app/services/returns/strategies/asset_types/` with `@register_strategy`, and import it in `strategies/registry.py`.
 - **New price source:** Add a `@register_fetcher` class in `backend/app/services/price_feed.py` — no other file changes needed.

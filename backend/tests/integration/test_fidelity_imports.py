@@ -94,7 +94,7 @@ def test_fidelity_open_missing_rate_returns_422(client):
         files={"file": ("open.csv", _open_bytes(), "text/csv")},
     )
     assert resp.status_code == 422
-    assert "2025-06" in resp.text
+    assert "May 2025" in resp.text       # the rate for June is that of the end of May
 
 
 def test_fidelity_open_idempotent(client):
@@ -170,7 +170,7 @@ def test_open_snapshot_prune_replaces_shrunken_remainder(client, db):
     shrunk = _open_bytes().replace(b"Mar-10-2025,40.0000,5080.00,127.00",
                                     b"Mar-10-2025,30.0000,3810.00,127.00")
     preview = _preview(client, "fidelity_open", shrunk, "open.csv", _inputs())
-    assert any("will be removed" in w for w in preview["warnings"])
+    assert any("0 sold since the last file" in r for r in preview["risks"])
     result = _commit(client, preview["preview_id"])
     assert result["inserted"] == 1   # the 30u remainder
     assert result.get("pruned", 0) == 1  # the stale 40u remainder
@@ -186,7 +186,7 @@ def test_open_snapshot_prune_replaces_shrunken_remainder(client, db):
 
     # Re-importing the same shrunk snapshot is a clean no-op
     again_preview = _preview(client, "fidelity_open", shrunk, "open.csv", _inputs())
-    assert not any("will be removed" in w for w in again_preview["warnings"])
+    assert again_preview["risks"] == []
     again = _commit(client, again_preview["preview_id"])
     assert again["inserted"] == 0
     assert again.get("pruned", 0) == 0

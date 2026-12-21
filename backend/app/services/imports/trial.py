@@ -34,7 +34,8 @@ def assess(copy: IWorkspace, result: ImportResult, done, member_id: Optional[int
             notes = _demat_notes(result, uow, member_id)
         changes = uow.import_batches.get(done.batch_id).changes
         missing = _missing_purchases(result, uow, member_id)
-    return Assessment(result.warnings + differ + missing, notes, bool(differ or missing), changes)
+    return Assessment(result.warnings + differ + missing, result.notes + notes,
+                      bool(differ or missing or result.needs_another_file), changes)
 
 
 def _missing_purchases(result: ImportResult, uow, member_id: Optional[int]) -> list[str]:

@@ -108,6 +108,7 @@ class ImportResult:
     warnings: list[str] = field(default_factory=list)       # something may be wrong
     risks: list[str] = field(default_factory=list)          # warnings, and what a trial import showed
     notices: list[str] = field(default_factory=list)        # worth showing, nothing wrong
+    notes: list[str] = field(default_factory=list)          # shown with what a trial import showed
     duplicate_count: int = 0
     # Every parsed txn_id before deduplication (superset of transactions'
     # ids). Snapshot sources (fidelity_open) use it to tell unchanged rows
@@ -123,6 +124,9 @@ class ImportResult:
     # CDSL only: compared with the tracker, never imported.
     demat: list[DematHolding] = field(default_factory=list)
     statement_start: Optional[date] = None
+    # Fidelity only: the share it is about, and whether another file may settle its warnings.
+    ticker: str = ""
+    needs_another_file: bool = False
     # FD advices only: the terms, and the stored FD they are about if there is one.
     deposit: Optional[ParsedDeposit] = None
     deposit_asset_id: Optional[int] = None

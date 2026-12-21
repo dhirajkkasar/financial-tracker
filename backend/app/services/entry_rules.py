@@ -24,8 +24,6 @@ _STATEMENT = {
     AssetType.PPF: "the PPF statement",
 }
 _FD_READERS = re.compile(r"\b(hdfc|icici|sbi|state bank of india)\b", re.I)
-# A USD/INR rate for each month has to be typed in, which an email cannot carry.
-_NEEDS_RATES = {"fidelity_open", "fidelity_closed", "ibkr"}
 _RISK = {
     AssetType.FD: "a wrong amount, rate or date changes its value and tax until maturity",
     AssetType.RD: "a wrong installment, rate or date changes its value and tax until maturity",
@@ -65,7 +63,7 @@ class EntryRules:
                                f"{_RISK.get(asset_type, 'a mistake stays until you notice it')}.")
 
     def uploaded(self, source: str) -> Rule:
-        if self._off or source in _NEEDS_RATES or source not in IMPORTABLE or not self._mailbox_ready():
+        if self._off or source not in IMPORTABLE or not self._mailbox_ready():
             return _OPEN
         return Rule("blocked", "The statements mailbox imports this kind of file. Email it there, then run: fintrack inbox check")
 

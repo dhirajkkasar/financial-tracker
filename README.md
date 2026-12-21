@@ -119,7 +119,7 @@ NEXT_PUBLIC_API_URL=http://localhost:8000
 ### US Stocks / RSUs (Fidelity)
 1. For one ticker, download the **open lots** and **closed lots** CSVs
 2. Ensure the amounts are in **USD**
-3. Import them with `--ticker`; you are asked for each month's USD/INR rate
+3. Email both files to the statements mailbox (ticker in the subject if you hold more than one), or import them with `--ticker`
 
 Open lots are a snapshot: importing a newer export replaces that ticker's earlier open lots.
 
@@ -163,7 +163,7 @@ fintrack add-member --pan XYZAB5678G --member-name "Spouse"
 ### Import Data
 
 Once the statements mailbox is set up (`fintrack inbox setup`), email the files there and run `fintrack inbox check` instead: the
-commands below are then only for Fidelity and IBKR, which need exchange rates typed in.
+commands below are then refused.
 
 Every file is first tried on a copy of the database. You see what it would add and confirm; if something looks wrong, such as units
 that do not match the statement, you see the risks and have to type `YES`. A backup is taken before saving.
@@ -182,7 +182,8 @@ fintrack import ibkr <flex_trades.csv> --pan ABCDE1234F    # Interactive Brokers
 
 Optionally pass `--member-name "Name"` to auto-create the member if they don't exist yet.
 
-The two US imports ask for monthly USD/INR rates; pass `--exchange-rates '{"2025-03": 86.5}' --yes` to skip the prompts.
+US trades are converted at SBI's TT buying rate of the end of the month before, which is fetched for you. To use another rate, pass
+`--exchange-rates '{"2025-03": 86.5}'`.
 
 All imports are idempotent — re-importing the same file creates 0 new records. CAS statements can also overlap or arrive in any order.
 

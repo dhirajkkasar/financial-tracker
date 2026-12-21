@@ -47,4 +47,4 @@ def test_ibkr_endpoint_missing_rate_returns_422(client):
         files={"file": ("fintrack_us_stocks.csv", csv_bytes, "text/csv")},
     )
     assert resp.status_code == 422
-    assert "2026-08" in resp.text
+    assert "July 2026" in resp.text      # the rate for August is that of the end of July

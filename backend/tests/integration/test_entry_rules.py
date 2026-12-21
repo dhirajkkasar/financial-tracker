@@ -105,9 +105,7 @@ def test_with_a_mailbox_files_come_by_email(server):
     connect(server)
     r = upload(server, HEAD + BUY)
     assert r.status_code == 403 and "Email it" in r.text
-    # These need a rate typed in, which an email cannot carry.
-    r = server.post(f"/import/preview-file?source=ibkr&format=csv&member_id={server.member}", files={"file": ("t.csv", b"x")})
-    assert r.status_code != 403
+    assert upload(server, b"x", source="ibkr").status_code == 403
 
 
 def test_the_email_route_works_for_a_tradebook(api, box, db):

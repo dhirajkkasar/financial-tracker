@@ -213,6 +213,7 @@ Scheme names, codes and plans (POP / DIRECT) all change over time. A holding is 
 letter + tier** (`scheme_key()` in `services/imports/nps_reconciler.py`; the `SMxxx` code prefix wins over the name).
 - A move to another plan stays one asset (keeps goals and history) and takes the new name, which finds that plan's NAV
 - Rows stored under an earlier scheme name are matched on date + type + units, so re-imports never double
+- CSV and PDF are the same source `nps`: `nps_pdf_importer.py` turns both PDF table layouts into the CSV's rows
 - Rows not understood, and schemes whose rows do not reach the printed closing units, are preview warnings
 
 ### FD Advice Import

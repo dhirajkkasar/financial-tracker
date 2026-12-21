@@ -6,6 +6,7 @@ from app.importers.base import ValidationResult
 from app.importers.zerodha_importer import ZerodhaImporter
 from app.importers.cas_importer import CASImporter
 from app.importers.nps_csv_importer import NPSImporter
+from app.importers.nps_pdf_importer import NPSPDFImporter
 from app.importers.fd_advice_importer import HDFCFDImporter, ICICIFDImporter, SBIFDImporter
 from app.importers.ppf_csv_importer import PPFCSVImporter
 from app.importers.epf_pdf_importer import EPFPDFImporter
@@ -17,6 +18,7 @@ __all__ = [
     "ZerodhaImporter",
     "CASImporter",
     "NPSImporter",
+    "NPSPDFImporter",
     "PPFCSVImporter",
     "EPFPDFImporter",
     "FidelityOpenLotsImporter",

@@ -2,11 +2,12 @@ import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from app.api.dependencies import get_import_batch_service, get_import_orchestrator
+from app.api.dependencies import get_entry_rules, get_file_import_service, get_import_batch_service
 from app.middleware.error_handler import ValidationError
 from app.schemas.responses.imports import ImportBatchResponse
 from app.services.imports.batch_service import ImportBatchService
-from app.services.imports.orchestrator import ImportOrchestrator
+from app.services.entry_rules import EntryRules
+from app.services.imports.file_import_service import FileImportService
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/import", tags=["import"])
@@ -19,12 +20,14 @@ async def preview_file_import(
     member_id: Optional[int] = Query(None, description="Member ID to associate imported assets with"),
     file: UploadFile = File(...),
     user_inputs: str | None = Form(None, description='JSON object; fidelity lots: {"ticker": "AMZN", "exchange_rates": {"2025-03": 86.5}}'),
-    orchestrator: ImportOrchestrator = Depends(get_import_orchestrator),
+    service: FileImportService = Depends(get_file_import_service),
+    rules: EntryRules = Depends(get_entry_rules),
 ):
-    """Preview a file import using ImportOrchestrator.
+    """Read a file and try it on a copy of the database. `risks` have to be accepted when committing.
 
     For fidelity lots sources, user_inputs carries ticker + exchange rates.
     """
+    rules.allow_upload(source)
     file_bytes = await file.read()
 
     importer_kwargs = {
@@ -36,7 +39,7 @@ async def preview_file_import(
         importer_kwargs["user_inputs"] = user_inputs
 
     try:
-        response = orchestrator.preview(source, format, file_bytes, member_id=member_id, **importer_kwargs)
+        response = service.preview(source, format, file_bytes, member_id, **importer_kwargs)
     except ValueError as exc:
         # Unknown importer returns 400, validation errors return 422
         error_msg = str(exc)
@@ -53,10 +56,11 @@ async def preview_file_import(
 @router.post("/commit-file/{preview_id}")
 def commit_file_import(
     preview_id: str,
-    orchestrator: ImportOrchestrator = Depends(get_import_orchestrator),
+    accept_risks: bool = Query(False, description="Save although the preview listed risks"),
+    service: FileImportService = Depends(get_file_import_service),
 ):
     """Commit a previously previewed file import."""
-    response = orchestrator.commit(preview_id)
+    response = service.commit(preview_id, accept_risks)
     if response is None:
         raise HTTPException(status_code=404, detail="Preview not found or expired")
     return response

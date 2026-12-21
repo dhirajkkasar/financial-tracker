@@ -59,7 +59,7 @@ class TestBrokerCSVPreview:
         new_count = preview_data["new_count"]
 
         # Step 2: Commit
-        resp = client.post(f"/import/commit-file/{preview_id}")
+        resp = client.post(f"/import/commit-file/{preview_id}?accept_risks=true")
         assert resp.status_code == 200
         commit_data = resp.json()
         assert commit_data["inserted"] == new_count
@@ -72,7 +72,7 @@ class TestBrokerCSVPreview:
             files={"file": ("tradebook.csv", zerodha_csv_bytes, "text/csv")},
         )
         preview_id = resp.json()["preview_id"]
-        client.post(f"/import/commit-file/{preview_id}")
+        client.post(f"/import/commit-file/{preview_id}?accept_risks=true")
 
         # Second preview of the same file — all should be duplicates now
         resp = client.post(
@@ -91,7 +91,7 @@ class TestBrokerCSVPreview:
             files={"file": ("tradebook.csv", zerodha_csv_bytes, "text/csv")},
         )
         preview_id = resp.json()["preview_id"]
-        client.post(f"/import/commit-file/{preview_id}")
+        client.post(f"/import/commit-file/{preview_id}?accept_risks=true")
 
         # Second import: preview then commit
         resp = client.post(
@@ -100,12 +100,12 @@ class TestBrokerCSVPreview:
         )
         preview_id = resp.json()["preview_id"]
 
-        resp = client.post(f"/import/commit-file/{preview_id}")
+        resp = client.post(f"/import/commit-file/{preview_id}?accept_risks=true")
         assert resp.status_code == 200
         assert resp.json()["inserted"] == 0
 
     def test_commit_expired_preview_id_returns_404(self, client):
-        resp = client.post(f"/import/commit-file/{uuid.uuid4()}")
+        resp = client.post(f"/import/commit-file/{uuid.uuid4()}?accept_risks=true")
         assert resp.status_code == 404
 
     def test_commit_missing_preview_id_returns_422(self, client):
@@ -134,7 +134,7 @@ class TestNPSCSVPreview:
         preview_id = resp.json()["preview_id"]
         new_count = resp.json()["new_count"]
 
-        resp = client.post(f"/import/commit-file/{preview_id}")
+        resp = client.post(f"/import/commit-file/{preview_id}?accept_risks=true")
         assert resp.status_code == 200
         assert resp.json()["inserted"] == new_count
 
@@ -145,7 +145,7 @@ class TestNPSCSVPreview:
             files={"file": ("nps.csv", nps_csv_bytes, "text/csv")},
         )
         preview_id = resp.json()["preview_id"]
-        client.post(f"/import/commit-file/{preview_id}")
+        client.post(f"/import/commit-file/{preview_id}?accept_risks=true")
 
         # Second import — all duplicates
         resp = client.post(
@@ -180,7 +180,7 @@ class TestCASPDFPreview:
         preview_id = resp.json()["preview_id"]
         new_count = resp.json()["new_count"]
 
-        resp = client.post(f"/import/commit-file/{preview_id}")
+        resp = client.post(f"/import/commit-file/{preview_id}?accept_risks=true")
         assert resp.status_code == 200
         assert resp.json()["inserted"] == new_count
 
@@ -192,7 +192,7 @@ class TestCASPDFPreview:
                 files={"file": ("cas.pdf", b"fake", "application/pdf")},
             )
             preview_id = resp.json()["preview_id"]
-            client.post(f"/import/commit-file/{preview_id}")
+            client.post(f"/import/commit-file/{preview_id}?accept_risks=true")
 
             resp = client.post(
                 "/import/preview-file?source=cas&format=pdf",
@@ -224,7 +224,7 @@ class TestPPFImport:
                       asset_type=AssetType.PPF, asset_class=AssetClass.DEBT, currency="INR")
         db.add(asset); db.commit()
         preview = self._post_ppf(client).json()
-        commit_resp = client.post(f"/import/commit-file/{preview['preview_id']}")
+        commit_resp = client.post(f"/import/commit-file/{preview['preview_id']}?accept_risks=true")
         assert commit_resp.status_code == 200
         data = commit_resp.json()
         assert data["inserted"] == 2
@@ -237,7 +237,7 @@ class TestPPFImport:
                       asset_type=AssetType.PPF, asset_class=AssetClass.DEBT, currency="INR")
         db.add(asset); db.commit()
         preview = self._post_ppf(client).json()
-        commit_resp = client.post(f"/import/commit-file/{preview['preview_id']}")
+        commit_resp = client.post(f"/import/commit-file/{preview['preview_id']}?accept_risks=true")
         assert commit_resp.status_code == 200
         db.expire_all()
         assert [(v.date, v.value_inr) for v in UnitOfWork(db).valuations.list_by_asset(asset.id)] == [
@@ -248,9 +248,9 @@ class TestPPFImport:
         asset = Asset(name="PPF - SBI", identifier="10000000001",
                       asset_type=AssetType.PPF, asset_class=AssetClass.DEBT, currency="INR")
         db.add(asset); db.commit()
-        first_preview = self._post_ppf(client).json(); client.post(f"/import/commit-file/{first_preview['preview_id']}")
+        first_preview = self._post_ppf(client).json(); client.post(f"/import/commit-file/{first_preview['preview_id']}?accept_risks=true")
         second_preview = self._post_ppf(client).json()
-        second_commit = client.post(f"/import/commit-file/{second_preview['preview_id']}")
+        second_commit = client.post(f"/import/commit-file/{second_preview['preview_id']}?accept_risks=true")
         assert second_commit.status_code == 200
         assert second_commit.json()["inserted"] == 0
         assert second_commit.json()["skipped"] >= 0
@@ -293,7 +293,7 @@ class TestEPFImport:
     def test_epf_import_writes_transactions(self, client, db):
         self._make_epf_asset(db)
         preview = self._post_epf(client).json()
-        commit_resp = client.post(f"/import/commit-file/{preview['preview_id']}")
+        commit_resp = client.post(f"/import/commit-file/{preview['preview_id']}?accept_risks=true")
         assert commit_resp.status_code == 200
         data = commit_resp.json()
         assert data["inserted"] > 0
@@ -304,7 +304,7 @@ class TestEPFImport:
         from app.models.asset import Asset, AssetType
         self._make_epf_asset(db)
         preview = self._post_epf(client).json()
-        client.post(f"/import/commit-file/{preview['preview_id']}")
+        client.post(f"/import/commit-file/{preview['preview_id']}?accept_risks=true")
         eps_asset = db.query(Asset).filter(
             Asset.identifier == f"{EPF_MEMBER_ID}_EPS"
         ).first()
@@ -313,7 +313,7 @@ class TestEPFImport:
     def test_epf_import_creates_epf_valuation(self, client, db):
         self._make_epf_asset(db)
         preview = self._post_epf(client).json()
-        commit_resp = client.post(f"/import/commit-file/{preview['preview_id']}")
+        commit_resp = client.post(f"/import/commit-file/{preview['preview_id']}?accept_risks=true")
         data = commit_resp.json()
         assert data.get("epf_valuation_created") is True or data.get("inserted") >= 0
 
@@ -330,9 +330,9 @@ class TestEPFImport:
     def test_epf_reimport_is_idempotent(self, client, db):
         self._make_epf_asset(db)
         first = self._post_epf(client).json()
-        client.post(f"/import/commit-file/{first['preview_id']}")
+        client.post(f"/import/commit-file/{first['preview_id']}?accept_risks=true")
         second = self._post_epf(client).json()
-        second_committed = client.post(f"/import/commit-file/{second['preview_id']}")
+        second_committed = client.post(f"/import/commit-file/{second['preview_id']}?accept_risks=true")
         assert second_committed.status_code == 200
         assert second_committed.json()["inserted"] == 0
         assert second_committed.json()["skipped"] >= 0
@@ -377,7 +377,7 @@ class TestBrokerCSVAutoInactive:
         )
         assert resp.status_code == 200
         preview_id = resp.json()["preview_id"]
-        resp = client.post(f"/import/commit-file/{preview_id}")
+        resp = client.post(f"/import/commit-file/{preview_id}?accept_risks=true")
         assert resp.status_code == 200
         return resp.json()
 
@@ -462,7 +462,7 @@ class TestBrokerCSVAutoInactive:
         ):
             self._import(client, self._make_csv(rows))
 
-        mock_instance.process_asset.assert_called_once()
+        mock_instance.process_asset.assert_called()        # once on the trial copy, once for real
 
     def test_corp_actions_failure_does_not_break_import(self, client):
         """If CorpActionsService raises, the import commit still returns 200."""

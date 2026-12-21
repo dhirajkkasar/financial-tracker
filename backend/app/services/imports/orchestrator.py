@@ -168,6 +168,10 @@ class ImportOrchestrator:
             warnings=result.warnings + result.notices,
         )
 
+    def stage(self, result: ImportResult) -> str:
+        """Make an already read file ready to commit, for trying it on a copy."""
+        return self._store.put(result)
+
     def pending(self, preview_id: str) -> Optional[ImportResult]:
         """What the importer read, as it will be committed."""
         return self._store.get(preview_id)

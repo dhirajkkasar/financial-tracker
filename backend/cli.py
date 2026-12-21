@@ -16,10 +16,10 @@ Usage (server must be running):
 
   python cli.py add fd   --name "HDFC FD" --pan ABCDE1234F --bank HDFC --principal 500000 --rate 7.1 --start 2024-01-15 --maturity 2025-01-15 --compounding QUARTERLY
   python cli.py add rd   --name "SBI RD"  --pan ABCDE1234F --bank SBI  --installment 10000 --rate 6.5 --start 2024-01-01 --maturity 2026-01-01 --compounding QUARTERLY
-  python cli.py add real-estate --name "Venezia Flat" --pan ABCDE1234F --purchase-amount 7500000 --purchase-date 2020-11-09 --current-value 12000000 --value-date 2024-01-01
+  python cli.py add real-estate --name "My Flat" --pan ABCDE1234F --purchase-amount 7500000 --purchase-date 2021-01-15 --current-value 12000000 --value-date 2024-01-01
   python cli.py add gold  --name "Digital Gold" --pan ABCDE1234F --date 2023-06-01 --units 10 --price 5800
   python cli.py add sgb   --name "SGB 2023-24 S3" --pan ABCDE1234F --date 2023-12-01 --units 50 --price 6200
-  python cli.py add valuation --asset "Venezia Flat" --value 13000000 --date 2025-01-01
+  python cli.py add valuation --asset "My Flat" --value 13000000 --date 2025-01-01
   python cli.py add txn  --asset "AMZN RSU" --type VEST --date 2024-09-01 --amount -90000 --units 5 --price 215 --forex 84
 
   # EPF monthly contribution (use after initial PDF import)
@@ -81,6 +81,8 @@ def _api(method: str, path: str, **kwargs):
             detail = r.json()
         except (ValueError, requests.exceptions.JSONDecodeError):
             detail = r.text
+        if r.status_code == 403 and isinstance(detail, dict) and "error" in detail:
+            sys.exit(detail["error"]["message"])
         sys.exit(f"API error {r.status_code}: {detail}")
     if r.status_code == 204 or not r.content:
         return {}
@@ -156,56 +158,111 @@ def _find_or_create_asset(name: str, asset_type: str, asset_class: str,
     }
     if identifier:
         payload["identifier"] = identifier
-    asset = _api("post", "/assets", json=payload)
+    asset = _api("post", "/assets?confirm=true", json=payload)
     print(f"  → created asset: {asset['name']} (id={asset['id']})")
     return asset
 
 
+# ── Confirmation ──────────────────────────────────────────────────────────────
+
+def _ask(prompt: str) -> str:
+    if not sys.stdin.isatty():
+        sys.exit("Nothing was saved: this needs your confirmation, and there is no terminal to ask in.")
+    try:
+        return input(prompt).strip()
+    except EOFError:
+        sys.exit("\nNothing was saved.")
+
+
+def _confirm_typing(asset_type: str, identifier: str | None = None, bank: str | None = None) -> None:
+    """Exit unless this may be typed in and the user accepts the risk. Called before anything is sent."""
+    params = {k: v for k, v in {"asset_type": asset_type, "identifier": identifier, "bank": bank}.items() if v}
+    rule = _api("get", "/entry-rules", params=params)
+    if rule["status"] == "blocked":
+        sys.exit(rule["message"])
+    if rule["status"] == "confirm":
+        print(f"  ! {rule['message']}")
+        if _ask("Type YES to save it anyway: ") != "YES":
+            sys.exit("Nothing was saved.")
+
+
+def _commit_import(preview: dict, auto_yes: bool = False) -> dict:
+    """Show what a file would do, ask, ask again if there are risks, then save it."""
+    risks = _show_preview(preview)
+    _confirm_import(risks, auto_yes)
+    return _api("post", f"/import/commit-file/{preview['preview_id']}" + ("?accept_risks=true" if risks else ""))
+
+
+def _show_preview(preview: dict, label: str = "Preview") -> list[str]:
+    print(f"\n{label}: {preview['new_count']} new, {preview['duplicate_count']} already there")
+    rows = preview.get("transactions", [])
+    for t in rows[:10]:
+        units = f"{t['units']:g} units" if t.get("units") else ""
+        print(f"  {t['date']}  {t['txn_type']:12} {t['asset_name'][:45]:45} {units:>18}  ₹{abs(t['amount_inr']):,.2f}")
+    if len(rows) > 10:
+        print(f"  … and {len(rows) - 10} more")
+    for note in preview.get("notes", []):
+        print(f"  - {note}")
+    return preview.get("risks", [])
+
+
+def _confirm_import(risks: list[str], auto_yes: bool = False) -> None:
+    if not auto_yes and _ask("Save this? [y/N] ").lower() != "y":
+        sys.exit("Nothing was saved.")
+    if risks:
+        print("\nRisks:")
+        for risk in risks:
+            print(f"  ! {risk}")
+        # --yes does not cover this: a script cannot judge a risk.
+        if _ask("Type YES to save it in spite of this: ") != "YES":
+            sys.exit("Nothing was saved.")
+
+
 # ── Import commands ───────────────────────────────────────────────────────────
 
-def cmd_import_ppf(file_path: str, member_id: int) -> dict:
+def cmd_import_ppf(file_path: str, member_id: int, auto_yes: bool = False) -> dict:
     _check_file(file_path, (".csv",))
     with open(file_path, "rb") as f:
         preview = _api("post", f"/import/preview-file?source=ppf&format=csv&member_id={member_id}", files={"file": f})
-    result = _api("post", f"/import/commit-file/{preview['preview_id']}")
+    result = _commit_import(preview, auto_yes)
     _print_import_summary("PPF", inserted=result["inserted"], skipped=result["skipped"])
     return result
 
 
-def cmd_import_epf(file_path: str, member_id: int) -> dict:
+def cmd_import_epf(file_path: str, member_id: int, auto_yes: bool = False) -> dict:
     _check_file(file_path, (".pdf",))
     with open(file_path, "rb") as f:
         preview = _api("post", f"/import/preview-file?source=epf&format=pdf&member_id={member_id}", files={"file": f})
-    result = _api("post", f"/import/commit-file/{preview['preview_id']}")
+    result = _commit_import(preview, auto_yes)
     _print_import_summary("EPF", inserted=result["inserted"], skipped=result["skipped"])
     return result
 
 
-def cmd_import_cas(file_path: str, member_id: int) -> dict:
+def cmd_import_cas(file_path: str, member_id: int, auto_yes: bool = False) -> dict:
     _check_file(file_path, (".pdf",))
     with open(file_path, "rb") as f:
         preview = _api("post", f"/import/preview-file?source=cas&format=pdf&member_id={member_id}", files={"file": f})
-    result = _api("post", f"/import/commit-file/{preview['preview_id']}")
+    result = _commit_import(preview, auto_yes)
     _print_import_summary("CAS", inserted=result["inserted"], skipped=result["skipped"])
     return result
 
 
-def cmd_import_nps(file_path: str, member_id: int) -> dict:
+def cmd_import_nps(file_path: str, member_id: int, auto_yes: bool = False) -> dict:
     _check_file(file_path, (".csv", ".pdf"))
     fmt = "pdf" if file_path.lower().endswith(".pdf") else "csv"
     with open(file_path, "rb") as f:
         preview = _api("post", f"/import/preview-file?source=nps&format={fmt}&member_id={member_id}", files={"file": f})
-    result = _api("post", f"/import/commit-file/{preview['preview_id']}")
+    result = _commit_import(preview, auto_yes)
     cmd_refresh_prices()
     _print_import_summary("NPS", inserted=result["inserted"], skipped=result["skipped"])
     return result
 
 
-def cmd_import_broker_csv(file_path: str, broker: str, member_id: int) -> dict:
+def cmd_import_broker_csv(file_path: str, broker: str, member_id: int, auto_yes: bool = False) -> dict:
     _check_file(file_path, (".csv",))
     with open(file_path, "rb") as f:
         preview = _api("post", f"/import/preview-file?source={broker}&format=csv&member_id={member_id}", files={"file": f})
-    result = _api("post", f"/import/commit-file/{preview['preview_id']}")
+    result = _commit_import(preview, auto_yes)
     _print_import_summary(broker.title(), inserted=result["inserted"], skipped=result["skipped"])
     return result
 
@@ -264,10 +321,7 @@ def cmd_import_fidelity_lots(open_path: str, closed_path: str, member_id: int,
             files={"file": (os.path.basename(open_path), f, "text/csv")},
             data={"user_inputs": json.dumps(open_inputs)},
         )
-    print(f"\nOpen lots preview: {open_preview['new_count']} new, "
-          f"{open_preview['duplicate_count']} duplicate")
-    for w in open_preview.get("warnings", []):
-        print(f"  ! {w}")
+    risks = _show_preview(open_preview, "Open lots")
 
     # Share sources for closed rows come from the open file (same vest lots).
     import io as _io
@@ -290,23 +344,16 @@ def cmd_import_fidelity_lots(open_path: str, closed_path: str, member_id: int,
             files={"file": (os.path.basename(closed_path), f, "text/csv")},
             data={"user_inputs": json.dumps(closed_inputs)},
         )
-    print(f"Closed lots preview: {closed_preview['new_count']} new, "
-          f"{closed_preview['duplicate_count']} duplicate")
-    for w in closed_preview.get("warnings", [])[:10]:
-        print(f"  ! {w}")
+    risks += _show_preview(closed_preview, "Closed lots")
 
     if open_preview["new_count"] == 0 and closed_preview["new_count"] == 0:
         print("Nothing to import.")
         return
 
-    if not auto_yes:
-        confirm = input("Commit both? [y/N] ").strip().lower()
-        if confirm != "y":
-            print("Aborted.")
-            return
+    _confirm_import(risks, auto_yes)
 
     if open_preview["new_count"] > 0:
-        result = _api("post", f"/import/commit-file/{open_preview['preview_id']}")
+        result = _api("post", f"/import/commit-file/{open_preview['preview_id']}?accept_risks=true")
         _print_import_summary(
             "Fidelity open lots",
             inserted=result.get("inserted", 0),
@@ -316,7 +363,7 @@ def cmd_import_fidelity_lots(open_path: str, closed_path: str, member_id: int,
         if result.get("pruned"):
             print(f"  → pruned {result['pruned']} stale holding lot(s)")
     if closed_preview["new_count"] > 0:
-        result = _api("post", f"/import/commit-file/{closed_preview['preview_id']}")
+        result = _api("post", f"/import/commit-file/{closed_preview['preview_id']}?accept_risks=true")
         _print_import_summary(
             "Fidelity closed lots",
             inserted=result.get("inserted", 0),
@@ -360,18 +407,10 @@ def cmd_import_ibkr(file_path: str, member_id: int,
             data={"user_inputs": json.dumps(exchange_rates)},
         )
 
-    print(f"\nPreview: {preview['new_count']} new, {preview['duplicate_count']} duplicate")
     if preview["new_count"] == 0:
         print("Nothing to import.")
         return
-
-    if not auto_yes:
-        confirm = input("Commit? [y/N] ").strip().lower()
-        if confirm != "y":
-            print("Aborted.")
-            return
-
-    result = _api("post", f"/import/commit-file/{preview['preview_id']}")
+    result = _commit_import(preview, auto_yes)
     cmd_refresh_prices()
     _print_import_summary(
         "IBKR",
@@ -395,15 +434,16 @@ def cmd_add_member(pan: str, name: str) -> dict:
 def cmd_add_fd(name: str, bank: str, principal: float, rate: float,
                start: str, maturity: str, compounding: str, member_id: int,
                matured: bool = None) -> dict:
+    _confirm_typing("FD", bank=bank)
     from datetime import date as _date
     if matured is None:
         matured = _date.fromisoformat(maturity) < _date.today()
-    asset = _api("post", "/assets", json={
+    asset = _api("post", "/assets?confirm=true", json={
         "name": name, "asset_type": "FD", "asset_class": "DEBT", "currency": "INR",
         "member_id": member_id,
     })
     asset_id = asset["id"]
-    _api("post", f"/assets/{asset_id}/fd-detail", json={
+    _api("post", f"/assets/{asset_id}/fd-detail?confirm=true", json={
         "bank": bank, "fd_type": "FD",
         "principal_amount": principal,
         "interest_rate_pct": rate,
@@ -412,7 +452,7 @@ def cmd_add_fd(name: str, bank: str, principal: float, rate: float,
         "maturity_date": maturity,
         "is_matured": matured,
     })
-    txn = _api("post", f"/assets/{asset_id}/transactions", json={
+    txn = _api("post", f"/assets/{asset_id}/transactions?confirm=true", json={
         "type": "CONTRIBUTION", "date": start,
         "amount_inr": -principal, "charges_inr": 0.0,
     })
@@ -423,12 +463,13 @@ def cmd_add_fd(name: str, bank: str, principal: float, rate: float,
 
 def cmd_add_rd(name: str, bank: str, installment: float, rate: float,
                start: str, maturity: str, compounding: str, member_id: int) -> dict:
-    asset = _api("post", "/assets", json={
+    _confirm_typing("RD", bank=bank)
+    asset = _api("post", "/assets?confirm=true", json={
         "name": name, "asset_type": "RD", "asset_class": "DEBT", "currency": "INR",
         "member_id": member_id,
     })
     asset_id = asset["id"]
-    _api("post", f"/assets/{asset_id}/fd-detail", json={
+    _api("post", f"/assets/{asset_id}/fd-detail?confirm=true", json={
         "bank": bank, "fd_type": "RD",
         "principal_amount": installment,
         "interest_rate_pct": rate,
@@ -436,7 +477,7 @@ def cmd_add_rd(name: str, bank: str, installment: float, rate: float,
         "start_date": start,
         "maturity_date": maturity,
     })
-    txn = _api("post", f"/assets/{asset_id}/transactions", json={
+    txn = _api("post", f"/assets/{asset_id}/transactions?confirm=true", json={
         "type": "CONTRIBUTION", "date": start,
         "amount_inr": -installment, "charges_inr": 0.0,
     })
@@ -446,16 +487,17 @@ def cmd_add_rd(name: str, bank: str, installment: float, rate: float,
 
 def cmd_add_real_estate(name: str, purchase_amount: float, purchase_date: str,
                         current_value: float, value_date: str, member_id: int) -> dict:
-    asset = _api("post", "/assets", json={
+    _confirm_typing("REAL_ESTATE")
+    asset = _api("post", "/assets?confirm=true", json={
         "name": name, "asset_type": "REAL_ESTATE", "asset_class": "REAL_ESTATE", "currency": "INR",
         "member_id": member_id,
     })
     asset_id = asset["id"]
-    _api("post", f"/assets/{asset_id}/transactions", json={
+    _api("post", f"/assets/{asset_id}/transactions?confirm=true", json={
         "type": "CONTRIBUTION", "date": purchase_date,
         "amount_inr": -purchase_amount, "charges_inr": 0.0,
     })
-    val = _api("post", f"/assets/{asset_id}/valuations", json={
+    val = _api("post", f"/assets/{asset_id}/valuations?confirm=true", json={
         "date": value_date, "value_inr": current_value, "source": "manual",
     })
     print(f"✓ Real estate created: {name} (id={asset_id}) — purchased ₹{purchase_amount:,.0f}, current ₹{current_value:,.0f}")
@@ -463,8 +505,9 @@ def cmd_add_real_estate(name: str, purchase_amount: float, purchase_date: str,
 
 
 def cmd_add_gold(name: str, date: str, units: float, price: float, member_id: int) -> dict:
+    _confirm_typing("GOLD")
     asset = _find_or_create_asset(name, "GOLD", "GOLD", member_id, identifier="Gold22k")
-    txn = _api("post", f"/assets/{asset['id']}/transactions", json={
+    txn = _api("post", f"/assets/{asset['id']}/transactions?confirm=true", json={
         "type": "BUY", "date": date,
         "units": units, "price_per_unit": price,
         "amount_inr": -(units * price), "charges_inr": 0.0,
@@ -474,8 +517,9 @@ def cmd_add_gold(name: str, date: str, units: float, price: float, member_id: in
 
 
 def cmd_add_sgb(name: str, date: str, units: float, price: float, member_id: int) -> dict:
+    _confirm_typing("SGB")
     asset = _find_or_create_asset(name, "SGB", "GOLD", member_id)
-    txn = _api("post", f"/assets/{asset['id']}/transactions", json={
+    txn = _api("post", f"/assets/{asset['id']}/transactions?confirm=true", json={
         "type": "BUY", "date": date,
         "units": units, "price_per_unit": price,
         "amount_inr": -(units * price), "charges_inr": 0.0,
@@ -487,9 +531,10 @@ def cmd_add_sgb(name: str, date: str, units: float, price: float, member_id: int
 def cmd_add_rsu(name: str, date: str, units: float, price: float,
                 forex: float, member_id: int,
                 notes: str | None = None, identifier: str | None = None) -> dict:
+    _confirm_typing("RSU")
     asset = _find_or_create_asset(name, "STOCK_US", "EQUITY", member_id, identifier=identifier)
     amount = -(units * price * forex)
-    txn = _api("post", f"/assets/{asset['id']}/transactions", json={
+    txn = _api("post", f"/assets/{asset['id']}/transactions?confirm=true", json={
         "type": "VEST", "date": date,
         "units": units, "price_per_unit": price, "forex_rate": forex,
         "amount_inr": amount, "charges_inr": 0.0,
@@ -501,9 +546,10 @@ def cmd_add_rsu(name: str, date: str, units: float, price: float,
 
 def cmd_add_us_stock(name: str, date: str, units: float, price: float,
                      forex: float, member_id: int, identifier: str | None = None) -> dict:
+    _confirm_typing("STOCK_US")
     asset = _find_or_create_asset(name, "STOCK_US", "EQUITY", member_id, identifier=identifier)
     amount = -(units * price * forex)
-    txn = _api("post", f"/assets/{asset['id']}/transactions", json={
+    txn = _api("post", f"/assets/{asset['id']}/transactions?confirm=true", json={
         "type": "BUY", "date": date,
         "units": units, "price_per_unit": price, "forex_rate": forex,
         "amount_inr": amount, "charges_inr": 0.0,
@@ -554,6 +600,7 @@ def cmd_add_epf_contribution(
     mmyyyy = f"{month:02d}{year}"
 
     asset = find_asset(asset_name)
+    _confirm_typing(asset["asset_type"])
     asset_id = asset["id"]
     member_id = asset.get("member_id")
     if member_id is None:
@@ -565,7 +612,7 @@ def cmd_add_epf_contribution(
     def _post_txn(txn_type: str, amount_inr: float, notes: str, txn_id: str):
         nonlocal inserted, skipped
         try:
-            _api("post", f"/assets/{asset_id}/transactions", json={
+            _api("post", f"/assets/{asset_id}/transactions?confirm=true", json={
                 "type": txn_type,
                 "date": txn_date,
                 "amount_inr": amount_inr,
@@ -607,7 +654,8 @@ def cmd_add_epf_contribution(
 
 def cmd_add_valuation(asset_name: str, value: float, date: str) -> dict:
     asset = find_asset(asset_name)
-    val = _api("post", f"/assets/{asset['id']}/valuations", json={
+    _confirm_typing(asset["asset_type"], asset.get("identifier"))
+    val = _api("post", f"/assets/{asset['id']}/valuations?confirm=true", json={
         "date": date, "value_inr": value, "source": "manual",
     })
     print(f"✓ Valuation added: {asset['name']} → ₹{value:,.0f} on {date}")
@@ -618,6 +666,7 @@ def cmd_add_txn(asset: str, txn_type: str, date: str, amount: float,
                 units: float | None = None, price: float | None = None,
                 forex: float | None = None, notes: str | None = None) -> dict:
     matched = find_asset(asset)
+    _confirm_typing(matched["asset_type"], matched.get("identifier"))
     payload = {
         "type": txn_type, "date": date,
         "amount_inr": amount, "charges_inr": 0.0,
@@ -629,7 +678,7 @@ def cmd_add_txn(asset: str, txn_type: str, date: str, amount: float,
         payload["price_per_unit"] = price
     if forex is not None:
         payload["forex_rate"] = forex
-    txn = _api("post", f"/assets/{matched['id']}/transactions", json=payload)
+    txn = _api("post", f"/assets/{matched['id']}/transactions?confirm=true", json=payload)
     print(f"✓ Transaction added: {matched['name']} — {txn_type} ₹{amount:,.2f} on {date}")
     return txn
 
@@ -1066,14 +1115,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_import = sub.add_parser("import", help="Import data from a PDF or CSV file")
     import_sub = p_import.add_subparsers(dest="source", metavar="SOURCE")
 
+    yes = "Save without the first question; risks are still asked about"
     for src in ("ppf", "epf", "cas", "nps"):
         s = import_sub.add_parser(src, help=f"Import {src.upper()} file")
+        s.add_argument("--yes", dest="auto_yes", action="store_true", help=yes)
         s.add_argument("file", help="Path to the file")
         s.add_argument("--pan", required=True, help="PAN of the member (e.g. ABCDE1234F)")
         s.add_argument("--member-name", dest="member_name", default=None,
                        help="Member display name — only used when creating a new member")
 
     s = import_sub.add_parser("zerodha", help="Import Zerodha tradebook CSV")
+    s.add_argument("--yes", dest="auto_yes", action="store_true", help=yes)
     s.add_argument("file", help="Path to CSV")
     s.add_argument("--pan", required=True, help="PAN of the member")
     s.add_argument("--member-name", dest="member_name", default=None,
@@ -1363,15 +1415,15 @@ def main():
             return
         member_id = resolve_or_create_member(args.pan, args.member_name)
         if args.source == "ppf":
-            cmd_import_ppf(args.file, member_id)
+            cmd_import_ppf(args.file, member_id, args.auto_yes)
         elif args.source == "epf":
-            cmd_import_epf(args.file, member_id)
+            cmd_import_epf(args.file, member_id, args.auto_yes)
         elif args.source == "cas":
-            cmd_import_cas(args.file, member_id)
+            cmd_import_cas(args.file, member_id, args.auto_yes)
         elif args.source == "nps":
-            cmd_import_nps(args.file, member_id)
+            cmd_import_nps(args.file, member_id, args.auto_yes)
         elif args.source == "zerodha":
-            cmd_import_broker_csv(args.file, broker="zerodha", member_id=member_id)
+            cmd_import_broker_csv(args.file, broker="zerodha", member_id=member_id, auto_yes=args.auto_yes)
         elif args.source == "fidelity-lots":
             cmd_import_fidelity_lots(args.open, args.closed, member_id,
                                      ticker=args.ticker,

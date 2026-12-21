@@ -42,7 +42,7 @@ def upload(client, source, body, fmt="csv", member=None, inputs=None, name="file
     p = client.post(f"/import/preview-file?source={source}&format={fmt}" + (f"&member_id={member}" if member else ""),
                     files={"file": (name, body.encode())}, data={"user_inputs": json.dumps(inputs)} if inputs else None)
     assert p.status_code == 200, p.text
-    r = client.post(f"/import/commit-file/{p.json()['preview_id']}")
+    r = client.post(f"/import/commit-file/{p.json()['preview_id']}?accept_risks=true")
     assert r.status_code == 200 and r.json()["errors"] == [], r.text
     return r.json()
 
@@ -175,7 +175,7 @@ def test_import_that_fails_part_way_leaves_nothing_behind(client, db, monkeypatc
     monkeypatch.setattr("app.repositories.import_batch_repo.ImportBatchRepository.create",
                         lambda self, *a, **k: (_ for _ in ()).throw(RuntimeError("disk full")))
     with pytest.raises(RuntimeError):
-        client.post(f"/import/commit-file/{p.json()['preview_id']}")
+        client.post(f"/import/commit-file/{p.json()['preview_id']}?accept_risks=true")
     assert contents(db) == before
 
 

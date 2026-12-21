@@ -127,19 +127,8 @@ Open lots are a snapshot: importing a newer export replaces that ticker's earlie
 1. Create an **Activity Flex Query** with the **Trades** section and export it as CSV
 2. Only USD stock trades are imported; dividends, options and withholding tax are skipped
 
-### Fixed Deposits (Manual via CLI)
-FDs are added manually using the CLI — no statement download required:
-
-```bash
-fintrack add fd \
-  --name "HDFC FD" \
-  --bank HDFC \
-  --principal 500000 \
-  --rate 7.1 \
-  --start 2024-01-15 \
-  --maturity 2025-01-15 \
-  --compounding QUARTERLY
-```
+### Fixed Deposits
+Use the bank's deposit advice PDF (HDFC, ICICI and SBI are read). For another bank, enter the FD with `fintrack add fd`.
 
 ---
 
@@ -173,6 +162,12 @@ fintrack add-member --pan XYZAB5678G --member-name "Spouse"
 
 ### Import Data
 
+Once the statements mailbox is set up (`fintrack inbox setup`), email the files there and run `fintrack inbox check` instead: the
+commands below are then only for Fidelity and IBKR, which need exchange rates typed in.
+
+Every file is first tried on a copy of the database. You see what it would add and confirm; if something looks wrong, such as units
+that do not match the statement, you see the risks and have to type `YES`. A backup is taken before saving.
+
 All import commands require `--pan` to identify which household member the data belongs to.
 
 ```bash
@@ -193,10 +188,14 @@ All imports are idempotent — re-importing the same file creates 0 new records.
 
 ### Add Assets Manually
 
+Only for what no statement covers: real estate, physical gold, SGBs, RDs, and FDs of banks whose advice is not read. Each command shows
+the risk and asks you to type `YES`. Stocks, funds, NPS, EPF and PPF are refused. To repair data by hand, start the server with
+`ALLOW_MANUAL_ENTRY=1`, and restart it without afterwards.
+
 ```bash
-fintrack add fd        --name "HDFC FD" --bank HDFC --principal 500000 --rate 7.1 --start 2024-01-15 --maturity 2025-01-15 --compounding QUARTERLY
+fintrack add fd        --name "Co-op FD" --bank "City Co-op" --principal 500000 --rate 7.1 --start 2024-01-15 --maturity 2025-01-15 --compounding QUARTERLY
 fintrack add rd        --name "SBI RD" --bank SBI --installment 10000 --rate 6.5 --start 2024-01-01 --maturity 2026-01-01 --compounding QUARTERLY
-fintrack add real-estate --name "Venezia Flat" --purchase-amount 7500000 --purchase-date 2020-11-09 --current-value 12000000 --value-date 2024-01-01
+fintrack add real-estate --name "My Flat" --purchase-amount 7500000 --purchase-date 2021-01-15 --current-value 12000000 --value-date 2024-01-01
 fintrack add gold      --name "Digital Gold" --date 2023-06-01 --units 10 --price 5800
 fintrack add sgb       --name "SGB 2023-24 S3" --date 2023-12-01 --units 50 --price 6200
 ```
@@ -205,14 +204,10 @@ fintrack add sgb       --name "SGB 2023-24 S3" --date 2023-12-01 --units 50 --pr
 
 ```bash
 # Manual transaction
-fintrack add txn --asset "AMZN RSU" --type VEST --date 2024-09-01 --amount -90000 --units 5 --price 215 --forex 84
+fintrack add txn --asset "Digital Gold" --type SELL --date 2024-09-01 --amount 30000 --units 5 --price 6000
 
-# EPF monthly contributions (after initial PDF import)
-fintrack add epf-contribution --asset "My EPF" --month-year 03/2026 --employee-share 5000
-fintrack add epf-contribution --asset "My EPF" --month-year 03/2026 --employee-share 5000 --eps-share 1250 --employer-share 3750 --employee-interest 500 --employer-interest 400 --eps-interest 50
-
-# Manual valuations for PPF / Real Estate
-fintrack add valuation --asset "Venezia Flat" --value 13000000 --date 2025-01-01
+# Manual valuation of real estate
+fintrack add valuation --asset "My Flat" --value 13000000 --date 2025-01-01
 ```
 
 ### Goal Management

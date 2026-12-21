@@ -34,7 +34,7 @@ def preview(client, member, content, fmt="pdf"):
 def commit(client, member, content):
     p = preview(client, member, content)
     assert p.status_code == 200, p.text
-    r = client.post(f"/import/commit-file/{p.json()['preview_id']}").json()
+    r = client.post(f"/import/commit-file/{p.json()['preview_id']}?accept_risks=true").json()
     assert r["errors"] == []
     return p.json(), r
 

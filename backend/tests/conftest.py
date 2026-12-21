@@ -1,3 +1,7 @@
+import os
+
+os.environ["ALLOW_MANUAL_ENTRY"] = "1"      # tests set up holdings through the API; test_entry_rules.py turns the rules on
+
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker

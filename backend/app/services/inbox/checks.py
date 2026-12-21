@@ -82,3 +82,12 @@ def demat_differences(printed: list[DematHolding], held: list[Held]) -> list[str
         if tracker > _TOLERANCE and re.fullmatch(r"IN[A-Z0-9]{10}", h.isin or ""):
             found.append(f"{h.name}: none in the demat account, {tracker:g} in the tracker")
     return [f"{f}, on {day:%d %b %Y}. Import the tradebook if trades are missing." for f in found]
+
+
+def oversold(held: list[Held]) -> list[str]:
+    found = []
+    for h in held:
+        units = units_on(h.transactions, date.max)
+        if units < -_TOLERANCE:
+            found.append(f"{h.name}: {-units:g} more units sold than bought, so an earlier purchase is missing. Import older files first.")
+    return found

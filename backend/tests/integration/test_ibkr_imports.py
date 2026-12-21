@@ -30,7 +30,7 @@ def test_ibkr_endpoint_preview_and_commit_as_stock_us(client, db):
     body = resp.json()
     assert body["new_count"] == 1
 
-    committed = client.post(f"/import/commit-file/{body['preview_id']}").json()
+    committed = client.post(f"/import/commit-file/{body['preview_id']}?accept_risks=true").json()
     assert committed["inserted"] == 1
 
     asset = db.query(Asset).filter(Asset.identifier == "AAPL").first()

@@ -1,9 +1,10 @@
 import math
 from fastapi import APIRouter, Depends, Query, status
 
-from app.api.dependencies import get_transaction_service
+from app.api.dependencies import get_entry_rules, get_transaction_service
 from app.schemas.transaction import TransactionCreate, TransactionUpdate, TransactionResponse
 from app.services.transaction_service import TransactionService
+from app.services.entry_rules import EntryRules
 
 router = APIRouter(prefix="/assets/{asset_id}/transactions", tags=["transactions"])
 
@@ -30,7 +31,10 @@ def create_transaction(
     asset_id: int,
     body: TransactionCreate,
     service: TransactionService = Depends(get_transaction_service),
+    confirm: bool = Query(False, description="The risk of typing this in was shown and accepted"),
+    rules: EntryRules = Depends(get_entry_rules),
 ):
+    rules.allow_change(asset_id, confirm)
     txn = service.create(asset_id, body)
     return TransactionResponse.from_orm_convert(txn)
 
@@ -41,7 +45,10 @@ def update_transaction(
     transaction_id: int,
     body: TransactionUpdate,
     service: TransactionService = Depends(get_transaction_service),
+    confirm: bool = Query(False, description="The risk of typing this in was shown and accepted"),
+    rules: EntryRules = Depends(get_entry_rules),
 ):
+    rules.allow_change(asset_id, confirm)
     txn = service.update(asset_id, transaction_id, body)
     return TransactionResponse.from_orm_convert(txn)
 
@@ -51,5 +58,8 @@ def delete_transaction(
     asset_id: int,
     transaction_id: int,
     service: TransactionService = Depends(get_transaction_service),
+    confirm: bool = Query(False, description="The risk of typing this in was shown and accepted"),
+    rules: EntryRules = Depends(get_entry_rules),
 ):
+    rules.allow_change(asset_id, confirm)
     service.delete(asset_id, transaction_id)

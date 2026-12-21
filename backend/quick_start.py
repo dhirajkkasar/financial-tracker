@@ -263,7 +263,7 @@ def _add_gold_interactive(member_id: int):
 
 
 def _add_real_estate_interactive(member_id: int):
-    name = _prompt("Name (e.g. Venezia Flat): ")
+    name = _prompt("Name (e.g. My Flat): ")
     purchase_amount = _prompt("Purchase amount (INR): ", cast=float, validate=lambda x: x > 0)
     purchase_date = _prompt_date("Purchase date (YYYY-MM-DD): ")
     current_value = _prompt("Current value (INR): ", cast=float, validate=lambda x: x > 0)

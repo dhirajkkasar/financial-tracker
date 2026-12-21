@@ -121,7 +121,7 @@ Price per unit (INR/gram):
 
 ### Real Estate
 ```
-Name (e.g. Venezia Flat):
+Name (e.g. My Flat):
 Purchase amount (INR):
 Purchase date (YYYY-MM-DD):
 Current value (INR):

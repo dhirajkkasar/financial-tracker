@@ -9,7 +9,7 @@ import logging
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Callable, Optional
 
 from app.middleware.error_handler import AppError, BackupFailed, ConflictError, NotFoundError, ValidationError
 from app.repositories.local_backup import IBackup
@@ -19,6 +19,7 @@ from app.schemas.responses.imports import ParsedTransactionPreview
 from app.services.imports.trial import assess
 from app.services.inbox.identify import IMPORTABLE
 from app.services.inbox.inbox_service import InboxService, OpenedFile
+from app.services.notifier import INotifier
 
 logger = logging.getLogger(__name__)
 
@@ -57,10 +58,13 @@ def _one_at_a_time():
 
 
 class StatementCheckService:
-    def __init__(self, inbox: InboxService, workspace: IWorkspace, backup: IBackup):
+    def __init__(self, inbox: InboxService, workspace: IWorkspace, backup: IBackup,
+                 after_save: Optional[Callable[[], object]] = None, notifier: Optional[INotifier] = None):
         self._inbox = inbox
         self._workspace = workspace
         self._backup = backup
+        self._after_save = after_save
+        self._notifier = notifier
 
     # ── check ──────────────────────────────────────────────────────────────
 
@@ -69,7 +73,21 @@ class StatementCheckService:
             if dry_run:
                 with self._workspace.copy() as copy:
                     return self._check(copy, dry_run=True)
-            return self._check(self._workspace, dry_run=False)
+            found = self._check(self._workspace, dry_run=False)
+        if any(f.status == "saved" for f in found.files):
+            self._saved()
+        waiting = sum(f.status == "waiting" for f in found.files)
+        if waiting and self._notifier is not None:
+            self._notifier.notify("Statements", f"{waiting} file{'s are' if waiting > 1 else ' is'} waiting for you on the Imports page.")
+        return found
+
+    def _saved(self) -> None:
+        """Values changed: today's snapshot, for the net worth chart."""
+        if self._after_save is not None:
+            try:
+                self._after_save()
+            except Exception as exc:
+                logger.warning("After saving, the snapshot failed: %s", exc)
 
     def _check(self, target: IWorkspace, dry_run: bool) -> CheckResponse:
         with target.uow_factory() as uow:
@@ -162,7 +180,9 @@ class StatementCheckService:
             result = self._save(_Saver(self._workspace, self._backup), f, trial)
             self._record(self._workspace, f, result)
             self._finish(f.header.key)
-            return result
+        if result.status == "saved":
+            self._saved()
+        return result
 
     def dismiss(self, file_id: int) -> CheckedFile:
         with _one_at_a_time():

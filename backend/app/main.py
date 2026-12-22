@@ -11,8 +11,7 @@ from app.database import SessionLocal
 from app.middleware.error_handler import AppError, app_error_handler, validation_error_handler
 from app.services.deposits_service import DepositsService
 from app.services.epf_auto_contrib_service import EPFAutoContribService
-from app.services.price_service import PriceService
-from app.services.snapshot_service import SnapshotService
+from app.api.dependencies import build_scheduler
 from scripts.seed_interest_rates import seed
 
 # Import all importer classes to trigger @register_importer decorators
@@ -42,18 +41,25 @@ class _SuppressLLMProbeFilter(logging.Filter):
 logging.getLogger("uvicorn.access").addFilter(_SuppressLLMProbeFilter())
 
 
-async def _background_price_refresh():
-    """Non-blocking price refresh + snapshot triggered on startup."""
+def _tick() -> None:
+    db = SessionLocal()
     try:
-        db = SessionLocal()
+        ran = build_scheduler(db).tick()
+        if ran:
+            logger.info("Scheduled: ran %s", ", ".join(ran))
+    finally:
+        db.close()
+
+
+async def _hourly_schedule():
+    """Prices + snapshot daily, the statement check monthly from the 20th. What is due comes from stored runs,
+    so a sleeping Mac only delays them. A failure is logged, kept for the Imports page and tried an hour later."""
+    while True:
         try:
-            result = PriceService(db).refresh_all()
-            logger.info("Startup price refresh: %s", result)
-            SnapshotService(db).take_snapshot()
-        finally:
-            db.close()
-    except Exception as e:
-        logger.warning("Startup price refresh failed: %s", e)
+            await asyncio.to_thread(_tick)
+        except Exception as e:
+            logger.warning("Scheduled tick failed: %s", e)
+        await asyncio.sleep(3600)
 
 
 @asynccontextmanager
@@ -98,8 +104,11 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             logger.warning("Startup EPF auto-contrib failed: %s", e)
 
-    # Price refresh is on-demand only (via CLI: python cli.py refresh-prices)
+    # The schedule runs only where it is enabled (the login agent), never in tests or a development server
+    task = asyncio.create_task(_hourly_schedule()) if os.getenv("INBOX_SYNC_ENABLED", "0") == "1" else None
     yield
+    if task is not None:
+        task.cancel()
 
 
 app = FastAPI(

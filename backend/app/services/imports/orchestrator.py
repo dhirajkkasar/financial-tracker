@@ -33,6 +33,7 @@ from app.schemas.responses.imports import (
     ParsedTransactionPreview,
 )
 from app.services.event_bus import ImportCompletedEvent, IEventBus
+from app.services.imports.epf_reconciler import replace_estimates
 from app.services.imports.fd_reconciler import match_stored_deposit
 from app.services.imports.nps_reconciler import drop_stored_rows, plan, scheme_key
 from app.services.imports.cas_reconciler import (
@@ -147,6 +148,9 @@ class ImportOrchestrator:
                 member = uow.members.get_by_id(member_id) if member_id is not None else None
                 keep_members_rows(result, member.pan if member else None)
                 match_stored_rows(result, uow, member_id)
+        if source == "epf":
+            with self._uow_factory() as uow:
+                replace_estimates(result, uow, member_id)
         if result.source == "nps":
             with self._uow_factory() as uow:
                 drop_stored_rows(result, uow, member_id)
@@ -224,7 +228,7 @@ class ImportOrchestrator:
                 asset = self._find_or_create_asset(parsed_txn, uow, member_id=member_id)
                 assets_created[asset.id] = asset
                 self._refresh_stored_row(uow.transactions.get_by_id(row_id), asset, parsed_txn,
-                                         factors.factor_for(asset, parsed_txn))
+                                         factors.factor_for(asset, parsed_txn) if factors else 1.0)
 
             for parsed_txn in result.transactions:
                 try:

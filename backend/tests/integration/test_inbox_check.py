@@ -68,7 +68,7 @@ def check(api, dry_run=False):
 def everything(db):
     db.expire_all()
     db.commit()
-    return {t.name: [tuple(r) for r in db.execute(t.select())] for t in Base.metadata.sorted_tables}
+    return {t.name: [tuple(r) for r in db.execute(t.select())] for t in Base.metadata.sorted_tables if t.name != "job_runs"}
 
 
 def waiting(api):

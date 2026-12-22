@@ -8,11 +8,14 @@ Rule: No route file should contain `db: Session = Depends(get_db)` directly
 after migration. All data access goes through a service factory from this file.
 """
 import os
+from datetime import datetime
 
 from fastapi import Depends
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.services.notifier import INotifier, MacNotifier, NullNotifier
+from app.services.scheduler import Scheduler
 from app.importers.pipeline import ImportPipeline
 from app.importers.registry import ImporterRegistry
 from app.repositories.local_backup import IBackup, LocalBackup
@@ -99,12 +102,39 @@ def get_backup(db: Session = Depends(get_db)) -> IBackup:
     return LocalBackup(db)
 
 
+def get_notifier() -> INotifier:
+    """Mac notifications only for the server that runs the schedule, so development and tests stay quiet."""
+    return MacNotifier() if os.getenv("INBOX_SYNC_ENABLED", "0") == "1" else NullNotifier()
+
+
 def get_statement_check_service(
     db: Session = Depends(get_db),
     inbox: InboxService = Depends(get_inbox_service),
     backup: IBackup = Depends(get_backup),
+    notifier: INotifier = Depends(get_notifier),
 ) -> StatementCheckService:
-    return StatementCheckService(inbox=inbox, workspace=Workspace(db, get_import_orchestrator), backup=backup)
+    return StatementCheckService(inbox=inbox, workspace=Workspace(db, get_import_orchestrator), backup=backup,
+                                 after_save=SnapshotService(db).take_snapshot, notifier=notifier)
+
+
+def _scheduler(db: Session, statements) -> Scheduler:
+    def prices():
+        PriceService(db).refresh_all()
+        return SnapshotService(db).take_snapshot()
+
+    return Scheduler(lambda: UnitOfWork(db), {"prices": prices, "statements": statements}, datetime.now)
+
+
+def build_scheduler(db: Session) -> Scheduler:
+    """For the hourly tick, outside a request: prices + today's snapshot, and the statement check."""
+    secrets = get_secret_store()
+    inbox = get_inbox_service(db, secrets, get_mailbox(secrets))
+    return _scheduler(db, get_statement_check_service(db, inbox, get_backup(db), get_notifier()).check)
+
+
+def get_scheduler(db: Session = Depends(get_db),
+                  checker: StatementCheckService = Depends(get_statement_check_service)) -> Scheduler:
+    return _scheduler(db, checker.check)
 
 
 def get_file_import_service(db: Session = Depends(get_db), backup: IBackup = Depends(get_backup)) -> FileImportService:

@@ -285,6 +285,24 @@ class TestEPFImport:
                 files={"file": ("epf.pdf", b"fake", "application/pdf")},
             )
 
+    def test_passbook_replaces_a_differing_auto_filled_month(self, client, db):
+        """EPF auto-fill repeats the last month's amounts; the passbook says what was really paid."""
+        import copy
+        from datetime import date as _date
+        from app.models.transaction import Transaction, TransactionType
+        asset = self._make_epf_asset(db)
+        db.add(Transaction(asset_id=asset.id, txn_id="epf_auto_filled", type=TransactionType.CONTRIBUTION,
+                           date=_date(2025, 4, 30), amount_inr=-2300000, notes="Employee Share"))
+        db.commit()
+        with patch("app.importers.epf_pdf_importer.EPFPDFImporter") as MockEPF:
+            MockEPF.return_value.parse.return_value = copy.deepcopy(PARSED_EPF)
+            preview = client.post("/import/preview-file?source=epf&format=pdf", files={"file": ("epf.pdf", b"fake", "application/pdf")}).json()
+        client.post(f"/import/commit-file/{preview['preview_id']}?accept_risks=true")
+        db.expire_all()
+        april = [t.amount_inr for t in db.query(Transaction).filter(Transaction.asset_id == asset.id, Transaction.notes == "Employee Share",
+                                                                     Transaction.date == _date(2025, 4, 30))]
+        assert april == [-2400000]
+
     def test_epf_import_returns_200(self, client, db):
         self._make_epf_asset(db)
         resp = self._post_epf(client)

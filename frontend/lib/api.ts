@@ -143,7 +143,7 @@ export const api = {
         params: { from, to, ...(memberIds?.length ? { member_ids: memberIds.join(',') } : {}) },
       }).then((r) => r.data),
     take: () =>
-      client.post<{ date: string; total_value_inr: number }>('/snapshots').then((r) => r.data),
+      client.post<{ date: string; total_value_inr: number }>('/snapshots/take').then((r) => r.data),
   },
   itr: {
     fiscalYears: () =>

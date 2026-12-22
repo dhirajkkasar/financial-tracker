@@ -18,6 +18,7 @@ from app.models.inbox_file import InboxFile
 from app.models.member_address import MemberAddress
 
 __all__ = [
+    "JobRun",
     "Member",
     "Asset", "AssetType", "AssetClass",
     "Transaction", "TransactionType",
@@ -35,3 +36,4 @@ __all__ = [
     "ImportBatch", "ImportChange",
     "InboxMessage", "InboxFile", "MemberAddress",
 ]
+from app.models.job_run import JobRun

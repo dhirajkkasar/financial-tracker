@@ -1,6 +1,6 @@
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import List, Optional
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_serializer
 
 
 class ParsedTransactionPreview(BaseModel):
@@ -52,3 +52,8 @@ class ImportBatchResponse(BaseModel):
     changes: int
     created_at: datetime
     undone_at: Optional[datetime] = None
+
+    @field_serializer("created_at", "undone_at")
+    def _utc(self, value: Optional[datetime]) -> Optional[str]:
+        """Stored as UTC without a zone; say so, or a browser reads it as its own time."""
+        return None if value is None else value.replace(tzinfo=timezone.utc).isoformat().replace("+00:00", "Z")

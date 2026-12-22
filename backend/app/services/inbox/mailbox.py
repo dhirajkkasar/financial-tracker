@@ -76,6 +76,8 @@ def parse_header(key: str, raw: bytes, sent_from_here: bool = False) -> MessageH
     msg = email.message_from_bytes(raw, policy=email.policy.compat32)
     try:
         received = parsedate_to_datetime(msg["Date"])
+        if received.tzinfo is not None:     # this computer's local time, like the schedule's runs
+            received = received.astimezone().replace(tzinfo=None)
     except (TypeError, ValueError):
         received = None
     try:

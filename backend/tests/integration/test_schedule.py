@@ -20,7 +20,7 @@ def ran():
     return []
 
 
-def make(db, clock, ran, fail=()):
+def make(db, clock, ran, fail=(), notifier=None):
     def job(name):
         def run():
             ran.append((name, clock()))
@@ -28,7 +28,7 @@ def make(db, clock, ran, fail=()):
                 raise RuntimeError("no network")
             return f"{name} done"
         return run
-    return Scheduler(lambda: UnitOfWork(db), {"prices": job("prices"), "statements": job("statements")}, clock)
+    return Scheduler(lambda: UnitOfWork(db), {"prices": job("prices"), "statements": job("statements")}, clock, notifier)
 
 
 def test_two_starts_on_one_day_run_each_job_once(db, ran):
@@ -120,4 +120,17 @@ def test_a_dry_run_is_not_a_check(api, box, db, notes):
 def test_waiting_file_is_a_notification(api, box, notes):
     box.deliver(mail("asha@home.example", ("fd.pdf", hdfc(maturity="2,99,746.00"))))
     check(api)
-    assert len(notes.sent) == 1 and "1 file is waiting" in notes.sent[0][1]
+    assert len(notes.sent) == 1 and "1 file is waiting for you" in notes.sent[0][1]
+
+
+def test_missing_statements_are_listed_from_what_arrived(api, box):
+    box.deliver(mail("asha@home.example", ("fd.pdf", hdfc())))
+    check(api)
+    assert api.get("/inbox/missing").json() == []          # FD advices are not monthly
+
+
+def test_a_failed_scheduled_run_is_a_notification(db, ran):
+    n = FakeNotifier()
+    clock = Clock(datetime(2026, 12, 20, 9))
+    make(db, clock, ran, fail={"statements"}, notifier=n).tick()
+    assert n.sent == [("Portfolio tracker", "The statement check failed: no network")]

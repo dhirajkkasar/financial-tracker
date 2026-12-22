@@ -13,9 +13,9 @@ import { usePrivateMode } from '@/context/PrivateModeContext'
 import { useDarkMode } from '@/context/DarkModeContext'
 import { formatINRCompact } from '@/lib/formatters'
 
-function formatDate(dateStr: string) {
-  const d = new Date(dateStr)
-  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
+function formatDate(value: string | number) {
+  const d = new Date(value)
+  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -62,7 +62,8 @@ export function NetWorthChart({ data, loading }: NetWorthChartProps) {
   }
 
   const chartData = data.map((s) => ({
-    date: s.date,
+    // a time axis, so months without a snapshot take their real width
+    date: new Date(s.date).getTime(),
     value: s.total_value_inr,
   }))
 
@@ -83,11 +84,13 @@ export function NetWorthChart({ data, loading }: NetWorthChartProps) {
         <CartesianGrid strokeDasharray="3 3" stroke={isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)'} vertical={false} />
         <XAxis
           dataKey="date"
+          type="number"
+          scale="time"
+          domain={['dataMin', 'dataMax']}
           tickFormatter={formatDate}
           tick={{ fill: tickColor, fontSize: 10 }}
           tickLine={false}
           axisLine={false}
-          interval="preserveStartEnd"
         />
         <YAxis
           tickFormatter={(v) => isPrivate ? '*****' : formatINRCompact(v)}

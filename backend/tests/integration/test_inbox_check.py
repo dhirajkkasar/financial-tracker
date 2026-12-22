@@ -256,3 +256,18 @@ def test_nothing_is_saved_when_the_backup_fails(api, box, db, backup):
     before = everything(db)
     assert api.post("/inbox/check").status_code == 500
     assert everything(db) == before
+
+
+@pytest.mark.parametrize("sent_from", ["Asha.Tester@gmail.com", "ashatester+fd@gmail.com", "ashatester@googlemail.com"])
+def test_gmail_address_written_another_way_is_the_same_member(api, box, members, sent_from):
+    """Gmail ignores dots and anything after a plus, and googlemail.com is gmail.com."""
+    assert api.put("/inbox/settings", json={"member_addresses": {members[0]: ["ashatester@gmail.com"]}}).status_code == 200
+    box.deliver(mail(sent_from, ("fd.pdf", hdfc(pan="")), signed_by=sent_from.split("@")[1]))
+    [f] = check(api)["files"]
+    assert (f["status"], f["member_id"]) == ("saved", members[0])
+
+
+def test_other_addresses_are_not_merged(api, box, members):
+    assert api.put("/inbox/settings", json={"member_addresses": {members[0]: ["asha.tester@home.example"]}}).status_code == 200
+    box.deliver(mail("ashatester@home.example", ("fd.pdf", hdfc())))
+    assert check(api)["files"] == []

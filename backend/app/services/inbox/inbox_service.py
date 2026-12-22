@@ -13,7 +13,7 @@ from app.schemas.inbox import (
 )
 from app.services.inbox.identify import IMPORTABLE, CannotRead, Person, file_kind, find_member, open_file
 from app.services.inbox.mailbox import ADDRESS, APP_PASSWORD, IMailbox, MailboxError, MessageHeader
-from app.services.inbox.message import Attachment, attachments, distrust_reason, recipients
+from app.services.inbox.message import Attachment, attachments, distrust_reason, recipients, mailbox
 from app.services.inbox.secret_store import ISecretStore
 
 CAMS_PASSWORD = "cams_password"
@@ -110,7 +110,7 @@ class InboxService:
             members = [(m.id, m.pan, m.name) for m in uow.members.list_all()]
             addresses = uow.member_addresses.by_member()
         births = {i: self._secrets.get(birth_date_key(i)) for i, _, _ in members}
-        return [Person(i, pan, name, date.fromisoformat(births[i]) if births[i] else None, tuple(addresses.get(i, ())))
+        return [Person(i, pan, name, date.fromisoformat(births[i]) if births[i] else None, tuple(mailbox(a) for a in addresses.get(i, ())))
                 for i, pan, name in members]
 
     def open_waiting(self, settled: Collection[tuple[str, str]] = (), done: Collection[str] = ()) -> list[OpenedMessage]:
@@ -133,8 +133,8 @@ class InboxService:
             if reasons[h.key] is not None:
                 found.append(OpenedMessage(h, reasons[h.key], []))
                 continue
-            by_household = h.sent_from_here or h.sender.lower() in own
-            addresses, subject = [h.sender.lower(), *recipients(raw[h.key])], h.subject if by_household else ""
+            by_household = h.sent_from_here or mailbox(h.sender) in own
+            addresses, subject = [mailbox(h.sender), *recipients(raw[h.key])], h.subject if by_household else ""
             attached = {hashlib.sha256(a.content).hexdigest(): a for a in attachments(raw[h.key])}
             files = []
             for digest, a in attached.items():

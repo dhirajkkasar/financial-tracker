@@ -44,12 +44,15 @@ export default function MemberSelector() {
     <div ref={ref} className="relative">
       <button
         onClick={() => setOpen(!open)}
-        className="px-3 py-1.5 text-sm rounded-md border border-border bg-bg-page text-primary hover:bg-border transition-colors"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        title="Whose holdings to show"
+        className="whitespace-nowrap px-3 py-1.5 text-sm rounded-md border border-border bg-card text-primary hover:bg-border transition-colors"
       >
         {label} ▾
       </button>
       {open && (
-        <div className="absolute left-0 mt-1 w-56 rounded-md border border-border bg-bg-page shadow-lg z-50">
+        <div className="absolute right-0 mt-1 w-56 rounded-md border border-border bg-card shadow-lg z-50">
           {members.map((m) => (
             <label
               key={m.id}

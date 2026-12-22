@@ -5,7 +5,6 @@ import { useOverview } from '@/hooks/useOverview'
 import { HoldingsTable } from '@/components/domain/HoldingsTable'
 import { AssetSummaryCards } from '@/components/ui/AssetSummaryCards'
 import { ErrorBanner } from '@/components/ui/ErrorBanner'
-import MemberSelector from '@/components/ui/MemberSelector'
 
 export default function StocksPage() {
   const [activeOnly, setActiveOnly] = useState(true)
@@ -14,7 +13,6 @@ export default function StocksPage() {
   const pageError = error ?? summaryError
   return (
     <div className="space-y-6">
-      <MemberSelector />
       {pageError && <ErrorBanner message={pageError} />}
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-semibold text-primary">Indian Stocks</h1>

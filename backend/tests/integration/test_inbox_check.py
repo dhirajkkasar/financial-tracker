@@ -115,7 +115,7 @@ def test_file_with_nothing_new_is_finished_without_a_batch(api, box, db, backup)
     ("rows.csv", nps(5, [("07-May-2026", 10)], 10), "do not add up"),
     ("history.csv", nps(100, [("07-May-2026", 10)], 110), "10.0000 units, the statement 110.0000"),
     ("whose.pdf", hdfc(pan="ZZZZZ9999Z"), "PAN that is not in the tracker"),
-    ("unsupported.pdf", pdf("Paasa", "Account summary"), "not supported yet"),
+    ("unsupported.pdf", pdf("Consolidated Transaction Statement (CoTS)", "PAN ABCDE1234F"), "not supported yet"),
     ("unknown.pdf", pdf("Electricity bill"), "recognise"),
 ])
 def test_each_doubt_alone_leaves_the_file_waiting_and_saves_nothing(api, box, db, backup, name, content, hint):

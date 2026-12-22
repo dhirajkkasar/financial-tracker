@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import email
+import re
 import email.policy
 from dataclasses import dataclass
 from email.utils import getaddresses
@@ -13,6 +14,8 @@ from app.services.inbox.mailbox import MessageHeader
 PROVIDER_DOMAINS = ("cdslstatement.com", "proteantech.in", "camsonline.com", "interactivebrokers.com", "paasa.co", "mfcentral.com")
 
 _FILE_TYPES = (".pdf", ".csv")
+# Paasa's "order executed" email: the trade is in the text, not in an attachment
+ORDER_EMAIL = re.compile(r"^(BUY|SELL) ([A-Z][A-Z.]{0,9})\s*\n.*summary of your recent (?:buy|sell) order for", re.M)
 _MAX_DEPTH = 3      # an email inside an email inside an email
 
 
@@ -75,4 +78,9 @@ def _files(msg, depth: int) -> list[Attachment]:
             found += _files(email.message_from_bytes(content, policy=email.policy.compat32), depth - 1)
         elif name.lower().endswith(_FILE_TYPES):
             found.append(Attachment(name, content))
+        elif not name and part.get_content_type() == "text/plain":
+            text = content.decode(part.get_content_charset() or "utf-8", errors="replace")
+            ticker = ORDER_EMAIL.search(text)
+            if ticker:          # the email itself is the statement: Paasa's "order executed"
+                found.append(Attachment(f"{ticker[2]} order executed.txt", text.encode()))
     return found

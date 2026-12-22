@@ -14,11 +14,12 @@ from app.importers.fidelity_lots_importer import (
     OPEN_TXN_PREFIX, FidelityClosedLotsImporter, FidelityOpenLotsImporter,
 )
 from app.importers.ibkr_csv_importer import IBKRTradesImporter
+from app.importers.paasa_importer import PaasaOrderImporter
 from app.middleware.error_handler import ValidationError
 from app.models.asset import AssetType
 from app.services.sbi_rates import IMonthlyRates
 
-_IMPORTERS = {c.source: c for c in (FidelityOpenLotsImporter, FidelityClosedLotsImporter, IBKRTradesImporter)}
+_IMPORTERS = {c.source: c for c in (FidelityOpenLotsImporter, FidelityClosedLotsImporter, IBKRTradesImporter, PaasaOrderImporter)}
 US_SOURCES = tuple(_IMPORTERS)
 _FIDELITY_ID = re.compile(r"fidelity_(open|closed|sold)_")
 _NOT_TICKERS = {"FW", "FWD", "RE", "CSV", "PDF", "RSU", "ESPP", "US", "USA", "USD", "INR", "NRI", "FY", "ID", "MY", "THE", "FOR", "LOT", "LOTS",
@@ -41,7 +42,7 @@ def complete_inputs(source: str, content: bytes, user_inputs: Optional[str], rat
         given = json.loads(user_inputs) if user_inputs else {}
     except ValueError:
         return UsInputs(user_inputs)                    # the importer says what is wrong with it
-    fidelity = source != "ibkr"
+    fidelity = source not in ("ibkr", "paasa_order")
     typed = given.get("exchange_rates", {}) if fidelity and isinstance(given, dict) else given
     if not isinstance(typed, dict):
         return UsInputs(user_inputs)

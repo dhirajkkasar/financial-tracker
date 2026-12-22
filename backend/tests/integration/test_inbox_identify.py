@@ -64,7 +64,7 @@ def only_file(api):
     (NPS, NPS_TEXT, "asha1204", "nps", "ready"),
     (CAMS, CAMS_TEXT, "Cams#1", "cas", "ready"),
     (CAMS, CAMS_TEXT, ASHA.lower(), "cas", "ready"),                 # MFU
-    ("support@paasa.co", ("Weekly snapshot", "Investor", "Name Asha Tester", "Direct Investing"), "asha1985", "paasa", "waiting"),
+    ("support@paasa.co", ("Weekly snapshot", "Investor", "Name Asha Tester", "Direct Investing"), "asha1985", "paasa", "ready"),
     ("asha@home.example", ("Consolidated Transaction Statement (CoTS)", "First: ASHA TESTER", "PAN ABCDE1234F"), ASHA.lower(), "mfu", "waiting"),
 ])
 def test_each_providers_password_opens_its_statement(api, box, members, sender, lines, password, kind, status):
@@ -150,7 +150,7 @@ def test_each_importable_file_is_recognised(api, box, members, name, body, kind)
 
 
 @pytest.mark.parametrize("lines, kind", [
-    (("Paasa", "Account summary"), "paasa"),
+    (("Consolidated Transaction Statement (CoTS)", "PAN ABCDE1234F"), "mfu"),
 ])
 def test_formats_without_a_parser_wait(api, box, lines, kind):
     box.deliver(mail("asha@home.example", ("a.pdf", pdf(*lines))))

@@ -103,5 +103,5 @@ export const STATEMENT_LABELS: Record<string, string> = {
   cas: 'CAMS statement', cdsl: 'CDSL eCAS', mfcentral: 'MF Central CAS', mfu: 'MFU statement',
   nps: 'NPS statement', epf: 'EPF passbook', ppf: 'PPF statement', zerodha: 'Zerodha tradebook',
   ibkr: 'IBKR trades', fidelity_open: 'Fidelity open lots', fidelity_closed: 'Fidelity closed lots',
-  hdfc_fd: 'HDFC FD advice', icici_fd: 'ICICI FD advice', sbi_fd: 'SBI FD advice', paasa: 'Paasa statement',
+  hdfc_fd: 'HDFC FD advice', icici_fd: 'ICICI FD advice', sbi_fd: 'SBI FD advice', paasa: 'Paasa weekly snapshot', paasa_order: 'Paasa order',
 }

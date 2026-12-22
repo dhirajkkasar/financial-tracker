@@ -84,6 +84,22 @@ def demat_differences(printed: list[DematHolding], held: list[Held]) -> list[str
     return [f"{f}, on {day:%d %b %Y}. Import the tradebook if trades are missing." for f in found]
 
 
+def account_differences(printed: list[DematHolding], held: list[Held]) -> list[str]:
+    """Paasa's weekly holdings next to the Paasa trades in the tracker: a difference means an order email is missing."""
+    day = printed[0].day
+    found = []
+    tracker = {h.isin: units_on(h.transactions, day) for h in held}
+    for p in printed:
+        units = tracker.pop(p.isin, 0.0)
+        if abs(units - p.units) > _TOLERANCE:
+            have = f"{units:g} from Paasa orders" if units > _TOLERANCE else "none from Paasa orders"
+            found.append(f"{p.isin}: {p.units:g} in the Paasa account, {have} in the tracker")
+    for ticker, units in tracker.items():
+        if units > _TOLERANCE:
+            found.append(f"{ticker}: none in the Paasa account, {units:g} from Paasa orders in the tracker")
+    return [f"{f}, on {day:%d %b %Y}. Forward the missing order emails." for f in found]
+
+
 def oversold(held: list[Held]) -> list[str]:
     found = []
     for h in held:

@@ -243,7 +243,7 @@ class _Saver:
 
 
 def _run(workspace: IWorkspace, kind: str, member_id: int, f: OpenedFile):
-    fmt = "pdf" if f.filename.lower().endswith(".pdf") else "csv"
+    fmt = f.filename.lower().rsplit(".", 1)[-1] if f.filename.lower().endswith((".pdf", ".txt")) else "csv"
     preview = workspace.orchestrator.preview(kind, fmt, f.content, member_id=member_id, filename=f.filename,
                                              subject=f.header.subject)
     result = workspace.orchestrator.pending(preview.preview_id)

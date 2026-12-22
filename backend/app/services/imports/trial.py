@@ -10,8 +10,9 @@ from app.models.asset import AssetType
 from app.repositories.workspace import IWorkspace
 from app.services.imports.cas_reconciler import MAX_DAYS_APART, SECONDARY
 from app.services.imports.nps_reconciler import scheme_key
+from app.importers.paasa_importer import PAASA_ID_PREFIX
 from app.services.inbox.checks import (
-    Balance, Held, balance_problems, demat_differences, oversold, units_near, units_on,
+    Balance, Held, account_differences, balance_problems, demat_differences, oversold, units_near, units_on,
 )
 
 
@@ -32,6 +33,8 @@ def assess(copy: IWorkspace, result: ImportResult, done, member_id: Optional[int
             if differ and result.source in SECONDARY:
                 differ.append(_statement_needed(result, uow, member_id))
             notes = _demat_notes(result, uow, member_id)
+            if result.account:          # a missing order email: wait, and try again once other files are saved
+                differ, notes = notes, []
         changes = uow.import_batches.get(done.batch_id).changes
         missing = _missing_purchases(result, uow, member_id)
     return Assessment(result.warnings + differ + missing, result.notes + notes,
@@ -85,6 +88,10 @@ def _statement_needed(result: ImportResult, uow, member_id: int) -> str:
 
 
 def _demat_notes(result: ImportResult, uow, member_id: int) -> list[str]:
+    if result.account:
+        assets = uow.assets.list(asset_type=AssetType.STOCK_US, active=None, member_ids=[member_id])
+        return account_differences(result.account, [Held(a.name, a.identifier, [t for t in uow.transactions.list_by_asset(a.id)
+                                                                                if t.txn_id.startswith(PAASA_ID_PREFIX)]) for a in assets])
     if not result.demat:
         return []
     assets = [a for kind in (AssetType.STOCK_IN, AssetType.GOLD, AssetType.SGB)

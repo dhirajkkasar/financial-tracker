@@ -317,7 +317,8 @@ class TestEPFImport:
                                date=_date(2025, 3, 31), amount_inr=amount * 100, notes=notes))
         db.commit()
         assert EPFAutoContribService(db).backfill_missing_contributions(today=_date(2025, 5, 15))["months_inserted"] == 1
-        db.commit()
+        db.rollback()           # what the service did not commit is gone, as when the server closes its session
+        assert db.query(Transaction).filter(Transaction.asset_id == asset.id).count() == 6
         with patch("app.importers.epf_pdf_importer.EPFPDFImporter") as MockEPF:
             MockEPF.return_value.parse.return_value = copy.deepcopy(PARSED_EPF)
             preview = client.post("/import/preview-file?source=epf&format=pdf", files={"file": ("epf.pdf", b"fake", "application/pdf")}).json()

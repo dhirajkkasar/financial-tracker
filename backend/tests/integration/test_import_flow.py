@@ -303,6 +303,33 @@ class TestEPFImport:
                                                                      Transaction.date == _date(2025, 4, 30))]
         assert april == [-2400000]
 
+    @pytest.mark.parametrize("estimate", [(-24000, -22000, -1250), (-23000, -21000, -1250)])
+    def test_auto_fill_then_passbook_leaves_one_row_per_month_and_share(self, client, db, estimate):
+        """Auto-fill repeats March; the April passbook then brings the same amounts, or others."""
+        import copy
+        from collections import Counter
+        from datetime import date as _date
+        from app.models.transaction import Transaction, TransactionType
+        from app.services.epf_auto_contrib_service import EPFAutoContribService
+        asset = self._make_epf_asset(db)
+        for notes, amount in zip(("Employee Share", "Employer Share", "Pension Contribution (EPS)"), estimate):
+            db.add(Transaction(asset_id=asset.id, txn_id=f"epf_march_{notes}", type=TransactionType.CONTRIBUTION,
+                               date=_date(2025, 3, 31), amount_inr=amount * 100, notes=notes))
+        db.commit()
+        assert EPFAutoContribService(db).backfill_missing_contributions(today=_date(2025, 5, 15))["months_inserted"] == 1
+        db.commit()
+        with patch("app.importers.epf_pdf_importer.EPFPDFImporter") as MockEPF:
+            MockEPF.return_value.parse.return_value = copy.deepcopy(PARSED_EPF)
+            preview = client.post("/import/preview-file?source=epf&format=pdf", files={"file": ("epf.pdf", b"fake", "application/pdf")}).json()
+        client.post(f"/import/commit-file/{preview['preview_id']}?accept_risks=true")
+        db.expire_all()
+        rows = db.query(Transaction).filter(Transaction.asset_id == asset.id, Transaction.type == TransactionType.CONTRIBUTION)
+        per_month = Counter((t.date.year, t.date.month, t.notes) for t in rows)
+        assert max(per_month.values()) == 1
+        assert {t.notes: t.amount_inr for t in rows if (t.date.year, t.date.month) == (2025, 4)}["Employee Share"] == -2400000
+        # and a later start fills nothing again
+        assert EPFAutoContribService(db).backfill_missing_contributions(today=_date(2025, 5, 15))["months_inserted"] == 0
+
     def test_epf_import_returns_200(self, client, db):
         self._make_epf_asset(db)
         resp = self._post_epf(client)

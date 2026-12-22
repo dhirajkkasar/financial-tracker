@@ -74,6 +74,13 @@ def test_each_providers_password_opens_its_statement(api, box, members, sender, 
     assert f["reason"] == (None if status == "ready" else "format not supported yet")
 
 
+@pytest.mark.parametrize("signed_by, trusted", [("mfcentral.com", True), ("sendmail.example", False)])
+def test_mf_central_is_trusted_when_it_signed_the_email(api, box, signed_by, trusted):
+    box.deliver(mail("donotreply@mfcentral.com", ("s.pdf", pdf("x")), signed_by=signed_by))
+    [m] = identify(api)
+    assert (m["reason"] is None) == trusted
+
+
 def test_unknown_and_unsigned_senders_are_ignored_without_opening_them(api, box):
     box.deliver(mail("news@jobs.example", ("s.pdf", pdf("x"))))
     box.deliver(mail(CDSL, ("s.pdf", pdf("x")), signed_by=""))

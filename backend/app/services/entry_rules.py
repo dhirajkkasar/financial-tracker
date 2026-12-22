@@ -18,7 +18,7 @@ _STATEMENT = {
     AssetType.STOCK_IN: "the Zerodha tradebook",
     AssetType.STOCK_US: "the Fidelity or IBKR file",
     AssetType.RSU: "the Fidelity lots files",
-    AssetType.MF: "the CDSL or CAMS statement",
+    AssetType.MF: "the CDSL, MF Central or CAMS statement",
     AssetType.NPS: "the NPS statement",
     AssetType.EPF: "the EPF passbook",
     AssetType.PPF: "the PPF statement",

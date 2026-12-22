@@ -97,6 +97,9 @@ class CDSLImporter(CASImporter):
     source = "cdsl"
     asset_type = "MF"
     format = "pdf"
+    LABEL = "CDSL statement"
+    ID_PREFIX = CDSL_ID_PREFIX
+    ACCEPTED = _PURCHASE        # rows of a kind seen in a real statement
 
     def parse(self, file_bytes: bytes, filename: str = "") -> ImportResult:
         result = ImportResult(source=self.source)
@@ -161,20 +164,25 @@ class CDSLImporter(CASImporter):
             scheme.isin, scheme.name = section.isin, name
             self._read_rows(section, scheme, seen, result)
 
+    @staticmethod
+    def _date(text: str) -> date:
+        return _day(text)
+
     def _read_rows(self, section: _Section, scheme: _Scheme, seen: Counter, result: ImportResult) -> None:
         units_after = section.opening
         for day, words, amount, _nav, price, units, _stamp, income, capital in section.rows:
+            day = self._date(day)
             paid, moved = _number(amount), _number(units)
-            if moved > 0 and _REDUCES.search(words):
+            if moved > 0 and _REDUCES.search(words) and not self._is_reinvestment(words):
                 paid, moved = -abs(paid), -moved
             units_after += moved
-            if not _PURCHASE.match(words) or moved <= 0 or paid <= 0 or _number(income) or _number(capital):
-                result.warnings.append(f"{scheme.name}: \"{words}\" on {_day(day):%d %b %Y} is a kind of row not seen in a "
-                                       "CDSL statement before. Check it before saving.")
+            if not self.ACCEPTED.match(words) or moved <= 0 or paid <= 0 or _number(income) or _number(capital):
+                result.warnings.append(f"{scheme.name}: \"{words}\" on {day:%d %b %Y} is a kind of row not seen in a "
+                                       f"{self.LABEL} before. Check it before saving.")
             kind = self._map_transaction_type(words, moved, paid)
-            for txn in self._build(scheme, _day(day), kind, words, paid, moved, _number(price) or None):
+            for txn in self._build(scheme, day, kind, words, paid, moved, _number(price) or None):
                 txn.source = self.source
-                txn.txn_id = self._txn_id(scheme.folio, txn, seen).replace(CAS_ID_PREFIX, CDSL_ID_PREFIX, 1)
+                txn.txn_id = self._txn_id(scheme.folio, txn, seen).replace(CAS_ID_PREFIX, self.ID_PREFIX, 1)
                 result.transactions.append(txn)
         if section.closing is None or abs(units_after - section.closing) > _UNIT_TOLERANCE:
             result.warnings.append(f"{scheme.name}: the rows do not add up to the closing units, so some may be missing.")

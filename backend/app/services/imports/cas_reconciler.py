@@ -14,6 +14,7 @@ from typing import Optional
 from app.importers.base import ImportResult, ParsedTransaction
 from app.importers.cas_importer import CAS_ID_PREFIX, face_value_ratio
 from app.importers.cdsl_importer import CDSL_ID_PREFIX
+from app.importers.mfcentral_importer import MFC_ID_PREFIX
 from app.middleware.error_handler import ValidationError
 from app.models.asset import AssetType
 
@@ -59,6 +60,10 @@ def unit_factor(on: date, events: set[tuple[date, float]]) -> float:
     return factor
 
 
+# Statements whose dates can be some days off: CAMS corrects their rows, they never correct a row.
+SECONDARY = {"cdsl": CDSL_ID_PREFIX, "mfcentral": MFC_ID_PREFIX}
+
+
 def match_stored_rows(result: ImportResult, uow, member_id: Optional[int]) -> None:
     """Leave out rows that are stored already, though under another ID.
 
@@ -77,13 +82,14 @@ def match_stored_rows(result: ImportResult, uow, member_id: Optional[int]) -> No
     for t in result.transactions:
         events.setdefault(t.isin, set()).update(split_events([t]))
 
-    if result.source == "cdsl":
-        matched = _match_nearby(result, [e for e in stored if not e[1].txn_id.startswith(CDSL_ID_PREFIX)], events)
+    if result.source in SECONDARY:
+        own = SECONDARY[result.source]
+        matched = _match_nearby(result, [e for e in stored if not e[1].txn_id.startswith(own)], events)
         result.duplicate_count += len(matched)
         return
     old = [e for e in stored if e[1].txn_id.startswith("cas_") and not e[1].txn_id.startswith(CAS_ID_PREFIX)]
     result.superseded += _match_same_day(result, old, events)
-    result.superseded += _match_nearby(result, [e for e in stored if e[1].txn_id.startswith(CDSL_ID_PREFIX)], events)
+    result.superseded += _match_nearby(result, [e for e in stored if e[1].txn_id.startswith(tuple(SECONDARY.values()))], events)
     result.duplicate_count += len(result.superseded)
 
 
@@ -145,9 +151,12 @@ def _same_row(parsed: ParsedTransaction, stored, factor: float) -> bool:
         return False
     if parsed.txn_type == "SPLIT":
         return (stored.notes or "")[:9].upper() == (parsed.notes or "")[:9].upper()   # "Switch In" / "Switch Ou"
+    paise = round(parsed.stated_amount_inr * 100)
+    # Old rows truncated paise. Some statements count the stamp duty (0.005%) in the amount, others not.
+    near = abs(abs(stored.amount_inr) - paise) <= 1 + int(paise * 0.00005 + 0.999)
     if parsed.txn_type == "DIVIDEND" and parsed.units is None and parsed.stated_units:
-        return stored.type.value == "DIVIDEND" and abs(stored.amount_inr) == round(parsed.stated_amount_inr * 100)
-    if abs(abs(stored.amount_inr) - round(parsed.stated_amount_inr * 100)) > 1:   # old rows truncated paise
+        return stored.type.value == "DIVIDEND" and near
+    if not near:
         return False
     units = stored.units or 0.0
     return any(abs(units - parsed.stated_units * f) < 0.0015 * f for f in {1.0, factor})

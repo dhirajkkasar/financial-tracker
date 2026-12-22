@@ -63,7 +63,9 @@ def only_file(api):
     (CDSL, CDSL_TEXT, ASHA, "cdsl", "ready"),
     (NPS, NPS_TEXT, "asha1204", "nps", "ready"),
     (CAMS, CAMS_TEXT, "Cams#1", "cas", "ready"),
+    (CAMS, CAMS_TEXT, ASHA.lower(), "cas", "ready"),                 # MFU
     ("support@paasa.co", ("Weekly snapshot", "Investor", "Name Asha Tester", "Direct Investing"), "asha1985", "paasa", "waiting"),
+    ("asha@home.example", ("Consolidated Transaction Statement (CoTS)", "First: ASHA TESTER", "PAN ABCDE1234F"), ASHA.lower(), "mfu", "waiting"),
 ])
 def test_each_providers_password_opens_its_statement(api, box, members, sender, lines, password, kind, status):
     box.deliver(mail(sender, ("s.pdf", pdf(*filled(lines), password=password))))

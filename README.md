@@ -21,6 +21,34 @@ Statements arrive by email and are imported by themselves: the tracker reads a G
 - **Imports that never double** — statements can overlap, arrive in any order or twice; US trades are converted at SBI's published rate
 - **Personal info** — store bank accounts, MF folios, identity docs, insurance details
 
+## Supported Providers
+
+What can be imported from a statement today. Anything not listed is entered by hand (see [Add Assets Manually](#add-assets-manually)).
+
+| Asset | Supported | Statement | By email |
+|---|---|---|---|
+| Mutual funds | CAMS and KFintech (consolidated CAS) | CAS PDF, detailed | Yes, from CAMS |
+| | CDSL (demat holders) | Monthly eCAS PDF; demat holdings are compared, not imported | Yes, from CDSL |
+| | MF Central (members without a demat account) | Monthly and half-yearly CAS PDF | Yes, from MF Central |
+| | MFU | CoTS PDF is recognised but **not imported**; MF Central covers the same funds | |
+| Indian stocks | Zerodha only | Tradebook CSV, one per financial year | Forward it yourself |
+| US stocks and RSUs | Fidelity | Open lots and closed lots CSVs, per ticker, in USD | Forward it yourself |
+| | Interactive Brokers | Activity Flex Query, Trades section, CSV (USD stock trades only) | Yes, scheduled Flex email |
+| | Paasa | "Order executed" emails (one trade each); the weekly snapshot PDF is compared, not imported | Yes, from Paasa |
+| Fixed deposits | HDFC Bank, ICICI Bank, SBI only | Deposit advice PDF (cumulative FDs) | Forward it yourself |
+| NPS | Protean CRA (NSDL), Tier 1 and Tier 2 | Transaction statement, PDF or CSV | Yes, from Protean |
+| EPF | EPFO | Member passbook PDF | Forward it yourself |
+| PPF | SBI only | Account statement CSV | Forward it yourself |
+
+**Not supported from a statement:** FDs of other banks, RDs, physical and digital gold, SGBs, real estate, and stock brokers other
+than Zerodha (Groww, Upstox, ICICI Direct and so on). Enter them with `fintrack add`. Gold ETFs bought through Zerodha, or gold
+funds in a CAS, are imported like any other stock or fund.
+
+**Not imported from any provider:** dividends and withholding tax on US shares, options, the Paasa cash balance.
+
+**Prices** come from mfapi.in (mutual funds), npsnav.in (NPS) and Yahoo Finance (stocks, gold, US shares, USD/INR); USD/INR for
+US trades is SBI's published TT buying rate.
+
 ## Tech Stack
 
 | Layer | Tech |

@@ -15,7 +15,6 @@ import { formatXIRR, formatPct, formatAbsolutePct } from '@/lib/formatters'
 import { usePrivateMoney } from '@/hooks/usePrivateMoney'
 import { ASSET_TYPE_LABELS } from '@/constants'
 import Link from 'next/link'
-import MemberSelector from '@/components/ui/MemberSelector'
 import { ErrorBanner } from '@/components/ui/ErrorBanner'
 
 const card = 'rounded-xl border border-border bg-card p-5'
@@ -94,7 +93,6 @@ export default function OverviewPage() {
 
   return (
     <div className="space-y-8">
-      <MemberSelector />
       {pageError && <ErrorBanner message={pageError} />}
       <h1 className="text-2xl text-primary">Overview</h1>
 

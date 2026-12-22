@@ -265,6 +265,9 @@ Reads a Gmail account that holds only statements, over IMAP with an app password
   `.env`, logs, error messages or API responses. `keyring` is a macOS-only dependency
 - **Trust is Gmail's own DKIM result**, the first `Authentication-Results` header only (`dkim_domains()`), never `From`.
   Mail the account sends to itself is unsigned; it is trusted because Gmail has it under Sent (`sent_from_here`)
+- **Providers** whose DKIM signature is trusted: `PROVIDER_DOMAINS` in `message.py`. Household addresses (`member_addresses`) are
+  compared after `mailbox()` normalises Gmail spellings (dots, `+tag`, googlemail.com)
+- **Files** are PDF and CSV attachments, also inside attached `.eml`s, plus Paasa's order emails, whose text becomes a `.txt` file (`ORDER_EMAIL`)
 - `identify.py` decides kind (from content, never file name) and member: PAN or the password that opened it, then the
   printed holder name, then a name in the subject (household emails only), then the email address. Unclear means wait. Nominees are members too, so a bare name proves nothing
 - A kind outside `IMPORTABLE` waits with "format not supported yet"; add it there when its importer exists
@@ -273,16 +276,27 @@ Reads a Gmail account that holds only statements, over IMAP with an app password
   it wait. Only a clean file is then imported for real, after one backup (`inbox-backups/`, last six kept)
 - Put information in `ImportResult.notices` and doubts in `.warnings`: **a warning stops automatic saving**
 - `inbox_files` has one row per file. Waiting ones are tried again at each check; an email is finished once none of its files wait
-- **Schedule** (`services/scheduler.py`, `job_runs`): an hourly tick runs prices + snapshot when the last success is a day old, and the
-  statement check from the 20th when there was none since. Only with `INBOX_SYNC_ENABLED=1`. A real Check now counts as the month's check;
-  any check that saves takes a snapshot. `fintrack snapshot` is no longer the only source of the Net Worth chart
-- **Monthly email** (`summary.py`): only the scheduled check sends it (`check_and_report`), never Check now. To the default member's
-  first address, over SMTP with the app password. Names FDs by bank and files by kind; `_safe()` masks PANs and long numbers in reasons
-- **Imports page** (`/imports`): schedule status, waiting files (Approve/Dismiss), monthly statements not received for 35 days
-  (`expected.py`, `GET /api/inbox/missing`), notes on saved files, recent imports with Undo. Mac notification (`notifier.py`) only for
-  waiting, missing or a failed scheduled run. Inbox and schedule times are local; import batch times are UTC and sent with `Z`
-- **EPF passbook beats auto-fill:** `epf_reconciler.py` lets a passbook row take the place of a stored contribution of the same month and share
-- Tests override `get_secret_store`, `get_mailbox` and `get_backup` (`tests/inbox_fakes.py`, `tests/integration/test_inbox_check.py`)
+- A file that waits because of another one (`trial.balances_differ`: a balance, a shrinking Fidelity lot, a Paasa snapshot) is tried
+  again in the same check once another file was saved, so the order emails arrive in does not matter
+- **Missing statements** (`expected.py`, `GET /api/inbox/missing`): a monthly source (`MONTHLY`) a member has had before, with nothing for 35 days
+- Inbox and schedule times are local; import batch times are UTC and sent with `Z`
+- Tests override `get_secret_store`, `get_mailbox`, `get_backup` and `get_notifier` (`tests/inbox_fakes.py`, `tests/integration/test_inbox_check.py`)
+
+### Schedule, Summary Email and Notifications
+Only with `INBOX_SYNC_ENABLED=1`, which `backend/scripts/login_agent.sh` (a launchd agent, started at login) sets together with
+`EPF_AUTOFILL_ON_STARTUP=1`. Tests and a development server never run them.
+- **Hourly tick** (`_hourly_schedule()` in `main.py` → `build_scheduler()` in `dependencies.py` → `services/scheduler.py`). What is due
+  comes from `job_runs`, so a Mac asleep only delays work: `prices` (refresh + snapshot) when the last success is a day old,
+  `statements` from the 20th when there was none since the last 20th. A failure is recorded and tried at the next tick
+- **Check now** (`POST /api/inbox/check`, not a dry run) runs through the scheduler, so it counts as the month's check. Any check that
+  saves takes a snapshot (`after_save`)
+- **Monthly email** (`services/inbox/summary.py`): sent only by the scheduled check (`check_and_report`), never Check now, to the
+  default member's first address over SMTP with the app password. Names FDs by bank and files by kind; `_safe()` masks PANs and
+  long numbers. A send that fails does not fail the check
+- **Mac notification** (`services/notifier.py`, `osascript` with the text as arguments): only for a waiting file, a missing statement
+  or a failed scheduled run
+- **EPF auto-fill** repeats the last month's contributions; `epf_reconciler.py` lets a passbook row take the place of a stored
+  contribution of the same month and share, and the IDs match when the amounts do
 
 ### US Stock Lot Matching (Fidelity)
 Fidelity lot CSVs carry a per-row `acquisition_date`, enabling specific-lot tax accounting
@@ -511,7 +525,12 @@ services/
                          Runs post-processors; fires ImportCompletedEvent
                          Snapshot sources (fidelity_open): prunes stale lots after the write loop
     batch_service.py   → ImportBatchService: list past imports, undo one
+    trial.py           → assess(): imports on a copy and says what is doubtful (balances, demat, Paasa)
+    file_import_service.py → uploads by hand, tried on a copy first (entry rules)
+    us_trades.py       → SBI rates, Fidelity ticker, lots that may only shrink by what was sold
     cas_reconciler.py  → matches CAS rows stored under older IDs, so re-imports never double
+                         (also CDSL/MF Central ↔ CAMS, `SECONDARY`)
+    nps_reconciler.py, fd_reconciler.py, epf_reconciler.py → one holding across renames / typed FDs / auto-fill
     deduplicator.py    → InMemoryDeduplicator / DBDeduplicator (pure, injectable)
     preview_store.py   → TTL store for pending previews
     post_processors/
@@ -529,16 +548,30 @@ services/
                         by dependencies.py, which does the actual registration
       epf.py, nps.py, sgb.py, rsu.py, real_estate.py, accrued_interest.py
                       → leaves only for types whose rules depart from FIFO
+  inbox/
+    mailbox.py        → IMailbox, GmailMailbox (IMAP, read-only); parse_header
+    secret_store.py   → ISecretStore, KeychainSecretStore
+    message.py        → trust (DKIM, household addresses), attachments, ORDER_EMAIL
+    identify.py       → unlock, kind, member; IMPORTABLE
+    inbox_service.py  → settings, open what is waiting
+    check_service.py  → StatementCheckService: try on a copy → save or wait; approve, dismiss, missing
+    checks.py         → pure rules: balances, demat and Paasa differences, oversold
+    expected.py       → monthly statements not received
+    summary.py        → MonthlySummary + GmailSender (SMTP) + check_and_report
+  scheduler.py              → due() / next_check() (pure) + Scheduler (runs, records in job_runs)
+  notifier.py               → INotifier: MacNotifier, NullNotifier
+  entry_rules.py            → what may be typed or uploaded by hand
+  sbi_rates.py              → SBI TT buying rate of the month before a US trade
   event_bus.py              → SyncEventBus + IEventBus protocol + ImportCompletedEvent
   price_feed.py             → BasePriceFetcher ABC + @register_fetcher; staleness on class
   tax_service.py            → uses IUnitOfWorkFactory + TaxStrategyRegistry; dispatches by (asset_type, asset_class)
   corp_actions_service.py   → fetches NSE corp actions (bonus, split, dividend) and applies transactions
   important_data_service.py → key-value store for bank accounts, MF folios, identity docs, insurance
-  epf_auto_contrib_service.py → backfills missing EPF monthly CONTRIBUTION rows on startup
+  epf_auto_contrib_service.py → backfills missing EPF monthly CONTRIBUTION rows on startup (EPF_AUTOFILL_ON_STARTUP=1)
   itr_service.py            → ITR returns: prepare/list/get, Form 16 parse+attach, input PUT
   itr_assembler.py          → ReturnDraft: buckets + set-off + carry-forward + foreign + tax
   itr_json_service.py       → build document via the AY builder → validate → persist output
-  snapshot_service.py
+  snapshot_service.py       → today's net worth per member (Net Worth chart); taken daily and after a saving check
   deposits_service.py
 
 repositories/
@@ -560,8 +593,9 @@ importers/
   helpers/
     exchange_rate_validation_helper.py → monthly USD/INR map validation (Fidelity + IBKR)
   *_importer.py       → Concrete importers; each decorated with @register_importer
-                        cas / epf_pdf / ppf_csv / nps_csv / zerodha / fidelity_lots / ibkr_csv
-                        Fidelity + IBKR override validate() to demand a rate for every month
+                        cas / cdsl / mfcentral / nps_csv / nps_pdf / fd_advice / epf_pdf / ppf_csv /
+                        zerodha / fidelity_lots / ibkr_csv / paasa (order email + weekly snapshot)
+                        Fidelity, IBKR and Paasa orders demand a rate for every month
                         present in the file — a missing month blocks preview
 
 engine/
@@ -628,6 +662,9 @@ config/
 - Services use `with self._uow_factory() as uow:` for all DB access
 - All writes in the block commit atomically on exit; any exception triggers full rollback
 - Repositories have **no `db.commit()` calls** — commit is solely the UoW's responsibility
+- **Older services take a `Session` directly** (`SnapshotService`, `EPFAutoContribService`, `PriceService`, `DepositsService`,
+  `CorpActionsService`): they must `commit()` themselves. Since repositories only flush, a missing commit loses the rows silently
+  when the session closes — it hid the last member's snapshot and every EPF auto-fill. Test such a service with a `rollback()` after it
 
 ### API Layer — No Direct DB Access
 - API routes (`api/*.py`) call services only — never import repos, `UnitOfWork`, or `Session`
@@ -646,11 +683,14 @@ components/domain/  → Domain-specific components (HoldingsTable, GoalCard, FDD
 hooks/              → All data fetching — never raw axios in components
 lib/api.ts          → Fully typed API client; all calls go through here
 lib/formatters.ts   → formatINR, formatPct, formatXIRR (handles null → '—'); never format inline in JSX
-constants/index.ts  → Asset type labels, colors, thresholds, NAV_TABS — no magic strings in components
+constants/index.ts  → Asset type labels, colors, thresholds, NAV_GROUPS (main tabs → pages), ASSET_TYPE_PAGE,
+                      STATEMENT_LABELS — no magic strings in components
 types/index.ts      → Shared API response types
 context/            → App-wide React contexts: MemberContext (selected members, localStorage),
                       PrivateModeContext (masks amounts), DarkModeContext
-app/                → App Router pages, one route per portfolio tab (no src/ dir)
+app/                → App Router pages (no src/ dir). Addresses never change; TabNav groups them:
+                      Equity (mutual-funds, stocks, us-stocks), Fixed (deposits, ppf, epf, nps), Tax (itr, tax),
+                      and imports, goals, gold, real-estate, personal-info. An asset page highlights its type's tab
 ```
 - No typecheck script — `npm run build` is the type gate (and `npm run lint`)
 ---

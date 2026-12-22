@@ -1,18 +1,24 @@
 # Financial Portfolio Tracker
 
-A personal, local-first investment portfolio tracker for Indian investors. Tracks equities, mutual funds, fixed deposits, PPF/EPF/NPS, US stocks, gold, real estate, and RSUs — with accurate XIRR/CAGR, FIFO tax lot tracking, goal funding, and automated price feeds.
+A personal, local-first investment portfolio tracker for an Indian household. Tracks equities, mutual funds, fixed deposits, PPF/EPF/NPS, US stocks, gold, real estate, and RSUs — with accurate XIRR/CAGR, FIFO tax lot tracking, goal funding and tax preparation.
+
+Statements arrive by email and are imported by themselves: the tracker reads a Gmail account that holds only statements, saves what checks out, and asks you about the rest. Prices and net worth update daily.
 
 ## Features
 
+- **Statements by email** — CDSL, CAMS, MF Central, NPS, FD advices (HDFC, ICICI, SBI), EPF, PPF, Zerodha, Fidelity, IBKR and Paasa, read from a statements mailbox. Every file is tried on a copy first; only one that raises no doubt is saved, after a backup. See [Statements by Email](#statements-by-email)
+- **Runs by itself** — prices and net worth daily, the statement check monthly, then a summary email; a Mac notification only when something needs you. See [Running by Itself](#running-by-itself)
+- **Imports page** — what is waiting and why, statements that have not come, differences from the statements, and undo for any import
+- **Household** — members identified by PAN; one selector in the top bar filters every page, the Net Worth chart included
 - **Portfolio overview** — invested, current value, current P&L, all-time P&L, XIRR across all asset types
 - **Asset types** — Indian stocks, US stocks, mutual funds, FD/RD, PPF, EPF, NPS, gold, SGBs, real estate, RSUs
-- **Live price feeds** — MF NAV (mfapi.in), NPS NAV (npsnav.in), stocks/gold (yfinance), refreshed on-demand
+- **Live price feeds** — MF NAV (mfapi.in), NPS NAV (npsnav.in), stocks/gold (yfinance), refreshed daily and on demand
 - **FIFO lot engine** — per-lot unrealized/realized gains, short-term vs long-term classification
 - **Tax module** — FY-aware gains with loss set-off, the ₹1.25L LTCG exemption, and your own income for slab and surcharge. Funds are taxed by what they hold (Indian shares, overseas, gold, debt)
 - **Tax harvesting** — how many units to sell to use the unused exemption, and which losses save tax this year
 - **ITR preparation** — offline ITR-1/ITR-2 JSON for the official Common Offline Utility, from Form 16 and your portfolio
 - **Goals** — allocate assets to financial goals, SIP calculator, progress tracking
-- **Idempotent imports** — CSV/PDF imports: Zerodha, PPF, EPF, NPS, CAS (CAMS/KFintech), Fidelity lots, IBKR trades
+- **Imports that never double** — statements can overlap, arrive in any order or twice; US trades are converted at SBI's published rate
 - **Personal info** — store bank accounts, MF folios, identity docs, insurance details
 
 ## Tech Stack
@@ -85,6 +91,7 @@ GOOGLE_CLIENT_SECRET=...
 GOOGLE_DRIVE_BACKUP_FOLDER=financial-tracker-backup
 INBOX_SYNC_ENABLED=0                           # 1: daily prices + snapshot, monthly statement check (see Running by Itself)
 EPF_AUTOFILL_ON_STARTUP=0                      # 1: add EPF contributions between passbooks
+ALLOW_MANUAL_ENTRY=0                           # 1: lift the typing and upload rules, for a repair only
 ```
 
 **Frontend** (`frontend/.env.local`):
@@ -94,43 +101,109 @@ NEXT_PUBLIC_API_URL=http://localhost:8000
 
 ---
 
-## Downloading Statements
+## Statements by Email
 
-### Mutual Funds (CAS PDF)
-1. Go to [CAMS Consolidated Account Statement](https://www.camsonline.com/Investors/Statements/Consolidated-Account-Statement)
-2. Select statement type: **Detailed**
-3. Set folio listing to: **With zero balance folios**
-4. Download the PDF — **remove the password from the PDF** before importing (the importer does not support password-protected files)
+The tracker reads a Gmail account that receives nothing but statements. It opens it read-only over IMAP with an app password:
+nothing in the mailbox is marked, moved or deleted, and links in emails are never opened.
 
-### Indian Stocks (Zerodha)
-1. Log in to Zerodha and download the **year-wise tradebook** CSV for each financial year
-2. Import files **sequentially from oldest to newest year** — order matters for correct FIFO lot computation
+### Setting it up
 
-### NPS
-1. Log in to [Protean CRA](https://cra.nps-proteantech.in/CRA/)
-2. Download **transaction statements** for both Tier 1 and Tier 2 accounts, for each year
-3. Import files **sequentially from oldest to newest year**
+1. Create a Gmail account for statements only, turn on 2-step verification and create an **app password**.
+2. Add every household member with `fintrack add-member`.
+3. Run `fintrack inbox setup`. It asks for the mailbox address, its app password, the password you chose on the CAMS form,
+   each member's birth date (NPS and Paasa use it in their PDF passwords) and the addresses each member forwards from.
+   Passwords go to the macOS Keychain, never to the database or `.env`.
+4. In each member's own Gmail, add a filter that forwards provider mail to the statements mailbox:
 
-### EPF
-1. Log in to [EPFO Member Passbook](https://passbook.epfindia.gov.in/MemberPassBook/login)
-2. Download **year-wise PDF statements**
+| Provider | Sender | Filter |
+|---|---|---|
+| CDSL eCAS | `cdslstatement.com` | with attachment |
+| CAMS CAS | `camsonline.com` | with attachment |
+| MF Central CAS | `mfcentral.com` | with attachment |
+| NPS (Protean) | `proteantech.in` | with attachment |
+| Interactive Brokers (Flex query email) | `interactivebrokers.com` | with attachment |
+| Paasa | `paasa.co` | **without** the attachment condition: an order is in the email's text |
 
-### PPF
-1. Download the account statement in **CSV format** (currently supports SBI PPF statements)
+5. `fintrack inbox test` confirms the mailbox can be read.
 
-### US Stocks / RSUs (Fidelity)
-1. For one ticker, download the **open lots** and **closed lots** CSVs
-2. Ensure the amounts are in **USD**
-3. Email both files to the statements mailbox (ticker in the subject if you hold more than one), or import them with `--ticker`
+Mail is trusted only when Gmail's own DKIM check passed for the provider's domain, or when it comes from an address of the
+household. Statements without an email of their own are sent by hand: FD advices, the EPF passbook, the PPF statement, the
+Zerodha tradebook and Fidelity's lot files. Put the ticker in the subject of a Fidelity email if you hold more than one.
 
-Open lots are a snapshot: importing a newer export replaces that ticker's earlier open lots.
+### What is read
 
-### US Stocks (Interactive Brokers)
-1. Create an **Activity Flex Query** with the **Trades** section and export it as CSV
-2. Only USD stock trades are imported; dividends, options and withholding tax are skipped
+| Statement | What it brings |
+|---|---|
+| CDSL eCAS (monthly) | Mutual fund transactions, plus demat holdings compared with the tracker |
+| MF Central CAS | Mutual funds for members without a demat account; the half-yearly one has holdings only |
+| CAMS CAS | Mutual funds; the authority on dates when CDSL or MF Central differ |
+| NPS statement (PDF or CSV) | Contributions, billing and units per scheme |
+| HDFC, ICICI, SBI FD advice | The deposit's terms; the bank wins over what was typed |
+| EPF passbook, PPF statement | Contributions, interest and balance |
+| Zerodha tradebook | Indian stock trades |
+| Fidelity open and closed lots | US shares by lot; a sold portion keeps its own cost |
+| IBKR Flex Trades CSV | US trades. The query needs at least Symbol, DateTime, TransactionType, AssetClass, CurrencyPrimary, Quantity, TradePrice, plus TradeID, Buy/Sell, IBCommission and ISIN |
+| Paasa "order executed" email | One US trade, on New York's trade date |
+| Paasa weekly snapshot | Compared with the Paasa trades; a difference says which order email to forward |
+| MFU CoTS | Recognised, not imported (MF Central covers the same funds) |
 
-### Fixed Deposits
-Use the bank's deposit advice PDF (HDFC, ICICI and SBI are read). For another bank, enter the FD with `fintrack add fd`.
+US trades are converted at SBI's TT buying rate last published in the month before the trade.
+
+### What happens to each file
+
+Each file is imported into an in-memory copy of the database first. It is saved for real only when nothing looks wrong:
+no importer warning, closing balances that match, nothing sold that was never bought. Otherwise it **waits** with the reason,
+and is tried again at every check, so a statement waiting for an earlier one is saved once that arrives. On the Imports page
+(or `fintrack inbox waiting`) you can approve a waiting file in spite of its reason, or dismiss it. Every saved file is an
+import batch that can be undone, unless a later import changed the same holdings.
+
+Once the mailbox is set up, uploading files by hand is refused: everything that comes by email must come that way.
+
+### Downloading by hand
+
+For a file that has no email of its own, or a past period:
+
+- **Mutual funds**: request the CAMS CAS (Detailed, with zero balance folios) or the MF Central CAS.
+- **Zerodha**: the year-wise tradebook CSV for each financial year.
+- **NPS**: transaction statements from [Protean CRA](https://cra.nps-proteantech.in/CRA/), Tier 1 and Tier 2.
+- **EPF**: year-wise passbook PDFs from [EPFO](https://passbook.epfindia.gov.in/MemberPassBook/login).
+- **PPF**: the SBI account statement as CSV.
+- **Fidelity**: the open lots and closed lots CSVs of one ticker, in USD.
+- **IBKR**: an Activity Flex Query with the Trades section, as CSV. Only USD stock trades are imported.
+- **FDs**: the bank's advice PDF (HDFC, ICICI, SBI). For another bank, enter the FD with `fintrack add fd`.
+
+Email them to the statements mailbox. Password-protected files are opened with the passwords from `fintrack inbox setup`.
+
+---
+
+## Running by Itself
+
+With `INBOX_SYNC_ENABLED=1` the server checks every hour what is due, from the runs it has stored, so a Mac that was asleep or off
+catches up when it is back:
+
+| Job | When |
+|---|---|
+| Prices and a net worth snapshot | Once a day |
+| Statement check | Once a month, from the 20th (statements arrive between about the 3rd and the 20th). A missed month is caught up; **Check now** on the Imports page counts as the month's check |
+| Summary email | After the scheduled check, from the statements mailbox to the default member: net worth and its change, returns by type, what came, what waits or is missing, FDs maturing in 45 days. Amounts are in; PANs, account numbers and file names are not |
+| Mac notification | Only when a file waits, a monthly statement has not come for 35 days, or a scheduled run failed. A failed run is tried again an hour later |
+
+Saving a statement also takes a snapshot, so the Net Worth chart moves with it.
+
+EPF has no monthly statement, so `EPF_AUTOFILL_ON_STARTUP=1` adds each month's contribution with the last month's amounts.
+When the passbook is imported, its row takes the place of the estimate for the same month; nothing is doubled.
+
+A login agent starts the server with both set, now and at every login:
+
+```bash
+cd backend
+scripts/login_agent.sh install   # log in ~/Library/Logs/fintrack.log
+scripts/login_agent.sh stop      # before `uvicorn --reload` on port 8000; `start` to bring it back
+scripts/login_agent.sh remove
+```
+
+After pulling changes: `uv run alembic upgrade head`, then `stop` and `start`. The agent runs the backend only; start the
+frontend with `npm run dev` to open the website.
 
 ---
 
@@ -164,8 +237,18 @@ fintrack add-member --pan XYZAB5678G --member-name "Spouse"
 
 ### Import Data
 
-Once the statements mailbox is set up (`fintrack inbox setup`), email the files there and run `fintrack inbox check` instead: the
-commands below are then refused.
+Once the statements mailbox is set up, email the files there instead: the commands below are then refused.
+
+```bash
+fintrack inbox check [--dry-run]   # import what has arrived; --dry-run shows what would happen and saves nothing
+fintrack inbox waiting             # files waiting for a decision, and why
+fintrack inbox approve <id>        # save one in spite of its reasons
+fintrack inbox dismiss <id>        # finish with one without saving it
+fintrack inbox identify            # what each waiting file is and whose; saves nothing
+fintrack inbox list                # emails not processed yet, and who signed them
+```
+
+Before the mailbox, or for a repair:
 
 Every file is first tried on a copy of the database. You see what it would add and confirm; if something looks wrong, such as units
 that do not match the statement, you see the risks and have to type `YES`. A backup is taken before saving.
@@ -188,32 +271,6 @@ US trades are converted at SBI's TT buying rate of the end of the month before, 
 `--exchange-rates '{"2025-03": 86.5}'`.
 
 All imports are idempotent — re-importing the same file creates 0 new records. CAS statements can also overlap or arrive in any order.
-
-### Running by Itself
-
-With `INBOX_SYNC_ENABLED=1` the server checks every hour what is due, from the runs it has stored, so a Mac that was asleep or off
-catches up when it is back:
-
-- **Prices and a snapshot** (the Net Worth chart) once a day
-- **The statement check** once a month, from the 20th; a month missed is caught up by the next check. A real **Check now** counts
-- After the monthly check, an email from the statements mailbox to the default member's own address: net worth and its change,
-  returns by type, what came, what waits or is missing, and FDs maturing in 45 days. Amounts are in; PANs, account numbers
-  and file names are not
-- A Mac notification when a file waits for you. A failed run is tried again an hour later; `GET /api/inbox/status` shows the last error
-
-EPF has no monthly statement, so `EPF_AUTOFILL_ON_STARTUP=1` adds each month's contribution with the last month's amounts. When a
-passbook is imported, its row takes the place of the estimate for the same month.
-
-A login agent starts the server with both set:
-
-```bash
-cd backend
-scripts/login_agent.sh install   # now and at every login; log in ~/Library/Logs/fintrack.log
-scripts/login_agent.sh stop      # before `uvicorn --reload` on port 8000; `start` to bring it back
-scripts/login_agent.sh remove
-```
-
-Migrations still need `uv run alembic upgrade head` after pulling, then `stop` and `start`.
 
 ### Add Assets Manually
 
@@ -277,7 +334,8 @@ Import the downloaded JSON into the official Common Offline Utility, then review
 
 ## Price Feeds
 
-Prices are fetched only on demand, with `fintrack refresh-prices`.
+Prices are refreshed daily by the schedule (see [Running by Itself](#running-by-itself)), and on demand with
+`fintrack refresh-prices`.
 
 | Asset class | Source | Staleness threshold |
 |---|---|---|
@@ -327,22 +385,20 @@ docker run --rm \
 
 ## Using the App
 
-Open `http://localhost:3000` after starting both servers. Navigate the tabs:
+Open `http://localhost:3000` after starting both servers. The member selector in the top bar chooses whose holdings every
+page shows (Tax and ITR pick one PAN of their own).
 
-| Tab | What it shows |
-|---|---|
-| Overview | Net worth, asset allocation, recent performance |
-| Stocks | Indian stock holdings and lots |
-| Mutual Funds | MF portfolio with SIP tracking |
-| Deposits | FDs and RDs with maturity calculations |
-| PPF / EPF / NPS | Retirement accounts |
-| US Stocks | US market investments and RSUs |
-| Gold | Physical gold, gold ETFs and SGBs |
-| Real Estate | Property valuations |
-| Goals | Financial goal tracking and progress |
-| Tax | Your income, realized/unrealized gains, profit and loss harvesting |
-| ITR | Return preparation, regime comparison, JSON download |
-| Personal Info | Bank accounts, insurance, identity docs |
+| Tab | Pages | What it shows |
+|---|---|---|
+| Overview | | Net worth and its history, allocation, gainers and losers, goals at a glance |
+| Equity | Mutual Funds, Stocks, US Stocks | Holdings, lots, XIRR; US stocks include RSUs |
+| Fixed | FD, PPF, EPF, NPS | Deposits with maturity values, and retirement accounts |
+| Gold | | Physical gold, gold ETFs and SGBs |
+| Real Estate | | Property valuations |
+| Tax | ITR, Tax | Return preparation and JSON download; gains, set-off and harvesting |
+| Goals | | Goal funding and progress |
+| Personal Info | | Bank accounts, folios, insurance, identity documents |
+| Imports | | Last and next check, Check now, waiting files, missing statements, recent imports with undo |
 
 ---
 

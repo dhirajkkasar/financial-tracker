@@ -22,7 +22,7 @@ cd backend
 uv sync --all-extras
 
 # Run dev server. Startup (lifespan in main.py): seeds interest rates, auto-matures past-due
-# FDs/RDs. EPF backfill only when EPF_AUTOFILL_ON_STARTUP=1. Price refresh is on-demand only.
+# FDs/RDs. EPF backfill only when EPF_AUTOFILL_ON_STARTUP=1. Prices + snapshots on the hourly schedule (INBOX_SYNC_ENABLED=1).
 # Each step is wrapped in try/except — a failure logs a warning and the server still boots.
 uvicorn app.main:app --reload
 
@@ -113,7 +113,7 @@ Commands are in `README.md`. The non-obvious parts:
 ### Environment Variables
 - **Backend** (`backend/.env`): always read `DATABASE_URL` from here before querying the DB directly — several stray `.db` files sit in the repo and backend dir, so guessing picks the wrong one
 - **Frontend** (`frontend/.env.local`): `NEXT_PUBLIC_API_URL=http://localhost:8000`
-- Everything the code reads: `DATABASE_URL`, `API_TOKEN`, `CORS_ORIGINS`, `ALLOW_MANUAL_ENTRY`, `EPF_AUTOFILL_ON_STARTUP`, `ITR_ARCHIVE_DIR` (also keep generated/filed ITR JSONs as files; unset = off), `GOOGLE_CLIENT_ID`/`_SECRET`, and `PORTFOLIO_API` (CLI target, default `localhost:8000`)
+- Everything the code reads: `DATABASE_URL`, `API_TOKEN`, `CORS_ORIGINS`, `ALLOW_MANUAL_ENTRY`, `EPF_AUTOFILL_ON_STARTUP`, `INBOX_SYNC_ENABLED` (hourly schedule + Mac notifications; the login agent sets it), `ITR_ARCHIVE_DIR` (also keep generated/filed ITR JSONs as files; unset = off), `GOOGLE_CLIENT_ID`/`_SECRET`, and `PORTFOLIO_API` (CLI target, default `localhost:8000`)
 - `API_TOKEN` unset or left as `changeme` = **auth disabled** (dev mode), logged as a warning on each request
 
 ## Authoritative Docs
@@ -273,6 +273,10 @@ Reads a Gmail account that holds only statements, over IMAP with an app password
   it wait. Only a clean file is then imported for real, after one backup (`inbox-backups/`, last six kept)
 - Put information in `ImportResult.notices` and doubts in `.warnings`: **a warning stops automatic saving**
 - `inbox_files` has one row per file. Waiting ones are tried again at each check; an email is finished once none of its files wait
+- **Schedule** (`services/scheduler.py`, `job_runs`): an hourly tick runs prices + snapshot when the last success is a day old, and the
+  statement check from the 20th when there was none since. Only with `INBOX_SYNC_ENABLED=1`. A real Check now counts as the month's check;
+  any check that saves takes a snapshot. `fintrack snapshot` is no longer the only source of the Net Worth chart
+- **EPF passbook beats auto-fill:** `epf_reconciler.py` lets a passbook row take the place of a stored contribution of the same month and share
 - Tests override `get_secret_store`, `get_mailbox` and `get_backup` (`tests/inbox_fakes.py`, `tests/integration/test_inbox_check.py`)
 
 ### US Stock Lot Matching (Fidelity)

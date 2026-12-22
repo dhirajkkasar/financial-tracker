@@ -2,13 +2,16 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, Query
 
-from app.api.dependencies import get_inbox_service, get_statement_check_service
+import os
+
+from app.api.dependencies import get_inbox_service, get_scheduler, get_statement_check_service
 from app.schemas.inbox import (
-    CheckedFile, CheckResponse,
+    CheckedFile, CheckResponse, ScheduleStatus,
     ConnectionTestResponse, IdentifiedMessage, InboxMessageHeader, InboxSettingsResponse, InboxSettingsUpdate,
 )
 from app.services.inbox.inbox_service import InboxService
 from app.services.inbox.check_service import StatementCheckService
+from app.services.scheduler import Scheduler
 
 router = APIRouter(prefix="/inbox", tags=["inbox"])
 
@@ -45,9 +48,17 @@ def identify_messages(service: InboxService = Depends(get_inbox_service)):
 def check_now(
     dry_run: bool = Query(False, description="Report what would happen, and write nothing"),
     service: StatementCheckService = Depends(get_statement_check_service),
+    scheduler: Scheduler = Depends(get_scheduler),
 ):
-    """Import what is waiting. Only files that raise no doubt are saved; the others wait with a reason."""
-    return service.check(dry_run=dry_run)
+    """Import what is waiting. Only files that raise no doubt are saved; the others wait with a reason.
+    A real check counts as this month's scheduled one."""
+    return service.check(dry_run=True) if dry_run else scheduler.run("statements")
+
+
+@router.get("/status", response_model=ScheduleStatus)
+def schedule_status(scheduler: Scheduler = Depends(get_scheduler)):
+    """Last and next statement check, last price refresh, and the last error of each."""
+    return {**scheduler.status(), "enabled": os.getenv("INBOX_SYNC_ENABLED", "0") == "1"}
 
 
 @router.get("/files", response_model=list[CheckedFile])

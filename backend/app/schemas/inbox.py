@@ -117,3 +117,18 @@ class CheckResponse(BaseModel):
     dry_run: bool
     files: list[CheckedFile]
     ignored: int        # emails from others, or without a statement
+
+
+class JobStatus(BaseModel):
+    last_ok: Optional[datetime] = None
+    last_error: Optional[str] = None
+
+
+class StatementJobStatus(JobStatus):
+    next: datetime
+
+
+class ScheduleStatus(BaseModel):
+    enabled: bool          # INBOX_SYNC_ENABLED: the server runs the jobs by itself
+    prices: JobStatus
+    statements: StatementJobStatus

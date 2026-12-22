@@ -83,6 +83,8 @@ API_TOKEN=changeme                             # Simple token auth
 GOOGLE_CLIENT_ID=...                           # For Google Drive backup (optional)
 GOOGLE_CLIENT_SECRET=...
 GOOGLE_DRIVE_BACKUP_FOLDER=financial-tracker-backup
+INBOX_SYNC_ENABLED=0                           # 1: daily prices + snapshot, monthly statement check (see Running by Itself)
+EPF_AUTOFILL_ON_STARTUP=0                      # 1: add EPF contributions between passbooks
 ```
 
 **Frontend** (`frontend/.env.local`):
@@ -186,6 +188,29 @@ US trades are converted at SBI's TT buying rate of the end of the month before, 
 `--exchange-rates '{"2025-03": 86.5}'`.
 
 All imports are idempotent — re-importing the same file creates 0 new records. CAS statements can also overlap or arrive in any order.
+
+### Running by Itself
+
+With `INBOX_SYNC_ENABLED=1` the server checks every hour what is due, from the runs it has stored, so a Mac that was asleep or off
+catches up when it is back:
+
+- **Prices and a snapshot** (the Net Worth chart) once a day
+- **The statement check** once a month, from the 20th; a month missed is caught up by the next check. A real **Check now** counts
+- A Mac notification when a file waits for you. A failed run is tried again an hour later; `GET /api/inbox/status` shows the last error
+
+EPF has no monthly statement, so `EPF_AUTOFILL_ON_STARTUP=1` adds each month's contribution with the last month's amounts. When a
+passbook is imported, its row takes the place of the estimate for the same month.
+
+A login agent starts the server with both set:
+
+```bash
+cd backend
+scripts/login_agent.sh install   # now and at every login; log in ~/Library/Logs/fintrack.log
+scripts/login_agent.sh stop      # before `uvicorn --reload` on port 8000; `start` to bring it back
+scripts/login_agent.sh remove
+```
+
+Migrations still need `uv run alembic upgrade head` after pulling, then `stop` and `start`.
 
 ### Add Assets Manually
 

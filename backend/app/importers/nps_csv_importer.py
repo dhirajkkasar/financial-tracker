@@ -6,7 +6,7 @@ import re
 from datetime import datetime
 from typing import Optional
 
-from app.importers.base import ParsedTransaction, ImportResult, BaseImporter
+from app.importers.base import BaseImporter, ClosingUnits, ImportResult, ParsedTransaction
 from app.importers.registry import register_importer
 
 logger = logging.getLogger(__name__)
@@ -34,13 +34,38 @@ class NPSImporter(BaseImporter):
                 return result
             schemes = self._parse_scheme_blocks(txn_section)
             for scheme_name, rows in schemes:
-                for row in rows:
-                    txn = self._parse_transaction_row(row, scheme_name, tier)
-                    if txn is not None:
-                        result.transactions.append(txn)
+                self._read_scheme(scheme_name, rows, tier, result)
         except Exception as e:
             result.errors.append(f"Failed to parse NPS file: {e}")
         return result
+
+    def _read_scheme(self, scheme_name: str, rows: list[dict], tier: str, result: ImportResult) -> None:
+        for row in rows:
+            txn = self._parse_transaction_row(row, scheme_name, tier)
+            if txn is not None:
+                result.transactions.append(txn)
+            elif not self._is_balance(row) and (row["amount"] or row["units"]):
+                result.warnings.append(
+                    f"{scheme_name}: row not understood and left out: {row['date']} {row['description']}")
+        self._check_total(scheme_name, rows, result)
+
+    @staticmethod
+    def _is_balance(row: dict) -> bool:
+        return re.match(r"(opening|closing) balance", row["description"], re.I) is not None
+
+    def _check_total(self, scheme_name: str, rows: list[dict], result: ImportResult) -> None:
+        """Opening units plus every row must give the closing units printed."""
+        printed = {row["description"].split()[0].lower(): self._parse_amount(row["units"])
+                   for row in rows if self._is_balance(row)}
+        closing = next((r for r in rows if re.match("closing balance", r["description"], re.I)), None)
+        if closing and printed.get("closing") is not None and (day := self._parse_date(closing["date"])):
+            result.closing_units.append(ClosingUnits(scheme_name, day, printed["closing"]))
+        if printed.get("opening") is None or printed.get("closing") is None:
+            return
+        signs = {"BILLING": -1, "SWITCH_OUT": -1, "WITHDRAWAL": -1}
+        moved = sum(signs.get(t.txn_type, 1) * (t.units or 0.0) for t in result.transactions if t.asset_name == scheme_name)
+        if abs(printed["opening"] + moved - printed["closing"]) > 0.001:
+            result.warnings.append(f"{scheme_name}: the rows do not add up to the closing units, so some may be missing.")
 
     def _detect_tier(self, lines: list[str]) -> str:
         for line in lines[:5]:
@@ -117,9 +142,9 @@ class NPSImporter(BaseImporter):
 
     @staticmethod
     def _parse_date(s: str):
-        """Accept %d-%b-%Y, %Y-%m-%d, and %d/%m/%Y."""
+        """Accept %d-%b-%Y, %d-%b-%y, %Y-%m-%d, and %d/%m/%Y."""
         s = (s or "").strip()
-        for fmt in ("%d-%b-%Y", "%Y-%m-%d", "%d/%m/%Y"):
+        for fmt in ("%d-%b-%Y", "%d-%b-%y", "%Y-%m-%d", "%d/%m/%Y"):
             try:
                 return datetime.strptime(s, fmt).date()
             except ValueError:
@@ -226,7 +251,7 @@ class NPSImporter(BaseImporter):
             # amount already parsed with correct sign
 
         # 3. SWITCH_IN
-        elif "by switch in" in desc_lower or (
+        elif "by switch in" in desc_lower or desc_lower.startswith("credit of units in") or (
             "scheme preference change" in desc_lower and desc.strip().lower().startswith("by")
         ):
             txn_type = "SWITCH_IN"
@@ -235,7 +260,7 @@ class NPSImporter(BaseImporter):
                 amount = -amount
 
         # 4. SWITCH_OUT
-        elif "to switch out" in desc_lower or (
+        elif "to switch out" in desc_lower or desc_lower.startswith("scheme change as per") or (
             "scheme preference change" in desc_lower and desc.strip().lower().startswith("to")
         ):
             txn_type = "SWITCH_OUT"

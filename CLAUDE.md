@@ -22,7 +22,7 @@ cd backend
 uv sync --all-extras
 
 # Run dev server. Startup (lifespan in main.py): seeds interest rates, auto-matures past-due
-# FDs/RDs. EPF backfill only when EPF_AUTOFILL_ON_STARTUP=1. Price refresh is on-demand only.
+# FDs/RDs. EPF backfill only when EPF_AUTOFILL_ON_STARTUP=1. Prices + snapshots on the hourly schedule (INBOX_SYNC_ENABLED=1).
 # Each step is wrapped in try/except — a failure logs a warning and the server still boots.
 uvicorn app.main:app --reload
 
@@ -50,10 +50,10 @@ fintrack import cas <file> --pan ABCDE1234F
 fintrack import nps <file> --pan ABCDE1234F
 fintrack import zerodha <file> --pan ABCDE1234F
 
-# US brokers: both prompt for monthly USD/INR rates unless --exchange-rates is given
+# US brokers: USD/INR rates come from SBI unless --exchange-rates is given
 fintrack import fidelity-lots --open <open_lots.csv> --closed <closed_lots.csv> --ticker AMZN --pan ABCDE1234F
 fintrack import ibkr <flex_trades.csv> --pan ABCDE1234F
-#   --exchange-rates '{"2025-03": 86.5}' --yes   # non-interactive (scripts)
+#   --exchange-rates '{"2025-03": 86.5}'   # a rate given here wins
 
 # ITR preparation (per PAN, per FY)
 fintrack itr prepare --pan ABCDE1234F --fy 2025-26
@@ -64,6 +64,7 @@ fintrack itr assemble --pan ABCDE1234F --fy 2025-26   # returns the draft (bucke
 fintrack itr generate --pan ABCDE1234F --fy 2025-26   # build + validate the AY JSON
 fintrack itr download --pan ABCDE1234F --fy 2025-26 --out itr.json
 
+fintrack inbox setup                 # statements mailbox; also: inbox check [--dry-run], waiting, approve, dismiss, test, list, identify
 fintrack fetch-corp-actions          # NSE bonus/split/dividend
 fintrack refresh-prices
 fintrack snapshot
@@ -112,7 +113,7 @@ Commands are in `README.md`. The non-obvious parts:
 ### Environment Variables
 - **Backend** (`backend/.env`): always read `DATABASE_URL` from here before querying the DB directly — several stray `.db` files sit in the repo and backend dir, so guessing picks the wrong one
 - **Frontend** (`frontend/.env.local`): `NEXT_PUBLIC_API_URL=http://localhost:8000`
-- Everything the code reads: `DATABASE_URL`, `API_TOKEN`, `CORS_ORIGINS`, `EPF_AUTOFILL_ON_STARTUP`, `ITR_ARCHIVE_DIR` (also keep generated/filed ITR JSONs as files; unset = off), `GOOGLE_CLIENT_ID`/`_SECRET`, and `PORTFOLIO_API` (CLI target, default `localhost:8000`)
+- Everything the code reads: `DATABASE_URL`, `API_TOKEN`, `CORS_ORIGINS`, `ALLOW_MANUAL_ENTRY`, `EPF_AUTOFILL_ON_STARTUP`, `INBOX_SYNC_ENABLED` (hourly schedule + Mac notifications; the login agent sets it), `ITR_ARCHIVE_DIR` (also keep generated/filed ITR JSONs as files; unset = off), `GOOGLE_CLIENT_ID`/`_SECRET`, and `PORTFOLIO_API` (CLI target, default `localhost:8000`)
 - `API_TOKEN` unset or left as `changeme` = **auth disabled** (dev mode), logged as a warning on each request
 
 ## Authoritative Docs
@@ -207,6 +208,82 @@ never double a holding. What makes that hold:
 - **Segregated units** are `BONUS` at zero cost (the main fund keeps the cost); a **reinvested
   dividend** is a `BUY` plus a matching `DIVIDEND`, so it is not counted as new money
 
+### CDSL Import
+`CDSLImporter` (source `cdsl`) reads the monthly eCAS from its PDF tables; the page text mixes two languages and is used only
+for period and PAN. Fund rows follow the CAS rules above, with IDs `cdsl_v1_`.
+- **CDSL and CAMS bring the same purchases, dated some days apart.** `_match_nearby()` in `cas_reconciler.py` pairs them on fund, units and
+  amount within `MAX_DAYS_APART`. CAMS wins on dates: it rewrites a CDSL row in place; CDSL never changes a CAMS row
+- Only purchases have been seen in a real statement. Any other row is read, but is a warning, so the file waits
+- **Demat units are compared, never imported** (`demat_differences()` in `services/inbox/checks.py`; no trade price is printed). A difference
+  is a note on the inbox file and does not hold up the funds. Matching is by ISIN, or its first 9 characters after a face-value change
+
+### MF Central Import
+`MFCentralImporter` (source `mfcentral`, IDs `mfc_v1_`) reads the CAS that MF Central sends to members without a demat account:
+monthly with transactions, half-yearly with holdings only (two layouts). It covers both registrars, so funds bought through MFU
+too. It follows the CDSL rules: `SECONDARY` in `cas_reconciler.py` lists the statements CAMS corrects and that never correct a row.
+- Amounts may differ by the stamp duty (0.005%): MF Central prints a reinvested dividend gross, CAMS net
+- MFU's own CoTS (password: PAN in lower case) is recognised but not imported
+
+### Corporate Actions
+Bonus, split and dividend rows are recognised by holding + kind + ex-date (`_recorded()`), not by `txn_id`: the ID holds the ISIN
+of the time, and an ISIN can be corrected or change with a split. A split rescales every earlier row, bonus shares included.
+
+### NPS Import
+Scheme names, codes and plans (POP / DIRECT) all change over time. A holding is identified by **fund manager + scheme
+letter + tier** (`scheme_key()` in `services/imports/nps_reconciler.py`; the `SMxxx` code prefix wins over the name).
+- A move to another plan stays one asset (keeps goals and history) and takes the new name, which finds that plan's NAV
+- Rows stored under an earlier scheme name are matched on date + type + units, so re-imports never double
+- CSV and PDF are the same source `nps`: `nps_pdf_importer.py` turns both PDF table layouts into the CSV's rows
+- Rows not understood, and schemes whose rows do not reach the printed closing units, are preview warnings
+
+### FD Advice Import
+HDFC, ICICI and SBI cumulative advices (`fd_advice_importer.py`, sources `hdfc_fd` / `icici_fd` / `sbi_fd`). `fd_reconciler.py` matches a
+stored FD on member + bank + principal + start date, so one entered by hand is not doubled. Where they disagree the bank
+wins: the preview warns, and commit corrects the FD, reopening it if only a wrong maturity date had closed it.
+
+### Typing and Uploading by Hand (`services/entry_rules.py`)
+What the mailbox can import comes only by email. Enforced in the API, so no client can skip it; `EntryRules` is the one place for the rule.
+- **Typed entries** (POST/PUT/DELETE on assets, transactions, valuations, fd-detail): 403 for types with a statement (stocks, MF, NPS, EPF, PPF,
+  gold ETFs, FDs of HDFC/ICICI/SBI). Others are 409 `CONFIRMATION_NEEDED` with the risk, until sent with `?confirm=true`
+- **Uploads:** 403 once the mailbox is set up. `FileImportService` tries a file on a copy
+  (`services/imports/trial.py`, shared with the inbox check) and returns `risks`; commit needs `?accept_risks=true` if there are any
+- A new asset type belongs in `_STATEMENT` or `_RISK`. `ALLOW_MANUAL_ENTRY=1` turns the typing and upload rules off for a repair; the test suite sets it
+
+### Import Batches and Undo
+Every commit writes an `import_batches` row plus one `import_changes` row per stored row it changed
+(before/after), in the same database transaction. `POST /api/import/batches/{id}/undo` puts them back.
+- `ChangeTracker` (`repositories/row_changes.py`) watches the session's flushes, so writes by
+  post-processors and corporate actions are recorded too. **Bulk `query.update()/delete()` bypass it**,
+  and a new per-asset table must be added to its `_TABLES`
+- **Nothing called during an import may commit**: it would split the import and its record
+- Undo is a 409, changing nothing, if a later import touched the same holdings or a row was edited since
+
+### Statements Inbox (`services/inbox/`)
+Reads a Gmail account that holds only statements, over IMAP with an app password.
+- **Read-only:** the mailbox is opened with `readonly=True` and fetched with `BODY.PEEK`
+- **Secrets live in the macOS Keychain** (`ISecretStore`), entered with `fintrack inbox setup`. Never in the DB,
+  `.env`, logs, error messages or API responses. `keyring` is a macOS-only dependency
+- **Trust is Gmail's own DKIM result**, the first `Authentication-Results` header only (`dkim_domains()`), never `From`.
+  Mail the account sends to itself is unsigned; it is trusted because Gmail has it under Sent (`sent_from_here`)
+- `identify.py` decides kind (from content, never file name) and member: PAN or the password that opened it, then the
+  printed holder name, then a name in the subject (household emails only), then the email address. Unclear means wait. Nominees are members too, so a bare name proves nothing
+- A kind outside `IMPORTABLE` waits with "format not supported yet"; add it there when its importer exists
+- **Check now** (`check_service.py`, `POST /api/inbox/check?dry_run=`): every file is first imported into an in-memory copy
+  of the database (`Workspace.copy()`). Any importer warning, or a printed closing balance the tracker does not reach, makes
+  it wait. Only a clean file is then imported for real, after one backup (`inbox-backups/`, last six kept)
+- Put information in `ImportResult.notices` and doubts in `.warnings`: **a warning stops automatic saving**
+- `inbox_files` has one row per file. Waiting ones are tried again at each check; an email is finished once none of its files wait
+- **Schedule** (`services/scheduler.py`, `job_runs`): an hourly tick runs prices + snapshot when the last success is a day old, and the
+  statement check from the 20th when there was none since. Only with `INBOX_SYNC_ENABLED=1`. A real Check now counts as the month's check;
+  any check that saves takes a snapshot. `fintrack snapshot` is no longer the only source of the Net Worth chart
+- **Monthly email** (`summary.py`): only the scheduled check sends it (`check_and_report`), never Check now. To the default member's
+  first address, over SMTP with the app password. Names FDs by bank and files by kind; `_safe()` masks PANs and long numbers in reasons
+- **Imports page** (`/imports`): schedule status, waiting files (Approve/Dismiss), monthly statements not received for 35 days
+  (`expected.py`, `GET /api/inbox/missing`), notes on saved files, recent imports with Undo. Mac notification (`notifier.py`) only for
+  waiting, missing or a failed scheduled run. Inbox and schedule times are local; import batch times are UTC and sent with `Z`
+- **EPF passbook beats auto-fill:** `epf_reconciler.py` lets a passbook row take the place of a stored contribution of the same month and share
+- Tests override `get_secret_store`, `get_mailbox` and `get_backup` (`tests/inbox_fakes.py`, `tests/integration/test_inbox_check.py`)
+
 ### US Stock Lot Matching (Fidelity)
 Fidelity lot CSVs carry a per-row `acquisition_date`, enabling specific-lot tax accounting
 instead of FIFO. Two importers in `importers/fidelity_lots_importer.py`:
@@ -225,12 +302,30 @@ from the new snapshot. Re-importing an unchanged export is still a 0-row no-op.
 **Lot matching:** `match_lots()` in `engine/lot_engine.py` uses `sell.lot_id` for a specific-lot
 match when set and found; otherwise it falls back to FIFO with a warning log.
 
+### US Trades: Rates, Ticker, Shrinking Lots (`services/imports/us_trades.py`)
+`complete_inputs()` fills in what Fidelity and IBKR files leave out, before the importer runs. Anything given by the user wins.
+- **Rate:** `SbiMonthlyRates` (`services/sbi_rates.py`): SBI TT buying rate last published in the month before the trade, from the public archive
+  in `foreign_market_data.py`. None within 7 days of that month's end, or a month not over yet: the file waits. Never fall back to another month
+- **Ticker** (Fidelity): from the email subject, else the only Fidelity holding. A ticker not held yet is a warning
+- **Share source** (closed lots): from the stored lots; only an unknown one is a warning
+- **Each sold portion is a lot of its own** (closed lots get their own `lot_id`), so a sale keeps its cost; vests are told apart by acquisition date + cost per share
+- **A lot may only shrink by what was sold from it** since the last snapshot (`compare_lots()`); otherwise the open lots file waits for the
+  closed one. `result.needs_another_file` makes the inbox check try it again after other files were saved
+- Tests are offline: `conftest.py` makes `usd_rates` fail, and tests that need rates replace it
+
+### Paasa Import (`importers/paasa_importer.py`)
+A US account whose trades IBKR carries out. No statement has transactions:
+- **Each "order executed" email is one trade** (source `paasa_order`, IDs `paasa_`). `message.py` turns the email's text into a `.txt`
+  file (`ORDER_EMAIL`), forwarded or sent by Paasa itself. The fill time is IST; the trade date is New York's. SBI rate, as IBKR
+- **The weekly snapshot** (source `paasa`) is never imported: `account_differences()` compares it with the `paasa_` rows only, and a
+  difference is a note saying an order email is missing. VOO/NVDA bought through Paasa share the asset with IBKR's
+
 ### IBKR Import
 `IBKRTradesImporter` reads the Activity Flex Query **Trades** CSV — the only supported IBKR
 report. Scope and conventions are in `CONTEXT.md`; the constraints that bite:
 - Only `ExchTrade` rows on `STK` assets. Everything else is skipped with a warning
 - The broker's own `FXRateToBase` column is **ignored** — conversion uses the user-supplied
-  monthly USD/INR map, same as Fidelity. A month without a rate blocks preview
+  monthly USD/INR map, same as Fidelity (see US Trades). A month without a rate blocks preview
 - `Buy/Sell` decides direction; the Quantity sign is only a fallback
 - Out of scope in v1: dividends, withholding tax, options, grants, non-USD `CurrencyPrimary`
 
@@ -415,6 +510,7 @@ services/
                          Calls importer.validate() for post-parse validation
                          Runs post-processors; fires ImportCompletedEvent
                          Snapshot sources (fidelity_open): prunes stale lots after the write loop
+    batch_service.py   → ImportBatchService: list past imports, undo one
     cas_reconciler.py  → matches CAS rows stored under older IDs, so re-imports never double
     deduplicator.py    → InMemoryDeduplicator / DBDeduplicator (pure, injectable)
     preview_store.py   → TTL store for pending previews

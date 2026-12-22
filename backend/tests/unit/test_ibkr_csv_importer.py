@@ -94,3 +94,26 @@ class TestIBKRValidate:
         result = IBKRTradesImporter().parse(_csv(ROW_BUY))
         vr = IBKRTradesImporter(user_inputs='{"2026-05": 86.0}').validate(result)
         assert vr.is_valid is True
+
+
+class TestFlexQueryColumns:
+    """A Flex query set up without a column must say which, not skip every row."""
+
+    @staticmethod
+    def _without(column):
+        names = HEADER.split(",")
+        i = names.index(column)
+        cut = lambda line: ",".join(f'"{c}"' if ";" in c else c  # noqa: E731
+                                    for j, c in enumerate(next(csv.reader([line]))) if j != i)
+        return (cut(HEADER) + "\n" + cut(ROW_BUY) + "\n").encode()
+
+    def test_missing_needed_column_is_one_clear_error(self):
+        result = IBKRTradesImporter(user_inputs=RATES_JSON).parse(self._without("TransactionType"))
+        assert result.transactions == [] and result.warnings == []
+        assert result.errors == ["The Flex query has no TransactionType column. Add it to the Trades section of the query."]
+
+    def test_missing_trade_id_is_a_warning(self):
+        result = IBKRTradesImporter(user_inputs=RATES_JSON).parse(self._without("TradeID"))
+        assert len(result.transactions) == 1
+        assert result.warnings == ["The Flex query has no TradeID column, so trades are told apart less reliably. "
+                                   "Add it to the Trades section of the query."]

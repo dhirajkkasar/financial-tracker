@@ -8,12 +8,16 @@ Snapshot sources (e.g. fidelity_open holdings): commit replaces stale snapshot
 rows — previously imported rows for the ticker that are absent from the new
 file are pruned, so a shrunken remainder updates instead of duplicating.
 
+Each commit is recorded as an import batch with every row it changed, in the same database
+transaction, so it can be undone (batch_service.py).
+
 Adding new post-processing: create an IPostProcessor subclass, register it in
 api/dependencies.py. No changes to this file.
 """
 from __future__ import annotations
 
 import logging
+from contextlib import nullcontext
 from typing import Optional
 
 from app.importers.base import ImportResult, ParsedTransaction
@@ -29,13 +33,20 @@ from app.schemas.responses.imports import (
     ParsedTransactionPreview,
 )
 from app.services.event_bus import ImportCompletedEvent, IEventBus
+from app.services.imports.epf_reconciler import replace_estimates
+from app.services.imports.fd_reconciler import match_stored_deposit
+from app.services.imports.nps_reconciler import drop_stored_rows, plan, scheme_key
 from app.services.imports.cas_reconciler import (
     keep_members_rows, match_stored_rows, split_events, unit_factor,
 )
 from app.services.imports.post_processors.base import IPostProcessor
 from app.services.imports.preview_store import PreviewStore
+from app.services.imports.us_trades import US_SOURCES, compare_lots, complete_inputs, stale_open_lots
+from app.services.sbi_rates import IMonthlyRates
 
 logger = logging.getLogger(__name__)
+
+CAS_SOURCES = ("cas", "cdsl", "mfcentral")
 
 ASSET_CLASS_MAP: dict[str, AssetClass] = {
     "STOCK_IN": AssetClass.EQUITY,
@@ -93,6 +104,8 @@ class ImportOrchestrator:
         post_processors: list,
         event_bus: IEventBus,
         pre_commit_processors: list | None = None,  # optional for backwards compat
+        record_batches: bool = False,
+        usd_rates: IMonthlyRates | None = None,
     ):
         self._uow_factory = uow_factory
         self._pipeline = pipeline
@@ -104,6 +117,8 @@ class ImportOrchestrator:
             p.source: p for p in (pre_commit_processors or [])
         }
         self._bus = event_bus
+        self._record_batches = record_batches
+        self._usd_rates = usd_rates
 
     # ------------------------------------------------------------------
     # preview
@@ -115,18 +130,40 @@ class ImportOrchestrator:
         fmt: str,
         file_bytes: bytes,
         member_id: int | None = None,
+        subject: str | None = None,
         **importer_kwargs,
     ) -> ImportPreviewResponse:
+        """`subject` is that of the email the file came in; it can name the share."""
+        inputs = None
+        if source in US_SOURCES and self._usd_rates is not None:
+            with self._uow_factory() as uow:
+                inputs = complete_inputs(source, file_bytes, importer_kwargs.get("user_inputs"), self._usd_rates, uow, member_id, subject)
+            importer_kwargs["user_inputs"] = inputs.user_inputs
         result = self._pipeline.run(source, fmt, file_bytes, **importer_kwargs)
         result.member_id = member_id  # attach for commit phase
+        result.filename = importer_kwargs.get("filename") or None
         logger.info("ImportOrchestrator.preview: result.transactions=%d, duplicate_count=%s", len(result.transactions), getattr(result, 'duplicate_count', None))
-        if result.source == "cas":
+        if result.source in CAS_SOURCES:
             with self._uow_factory() as uow:
                 member = uow.members.get_by_id(member_id) if member_id is not None else None
                 keep_members_rows(result, member.pan if member else None)
                 match_stored_rows(result, uow, member_id)
-        if result.source == "fidelity_open":
-            self._warn_stale_open_lots(result, member_id, importer_kwargs)
+        if source == "epf":
+            with self._uow_factory() as uow:
+                replace_estimates(result, uow, member_id)
+        if result.source == "nps":
+            with self._uow_factory() as uow:
+                drop_stored_rows(result, uow, member_id)
+        if result.deposit is not None:
+            with self._uow_factory() as uow:
+                match_stored_deposit(result, uow, member_id)
+        if inputs is not None:
+            result.ticker = inputs.ticker
+            result.warnings += inputs.warnings
+            result.notes += inputs.notes
+            if source != "ibkr":
+                with self._uow_factory() as uow:
+                    compare_lots(uow, result)
         preview_id = self._store.put(result)
 
         txn_previews = [
@@ -148,8 +185,16 @@ class ImportOrchestrator:
             new_count=len(result.transactions),
             duplicate_count=getattr(result, "duplicate_count", 0),
             transactions=txn_previews,
-            warnings=result.warnings,
+            warnings=result.warnings + result.notices,
         )
+
+    def stage(self, result: ImportResult) -> str:
+        """Make an already read file ready to commit, for trying it on a copy."""
+        return self._store.put(result)
+
+    def pending(self, preview_id: str) -> Optional[ImportResult]:
+        """What the importer read, as it will be committed."""
+        return self._store.get(preview_id)
 
     # ------------------------------------------------------------------
     # commit
@@ -167,19 +212,23 @@ class ImportOrchestrator:
         assets_created: dict[int, Asset] = {}
         member_id = getattr(result, "member_id", None)
 
-        with self._uow_factory() as uow:
+        batch_id = None
+
+        with self._uow_factory() as uow, (
+            uow.import_batches.track() if self._record_batches else nullcontext()
+        ) as tracker:
             # Run pre-commit processor (keyed by result.source) before any DB writes
             pre_processor = self._pre_commit_processors.get(result.source)
             if pre_processor:
                 result = pre_processor.process(result, uow)
 
-            factors = _FaceValueChanges(uow, result) if result.source == "cas" else None
+            factors = _FaceValueChanges(uow, result) if result.source in CAS_SOURCES else None
 
             for row_id, parsed_txn in result.superseded:
                 asset = self._find_or_create_asset(parsed_txn, uow, member_id=member_id)
                 assets_created[asset.id] = asset
                 self._refresh_stored_row(uow.transactions.get_by_id(row_id), asset, parsed_txn,
-                                         factors.factor_for(asset, parsed_txn))
+                                         factors.factor_for(asset, parsed_txn) if factors else 1.0)
 
             for parsed_txn in result.transactions:
                 try:
@@ -218,14 +267,9 @@ class ImportOrchestrator:
             # Snapshot replace (fidelity_open holdings): prune previously imported
             # remainder rows for the ticker that are absent from this snapshot.
             # Skipped when any row errored — a partial snapshot must not delete.
-            if result.source == "fidelity_open" and not errors and result.transactions:
+            if not errors:
                 try:
-                    # Keep every row the file contained (dedup-skipped rows are
-                    # unchanged holdings, not stale ones).
-                    keep_ids = set(result.all_txn_ids) or {t.txn_id for t in result.transactions}
-                    for stale in self._stale_open_lots(
-                        uow, result.transactions[0].asset_identifier, member_id, keep_ids
-                    ):
+                    for stale in stale_open_lots(uow, result):
                         uow.transactions.delete(stale)
                         pruned += 1
                     if pruned:
@@ -235,17 +279,35 @@ class ImportOrchestrator:
                     errors.append(f"prune failed: {exc}")
 
             # A fund with no new rows still gets its closing balance and status refreshed.
-            if result.source == "cas" and member_id is not None:
+            if result.source in CAS_SOURCES and member_id is not None:
                 isins = {snap.isin for snap in result.snapshots}
                 for asset in uow.assets.list(asset_type=AssetType.MF, active=None, member_ids=[member_id]):
                     if asset.identifier in isins:
                         assets_created.setdefault(asset.id, asset)
+
+            if result.deposit_asset_id is not None:
+                stored = uow.assets.get_by_id(result.deposit_asset_id)
+                if stored is not None:
+                    assets_created.setdefault(stored.id, stored)
 
             # Run post-processor for each asset type
             for _, asset in assets_created.items():
                 processor = self._processors.get(asset.asset_type.value)
                 if processor:
                     processor.process(asset, result, uow)
+
+            if tracker is not None:
+                batch_id = uow.import_batches.create(
+                    tracker.changes(),
+                    source=result.source,
+                    filename=getattr(result, "filename", None),
+                    member_id=member_id,
+                    period_start=result.period_start,
+                    period_end=result.period_end,
+                    inserted=inserted,
+                    skipped=skipped,
+                    pruned=pruned,
+                ).id
 
         # Publish event for each unique asset_type inserted
         if inserted > 0:
@@ -258,45 +320,7 @@ class ImportOrchestrator:
             )
 
         self._store.delete(preview_id)
-        return ImportCommitResponse(inserted=inserted, skipped=skipped, errors=errors, pruned=pruned)
-
-    # ------------------------------------------------------------------
-    # fidelity_open snapshot helpers
-    # ------------------------------------------------------------------
-
-    def _stale_open_lots(self, uow, ticker: str, member_id: int | None, keep_ids: set[str]) -> list:
-        """Previously imported fidelity_open rows for ticker absent from keep_ids."""
-        candidates: list = []
-        if member_id is not None:
-            candidates = [a for a in uow.assets.list(active=None, member_ids=[member_id])
-                          if a.identifier == ticker]
-        if not candidates:
-            candidates = [a for a in uow.assets.list(active=None) if a.identifier == ticker]
-        stale = []
-        for asset in candidates:
-            for txn in uow.transactions.list_by_asset(asset.id):
-                if txn.txn_id.startswith("fidelity_open_") and txn.txn_id not in keep_ids:
-                    stale.append(txn)
-        return stale
-
-    def _warn_stale_open_lots(self, result, member_id: int | None, importer_kwargs: dict) -> None:
-        """Preview-time notice of snapshot rows commit would prune. Never fails."""
-        try:
-            import json as _json
-            raw = (importer_kwargs or {}).get("user_inputs") or "{}"
-            ticker = str(_json.loads(raw).get("ticker") or "").upper()
-            if not ticker or not result.transactions:
-                return
-            with self._uow_factory() as uow:
-                keep_ids = set(result.all_txn_ids) or {t.txn_id for t in result.transactions}
-                stale = self._stale_open_lots(uow, ticker, member_id, keep_ids)
-            if stale:
-                result.warnings.append(
-                    f"{len(stale)} previously imported holding lot(s) for {ticker} are absent "
-                    "from this snapshot and will be removed at commit."
-                )
-        except Exception as exc:
-            logger.warning("Stale-lot preview check failed: %s", exc)
+        return ImportCommitResponse(inserted=inserted, skipped=skipped, errors=errors, pruned=pruned, batch_id=batch_id)
 
     # ------------------------------------------------------------------
     # helpers
@@ -333,6 +357,17 @@ class ImportOrchestrator:
                         latest = max((t.date for t in uow.transactions.list_by_asset(a.id)), default=None)
                         if latest is None or parsed_txn.date >= latest:
                             a.identifier = parsed_txn.asset_identifier
+                        return a
+
+            # An NPS holding outlives its scheme's name, code and plan.
+            if parsed_txn.asset_type == "NPS" and (key := scheme_key(parsed_txn.asset_name)):
+                for a in candidates:
+                    if a.asset_type == AssetType.NPS and scheme_key(a.name, a.identifier) == key:
+                        if plan(a.name) != plan(parsed_txn.asset_name):
+                            latest = max((t.date for t in uow.transactions.list_by_asset(a.id)), default=None)
+                            if latest is None or parsed_txn.date >= latest:
+                                # Each plan has its own price, looked up by this name.
+                                a.name = a.identifier = parsed_txn.asset_name
                         return a
 
             # Match by name
@@ -383,6 +418,7 @@ class ImportOrchestrator:
         """Bring a row stored by an earlier version in line with how it is read today."""
         row.txn_id = parsed.txn_id
         row.asset_id = asset.id
+        row.date = parsed.date
         row.type = TransactionType(parsed.txn_type)
         row.units = _scaled(parsed.units, factor)
         row.price_per_unit = _scaled(parsed.price_per_unit, 1 / factor)

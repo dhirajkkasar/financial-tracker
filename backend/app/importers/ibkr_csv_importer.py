@@ -27,6 +27,15 @@ from app.importers.registry import register_importer
 
 logger = logging.getLogger(__name__)
 
+# Columns a Flex Trades query must have, and ones whose absence makes the import less reliable
+_NEEDED = ("TransactionType", "AssetClass", "CurrencyPrimary", "Symbol", "DateTime", "Quantity", "TradePrice")
+_WANTED = {
+    "TradeID": "trades are told apart less reliably",
+    "Buy/Sell": "the direction comes from the sign of the quantity",
+    "IBCommission": "commissions are left out of the cost",
+    "ISIN": "the holding is matched by symbol only",
+}
+
 
 @register_importer
 class IBKRTradesImporter(BaseImporter):
@@ -86,6 +95,15 @@ class IBKRTradesImporter(BaseImporter):
         result = ImportResult(source="ibkr")
         text = file_bytes.decode("utf-8-sig")
         reader = csv.DictReader(io.StringIO(text))
+        columns = set(reader.fieldnames or [])
+        missing = [c for c in _NEEDED if c not in columns]
+        if missing:
+            result.errors.append(f"The Flex query has no {', '.join(missing)} column{'s' if len(missing) > 1 else ''}. "
+                                 "Add it to the Trades section of the query.")
+            return result
+        for c in _WANTED:
+            if c not in columns:
+                result.warnings.append(f"The Flex query has no {c} column, so {_WANTED[c]}. Add it to the Trades section of the query.")
         for i, row in enumerate(reader):
             try:
                 txn = self._parse_row(row)

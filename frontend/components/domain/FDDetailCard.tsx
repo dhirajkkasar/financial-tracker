@@ -1,6 +1,7 @@
 'use client'
+import { useState } from 'react'
 import { FDDetail, ReturnResult } from '@/types'
-import { formatXIRR, formatDate } from '@/lib/formatters'
+import { formatDate } from '@/lib/formatters'
 import { usePrivateMoney } from '@/hooks/usePrivateMoney'
 
 const COMPOUNDING_LABEL: Record<string, string> = {
@@ -29,7 +30,7 @@ export function FDDetailCard({ fd, returns }: FDDetailCardProps) {
   // Maturity progress
   const startMs = new Date(fd.start_date).getTime()
   const endMs = new Date(fd.maturity_date).getTime()
-  const nowMs = Date.now()
+  const [nowMs] = useState(() => Date.now())
   const totalDays = Math.max(1, (endMs - startMs) / 86_400_000)
   const elapsedDays = Math.min(totalDays, Math.max(0, (nowMs - startMs) / 86_400_000))
   const progressPct = Math.round((elapsedDays / totalDays) * 100)

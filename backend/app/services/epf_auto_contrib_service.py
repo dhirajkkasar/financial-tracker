@@ -82,6 +82,7 @@ class EPFAutoContribService:
                 assets_updated += 1
                 months_inserted += inserted // 3  # 3 txns per month (emp + er + eps)
 
+        self.db.commit()        # the repository only flushes; without this nothing was ever kept
         return {
             "assets_checked": assets_checked,
             "assets_updated": assets_updated,

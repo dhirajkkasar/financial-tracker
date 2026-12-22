@@ -543,9 +543,9 @@ def test_add_gold_interactive_calls_cmd_add_gold():
 def test_add_real_estate_interactive_calls_cmd_add_real_estate():
     import quick_start
     inputs = [
-        "Sample Flat",   # name
+        "My Flat",   # name
         "7500000",        # purchase amount
-        "2020-11-09",     # purchase date
+        "2021-01-15",     # purchase date
         "12000000",       # current value
         "2024-01-01",     # value date
     ]
@@ -553,7 +553,7 @@ def test_add_real_estate_interactive_calls_cmd_add_real_estate():
          patch("quick_start.cmd_add_real_estate") as mock_cmd:
         quick_start._add_real_estate_interactive(member_id=3)
     mock_cmd.assert_called_once_with(
-        "Sample Flat", 7500000.0, "2020-11-09", 12000000.0, "2024-01-01", 3
+        "My Flat", 7500000.0, "2021-01-15", 12000000.0, "2024-01-01", 3
     )
 ```
 
@@ -620,7 +620,7 @@ def _add_gold_interactive(member_id: int):
 
 
 def _add_real_estate_interactive(member_id: int):
-    name = _prompt("Name (e.g. Sample Flat): ")
+    name = _prompt("Name (e.g. My Flat): ")
     purchase_amount = _prompt("Purchase amount (INR): ", cast=float, validate=lambda x: x > 0)
     purchase_date = _prompt("Purchase date (YYYY-MM-DD): ")
     current_value = _prompt("Current value (INR): ", cast=float, validate=lambda x: x > 0)

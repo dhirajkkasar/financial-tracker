@@ -41,6 +41,7 @@ class SnapshotService:
                     for entry in breakdown.get("breakdown", [])
                 }
                 snapshot = self.repo.upsert(today_ist, total_value_paise, json.dumps(breakdown_dict))
+                self.db.commit()
                 logger.info("SnapshotService: stored aggregate snapshot for %s — ₹%.2f", today_ist, total_value_inr)
                 return {"date": str(snapshot.date), "total_value_inr": total_value_inr}
             except Exception as e:
@@ -68,6 +69,7 @@ class SnapshotService:
             except Exception as e:
                 logger.warning("SnapshotService: failed to take snapshot for member %s: %s", member.name, e)
 
+        self.db.commit()          # the repository only flushes; without this the last member's row was lost
         return {"snapshots": results}
 
     def list(self, from_date=None, to_date=None, member_ids: Optional[list[int]] = None) -> list[dict]:

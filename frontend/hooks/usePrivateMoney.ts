@@ -6,7 +6,7 @@ const MASK = '*****'
 export function usePrivateMoney() {
   const { isPrivate } = usePrivateMode()
   return {
-    formatINR: isPrivate ? (_: number) => MASK : _formatINR,
-    formatINR2: isPrivate ? (_: number) => MASK : _formatINR2,
+    formatINR: isPrivate ? () => MASK : _formatINR,
+    formatINR2: isPrivate ? () => MASK : _formatINR2,
   }
 }

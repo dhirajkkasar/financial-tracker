@@ -16,6 +16,8 @@ export function DarkModeProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const stored = localStorage.getItem('darkMode') === 'true'
+    // read after hydration on purpose: the static page is built without the saved choice
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setIsDark(stored)
     if (stored) {
       document.documentElement.classList.add('dark')

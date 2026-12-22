@@ -1,35 +1,60 @@
 'use client'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { usePathname } from 'next/navigation'
-import { NAV_TABS } from '@/constants'
+import { usePathname, useSearchParams } from 'next/navigation'
+import { ASSET_TYPE_PAGE, NavGroup } from '@/constants'
+import { api } from '@/lib/api'
 import { usePrivateMode } from '@/context/PrivateModeContext'
 import { useDarkMode } from '@/context/DarkModeContext'
 
-type Tab = typeof NAV_TABS[number]
+const matches = (href: string, path: string) => (href === '/' ? path === '/' : path.startsWith(href))
 
-export function TabNavClient({ tabs }: { tabs: readonly Tab[] }) {
+/** The page the navigation should highlight: an asset's detail page counts as the page of its type. */
+function useCurrentPage(): string {
   const pathname = usePathname()
+  const assetId = useSearchParams().get('id')
+  const onAsset = pathname.startsWith('/assets/detail') && assetId
+  const [assetPage, setAssetPage] = useState<{ id: string; href: string } | null>(null)
+  useEffect(() => {
+    if (!onAsset) return
+    let live = true
+    api.assets.get(Number(assetId))
+      .then((a) => { if (live) setAssetPage({ id: assetId, href: ASSET_TYPE_PAGE[a.asset_type] ?? '' }) })
+      .catch(() => {})
+    return () => { live = false }
+  }, [onAsset, assetId])
+  if (onAsset) return assetPage?.id === assetId ? assetPage.href : ''
+  return pathname
+}
+
+const tabClass = (active: boolean) =>
+  `whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.08em] transition-colors ${
+    active ? 'bg-accent/15 text-accent ring-1 ring-accent/30' : 'text-secondary hover:bg-border hover:text-primary'
+  }`
+
+const subtabClass = (active: boolean) =>
+  `whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition-colors ${
+    active ? 'border-accent text-accent' : 'border-transparent text-secondary hover:text-primary'
+  }`
+
+export function TabNavClient({ groups }: { groups: readonly NavGroup[] }) {
+  const page = useCurrentPage()
   const { isPrivate, toggle } = usePrivateMode()
   const { isDark, toggle: toggleDark } = useDarkMode()
+  const current = groups.find((g) => g.pages.some((p) => matches(p.href, page)))
 
   return (
     <>
-      {tabs.map((tab) => {
-        const active = tab.href === '/' ? pathname === '/' : pathname.startsWith(tab.href)
-        return (
-          <Link
-            key={tab.href}
-            href={tab.href}
-            className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.08em] transition-colors ${
-              active
-                ? 'bg-accent/15 text-accent ring-1 ring-accent/30'
-                : 'text-secondary hover:bg-border hover:text-primary'
-            }`}
-          >
-            {tab.label}
-          </Link>
-        )
-      })}
+    <div className="flex items-center gap-1 overflow-x-auto py-2.5">
+      <span className="mr-5 font-serif text-base font-normal tracking-tight text-primary">
+        Portfolio
+      </span>
+      {groups.map((group) => (
+        <Link key={group.label} href={group.pages[0].href} className={tabClass(group === current)}
+              aria-current={group === current ? 'page' : undefined}>
+          {group.label}
+        </Link>
+      ))}
       <button
         onClick={toggleDark}
         title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
@@ -75,6 +100,17 @@ export function TabNavClient({ tabs }: { tabs: readonly Tab[] }) {
           </svg>
         )}
       </button>
+    </div>
+    {current && current.pages.length > 1 && (
+      <div className="-mt-1 flex items-center gap-1 overflow-x-auto" aria-label={`${current.label} pages`}>
+        {current.pages.map((p) => (
+          <Link key={p.href} href={p.href} className={subtabClass(matches(p.href, page))}
+                aria-current={matches(p.href, page) ? 'page' : undefined}>
+            {p.label}
+          </Link>
+        ))}
+      </div>
+    )}
     </>
   )
 }

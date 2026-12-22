@@ -88,6 +88,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   ] },
   { label: 'Goals', pages: [{ label: 'Goals', href: '/goals' }] },
   { label: 'Personal Info', pages: [{ label: 'Personal Info', href: '/personal-info' }] },
+  { label: 'Imports', pages: [{ label: 'Imports', href: '/imports' }] },
 ]
 
 // The page an asset detail belongs under, for highlighting the navigation
@@ -95,4 +96,12 @@ export const ASSET_TYPE_PAGE: Record<string, string> = {
   STOCK_IN: '/stocks', MF: '/mutual-funds', STOCK_US: '/us-stocks', RSU: '/us-stocks',
   FD: '/deposits', RD: '/deposits', PPF: '/ppf', EPF: '/epf', NPS: '/nps',
   GOLD: '/gold', SGB: '/gold', REAL_ESTATE: '/real-estate',
+}
+
+// What each kind of statement or import is called on the Imports page
+export const STATEMENT_LABELS: Record<string, string> = {
+  cas: 'CAMS statement', cdsl: 'CDSL eCAS', mfcentral: 'MF Central CAS', mfu: 'MFU statement',
+  nps: 'NPS statement', epf: 'EPF passbook', ppf: 'PPF statement', zerodha: 'Zerodha tradebook',
+  ibkr: 'IBKR trades', fidelity_open: 'Fidelity open lots', fidelity_closed: 'Fidelity closed lots',
+  hdfc_fd: 'HDFC FD advice', icici_fd: 'ICICI FD advice', sbi_fd: 'SBI FD advice', paasa: 'Paasa statement',
 }

@@ -6,6 +6,7 @@ problem is it imported for real. A dry run does the same with a copy in place of
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -20,6 +21,7 @@ from app.services.imports.trial import assess
 from app.services.inbox.identify import IMPORTABLE
 from app.services.inbox.inbox_service import InboxService, OpenedFile
 from app.services.notifier import INotifier
+from app.services.inbox.expected import missing_statements
 
 logger = logging.getLogger(__name__)
 
@@ -77,8 +79,11 @@ class StatementCheckService:
         if any(f.status == "saved" for f in found.files):
             self._saved()
         waiting = sum(f.status == "waiting" for f in found.files)
-        if waiting and self._notifier is not None:
-            self._notifier.notify("Statements", f"{waiting} file{'s are' if waiting > 1 else ' is'} waiting for you on the Imports page.")
+        missing = len(self.missing(datetime.now()))
+        if (waiting or missing) and self._notifier is not None:
+            said = [f"{waiting} file{'s are' if waiting > 1 else ' is'} waiting for you"] if waiting else []
+            said += [f"{missing} monthly statement{'s have' if missing > 1 else ' has'} not come"] if missing else []
+            self._notifier.notify("Portfolio tracker", " and ".join(said) + ". See the Imports page.")
         return found
 
     def _saved(self) -> None:
@@ -157,6 +162,11 @@ class StatementCheckService:
     def files(self, status: Optional[str] = None) -> list[CheckedFile]:
         with self._workspace.uow_factory() as uow:
             return [CheckedFile.model_validate(r) for r in uow.inbox_files.list(status)]
+
+    def missing(self, now: datetime) -> list[dict]:
+        """Monthly statements that have not come for a member who gets them."""
+        with self._workspace.uow_factory() as uow:
+            return missing_statements(((f.member_id, f.kind, f.received_at) for f in uow.inbox_files.list()), now)
 
     def approve(self, file_id: int, member_id: Optional[int] = None) -> CheckedFile:
         """Save a waiting file in spite of its doubts, provided they are still the ones the user saw."""

@@ -12,11 +12,13 @@ from datetime import datetime, timedelta
 from typing import Callable, Optional
 
 from app.repositories.unit_of_work import IUnitOfWorkFactory
+from app.services.notifier import INotifier
 
 logger = logging.getLogger(__name__)
 
 STATEMENT_DAY = 20
 JOBS = ("prices", "statements")
+_NAMES = {"prices": "The price refresh", "statements": "The statement check"}
 
 
 def _period_start(now: datetime) -> datetime:
@@ -44,10 +46,12 @@ def next_check(now: datetime, last_ok: Optional[datetime]) -> datetime:
 
 
 class Scheduler:
-    def __init__(self, uow_factory: IUnitOfWorkFactory, jobs: dict[str, Callable[[], object]], clock: Callable[[], datetime]):
+    def __init__(self, uow_factory: IUnitOfWorkFactory, jobs: dict[str, Callable[[], object]], clock: Callable[[], datetime],
+                 notifier: Optional[INotifier] = None):
         self._uow_factory = uow_factory
         self._jobs = jobs
         self._clock = clock
+        self._notifier = notifier
 
     def _last_ok(self) -> dict[str, Optional[datetime]]:
         with self._uow_factory() as uow:
@@ -59,8 +63,9 @@ class Scheduler:
         for job in due(self._clock(), self._last_ok()):
             try:
                 self.run(job)
-            except Exception:
-                pass                # recorded; the next tick tries again
+            except Exception as exc:     # recorded; the next tick tries again
+                if self._notifier is not None:
+                    self._notifier.notify("Portfolio tracker", f"{_NAMES[job]} failed: {getattr(exc, 'message', None) or exc}")
             ran.append(job)
         return ran
 

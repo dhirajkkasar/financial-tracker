@@ -276,6 +276,9 @@ Reads a Gmail account that holds only statements, over IMAP with an app password
 - **Schedule** (`services/scheduler.py`, `job_runs`): an hourly tick runs prices + snapshot when the last success is a day old, and the
   statement check from the 20th when there was none since. Only with `INBOX_SYNC_ENABLED=1`. A real Check now counts as the month's check;
   any check that saves takes a snapshot. `fintrack snapshot` is no longer the only source of the Net Worth chart
+- **Imports page** (`/imports`): schedule status, waiting files (Approve/Dismiss), monthly statements not received for 35 days
+  (`expected.py`, `GET /api/inbox/missing`), notes on saved files, recent imports with Undo. Mac notification (`notifier.py`) only for
+  waiting, missing or a failed scheduled run. Inbox and schedule times are local; import batch times are UTC and sent with `Z`
 - **EPF passbook beats auto-fill:** `epf_reconciler.py` lets a passbook row take the place of a stored contribution of the same month and share
 - Tests override `get_secret_store`, `get_mailbox` and `get_backup` (`tests/inbox_fakes.py`, `tests/integration/test_inbox_check.py`)
 

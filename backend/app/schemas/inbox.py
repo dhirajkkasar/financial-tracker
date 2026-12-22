@@ -132,3 +132,9 @@ class ScheduleStatus(BaseModel):
     enabled: bool          # INBOX_SYNC_ENABLED: the server runs the jobs by itself
     prices: JobStatus
     statements: StatementJobStatus
+
+
+class MissingStatement(BaseModel):
+    member_id: int
+    kind: str
+    last_received: datetime

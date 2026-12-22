@@ -635,3 +635,60 @@ export interface ItrForm16Upload {
   input: ItrInput
   warnings: string[]
 }
+
+// ── Statements inbox ────────────────────────────────────────────────────────
+
+export type InboxFileStatus = 'saved' | 'matched' | 'waiting' | 'duplicate' | 'dismissed'
+
+export interface InboxFile {
+  id: number | null
+  filename: string
+  sender: string
+  subject: string
+  received_at: string | null
+  kind: string | null
+  member_id: number | null
+  status: InboxFileStatus
+  reasons: string[]
+  added: number
+  matched: number
+  batch_id: number | null
+}
+
+export interface CheckResult {
+  dry_run: boolean
+  files: InboxFile[]
+  ignored: number
+}
+
+export interface JobStatus {
+  last_ok: string | null
+  last_error: string | null
+}
+
+export interface ScheduleStatus {
+  enabled: boolean
+  prices: JobStatus
+  statements: JobStatus & { next: string }
+}
+
+export interface MissingStatement {
+  member_id: number
+  kind: string
+  last_received: string
+}
+
+export interface ImportBatch {
+  id: number
+  source: string
+  filename: string | null
+  member_id: number | null
+  period_start: string | null
+  period_end: string | null
+  inserted: number
+  skipped: number
+  pruned: number
+  changes: number
+  created_at: string
+  undone_at: string | null
+}

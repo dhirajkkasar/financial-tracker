@@ -3,10 +3,11 @@ from typing import Literal, Optional
 from fastapi import APIRouter, Depends, Query
 
 import os
+from datetime import datetime
 
 from app.api.dependencies import get_inbox_service, get_scheduler, get_statement_check_service
 from app.schemas.inbox import (
-    CheckedFile, CheckResponse, ScheduleStatus,
+    CheckedFile, CheckResponse, MissingStatement, ScheduleStatus,
     ConnectionTestResponse, IdentifiedMessage, InboxMessageHeader, InboxSettingsResponse, InboxSettingsUpdate,
 )
 from app.services.inbox.inbox_service import InboxService
@@ -53,6 +54,12 @@ def check_now(
     """Import what is waiting. Only files that raise no doubt are saved; the others wait with a reason.
     A real check counts as this month's scheduled one."""
     return service.check(dry_run=True) if dry_run else scheduler.run("statements")
+
+
+@router.get("/missing", response_model=list[MissingStatement])
+def missing_statements(service: StatementCheckService = Depends(get_statement_check_service)):
+    """Monthly statements (CDSL, MF Central, NPS, IBKR, Fidelity) not received for 35 days by a member who gets them."""
+    return service.missing(datetime.now())
 
 
 @router.get("/status", response_model=ScheduleStatus)

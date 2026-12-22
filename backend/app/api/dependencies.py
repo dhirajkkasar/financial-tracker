@@ -9,6 +9,7 @@ after migration. All data access goes through a service factory from this file.
 """
 import os
 from datetime import datetime
+from typing import Optional
 
 from fastapi import Depends
 from sqlalchemy.orm import Session
@@ -117,19 +118,20 @@ def get_statement_check_service(
                                  after_save=SnapshotService(db).take_snapshot, notifier=notifier)
 
 
-def _scheduler(db: Session, statements) -> Scheduler:
+def _scheduler(db: Session, statements, notifier: Optional[INotifier] = None) -> Scheduler:
     def prices():
         PriceService(db).refresh_all()
         return SnapshotService(db).take_snapshot()
 
-    return Scheduler(lambda: UnitOfWork(db), {"prices": prices, "statements": statements}, datetime.now)
+    return Scheduler(lambda: UnitOfWork(db), {"prices": prices, "statements": statements}, datetime.now, notifier)
 
 
 def build_scheduler(db: Session) -> Scheduler:
     """For the hourly tick, outside a request: prices + today's snapshot, and the statement check."""
     secrets = get_secret_store()
     inbox = get_inbox_service(db, secrets, get_mailbox(secrets))
-    return _scheduler(db, get_statement_check_service(db, inbox, get_backup(db), get_notifier()).check)
+    notifier = get_notifier()
+    return _scheduler(db, get_statement_check_service(db, inbox, get_backup(db), notifier).check, notifier)
 
 
 def get_scheduler(db: Session = Depends(get_db),

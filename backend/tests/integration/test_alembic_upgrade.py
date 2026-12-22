@@ -5,16 +5,44 @@ import subprocess
 import sys
 from pathlib import Path
 
+from app.models import ImportBatch, ImportChange, InboxFile, InboxMessage, MemberAddress
+
 BACKEND = Path(__file__).resolve().parents[2]
+
+
+def _upgrade(db, revision="head"):
+    run = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", revision], cwd=BACKEND,
+        env={**os.environ, "DATABASE_URL": f"sqlite:///{db}"}, capture_output=True, text=True,
+    )
+    assert run.returncode == 0, run.stderr[-1500:]
+
+
+def _tables(conn):
+    return {r[0] for r in conn.execute("select name from sqlite_master where type='table'")}
 
 
 def test_fresh_sqlite_database_upgrades_to_head(tmp_path):
     db = tmp_path / "fresh.db"
-    run = subprocess.run(
-        [sys.executable, "-m", "alembic", "upgrade", "head"], cwd=BACKEND,
-        env={**os.environ, "DATABASE_URL": f"sqlite:///{db}"}, capture_output=True, text=True,
-    )
-    assert run.returncode == 0, run.stderr[-1500:]
+    _upgrade(db)
     with sqlite3.connect(db) as conn:
-        tables = {r[0] for r in conn.execute("select name from sqlite_master where type='table'")}
-    assert {"itr_returns", "tax_loss_carryforwards", "transactions"} <= tables
+        assert {"itr_returns", "tax_loss_carryforwards", "transactions",
+                "import_batches", "import_changes", "inbox_messages", "inbox_files", "member_addresses"} <= _tables(conn)
+
+
+def test_database_in_use_gains_import_batches_and_keeps_its_rows(tmp_path):
+    db = tmp_path / "used.db"
+    _upgrade(db, "e7a1b2c3d4f5")
+    with sqlite3.connect(db) as conn:
+        assert "import_batches" not in _tables(conn)
+        conn.execute("insert into members (pan, name, is_default, created_at) "
+                     "values ('ABCDE1234F', 'Asha', 1, '2026-01-01 00:00:00')")
+        conn.execute("insert into assets (member_id, name, asset_type, asset_class, currency, is_active, created_at) "
+                     "values (1, 'ACME', 'STOCK_IN', 'EQUITY', 'INR', 1, '2026-01-01 00:00:00')")
+        before = conn.execute("select * from assets").fetchall()
+    _upgrade(db)
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("select * from assets").fetchall() == before
+        for model in (ImportBatch, ImportChange, InboxFile, InboxMessage, MemberAddress):
+            columns = {r[1] for r in conn.execute(f"pragma table_info({model.__tablename__})")}
+            assert columns == {c.name for c in model.__table__.columns}

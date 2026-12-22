@@ -30,7 +30,7 @@ def test_ibkr_endpoint_preview_and_commit_as_stock_us(client, db):
     body = resp.json()
     assert body["new_count"] == 1
 
-    committed = client.post(f"/import/commit-file/{body['preview_id']}").json()
+    committed = client.post(f"/import/commit-file/{body['preview_id']}?accept_risks=true").json()
     assert committed["inserted"] == 1
 
     asset = db.query(Asset).filter(Asset.identifier == "AAPL").first()
@@ -47,4 +47,4 @@ def test_ibkr_endpoint_missing_rate_returns_422(client):
         files={"file": ("fintrack_us_stocks.csv", csv_bytes, "text/csv")},
     )
     assert resp.status_code == 422
-    assert "2026-08" in resp.text
+    assert "July 2026" in resp.text      # the rate for August is that of the end of July

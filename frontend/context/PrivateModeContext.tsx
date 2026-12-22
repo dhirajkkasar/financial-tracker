@@ -15,6 +15,8 @@ export function PrivateModeProvider({ children }: { children: React.ReactNode })
   const [isPrivate, setIsPrivate] = useState(false)
 
   useEffect(() => {
+    // read after hydration on purpose: the static page is built without the saved choice
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setIsPrivate(localStorage.getItem('privateMode') === 'true')
   }, [])
 

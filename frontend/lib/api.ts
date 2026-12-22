@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { Asset, AssetType, Transaction, Valuation, FDDetail, Goal, GoalAllocation, ReturnResult, OverviewReturns, BreakdownResponse, LotsResponse, PaginatedTransactions, AllocationResponse, GainersResponse, ImportantData, BulkReturnResponse, TaxSummaryResponse, UnrealisedResponse, HarvestResponse, PortfolioSnapshot, ItrReturnSummary, ItrReadiness, ItrReturnDetail, ItrDraft, ItrInput, ItrValidation, ItrFiledImport, ItrForm16Upload } from '@/types'
+import { Asset, AssetType, Transaction, Valuation, FDDetail, Goal, GoalAllocation, ReturnResult, OverviewReturns, BreakdownResponse, LotsResponse, PaginatedTransactions, AllocationResponse, GainersResponse, ImportantData, BulkReturnResponse, TaxSummaryResponse, UnrealisedResponse, HarvestResponse, PortfolioSnapshot, ItrReturnSummary, ItrReadiness, ItrReturnDetail, ItrDraft, ItrInput, ItrValidation, ItrFiledImport, ItrForm16Upload, CheckResult, ImportBatch, InboxFile, InboxFileStatus, MissingStatement, ScheduleStatus } from '@/types'
 import { Member } from '@/constants'
 
 export class ApiError extends Error {
@@ -137,13 +137,27 @@ export const api = {
     harvestOpportunities: (memberId: number) =>
       client.get<HarvestResponse>('/tax/harvest-opportunities', { params: { member_id: memberId } }).then((r) => r.data),
   },
+  inbox: {
+    status: () => client.get<ScheduleStatus>('/inbox/status').then((r) => r.data),
+    files: (status?: InboxFileStatus) =>
+      client.get<InboxFile[]>('/inbox/files', { params: status ? { status } : {} }).then((r) => r.data),
+    missing: () => client.get<MissingStatement[]>('/inbox/missing').then((r) => r.data),
+    check: () => client.post<CheckResult>('/inbox/check').then((r) => r.data),
+    approve: (fileId: number, memberId?: number) =>
+      client.post<InboxFile>(`/inbox/files/${fileId}/approve`, null, { params: memberId ? { member_id: memberId } : {} }).then((r) => r.data),
+    dismiss: (fileId: number) => client.post<InboxFile>(`/inbox/files/${fileId}/dismiss`).then((r) => r.data),
+  },
+  importBatches: {
+    list: () => client.get<ImportBatch[]>('/import/batches').then((r) => r.data),
+    undo: (batchId: number) => client.post<ImportBatch>(`/import/batches/${batchId}/undo`).then((r) => r.data),
+  },
   snapshots: {
     list: (from?: string, to?: string, memberIds?: number[]) =>
       client.get<PortfolioSnapshot[]>('/snapshots', {
         params: { from, to, ...(memberIds?.length ? { member_ids: memberIds.join(',') } : {}) },
       }).then((r) => r.data),
     take: () =>
-      client.post<{ date: string; total_value_inr: number }>('/snapshots').then((r) => r.data),
+      client.post<{ date: string; total_value_inr: number }>('/snapshots/take').then((r) => r.data),
   },
   itr: {
     fiscalYears: () =>

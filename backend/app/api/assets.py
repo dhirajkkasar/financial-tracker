@@ -1,10 +1,11 @@
 from typing import Optional
 from fastapi import APIRouter, Depends, Query, status
 
-from app.api.dependencies import get_asset_service
+from app.api.dependencies import get_entry_rules, get_asset_service
 from app.models.asset import AssetType, AssetClass
 from app.schemas.asset import AssetCreate, AssetUpdate, AssetResponse
 from app.services.asset_service import AssetService
+from app.services.entry_rules import EntryRules
 
 router = APIRouter(prefix="/assets", tags=["assets"])
 
@@ -13,7 +14,10 @@ router = APIRouter(prefix="/assets", tags=["assets"])
 def create_asset(
     body: AssetCreate,
     service: AssetService = Depends(get_asset_service),
+    confirm: bool = Query(False, description="The risk of typing this in was shown and accepted"),
+    rules: EntryRules = Depends(get_entry_rules),
 ):
+    rules.allow_new(body.asset_type, confirm, body.identifier)
     return service.create(body)
 
 
@@ -39,10 +43,21 @@ def update_asset(
     asset_id: int,
     body: AssetUpdate,
     service: AssetService = Depends(get_asset_service),
+    confirm: bool = Query(False, description="The risk of typing this in was shown and accepted"),
+    rules: EntryRules = Depends(get_entry_rules),
 ):
+    rules.allow_change(asset_id, confirm)
+    if body.asset_type is not None:
+        rules.allow_new(body.asset_type, confirm, body.identifier)
     return service.update(asset_id, body)
 
 
 @router.delete("/{asset_id}", response_model=AssetResponse)
-def delete_asset(asset_id: int, service: AssetService = Depends(get_asset_service)):
+def delete_asset(
+    asset_id: int,
+    service: AssetService = Depends(get_asset_service),
+    confirm: bool = Query(False, description="The risk of typing this in was shown and accepted"),
+    rules: EntryRules = Depends(get_entry_rules),
+):
+    rules.allow_change(asset_id, confirm)
     return service.delete(asset_id)

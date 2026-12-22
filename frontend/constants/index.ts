@@ -63,19 +63,45 @@ export const ASSET_TYPE_COLORS: Record<AssetType, string> = {
 
 export const XIRR_THRESHOLDS = { good: 0.12, average: 0.08 }
 
-export const NAV_TABS = [
-  { label: 'Overview', href: '/' },
-  { label: 'Stocks', href: '/stocks' },
-  { label: 'Mutual Funds', href: '/mutual-funds' },
-  { label: 'Deposits', href: '/deposits' },
-  { label: 'PPF', href: '/ppf' },
-  { label: 'EPF', href: '/epf' },
-  { label: 'NPS', href: '/nps' },
-  { label: 'US Stocks', href: '/us-stocks' },
-  { label: 'Gold', href: '/gold' },
-  { label: 'Real Estate', href: '/real-estate' },
-  { label: 'Goals', href: '/goals' },
-  { label: 'Tax', href: '/tax' },
-  { label: 'ITR', href: '/itr' },
-  { label: 'Personal Info', href: '/personal-info' },
-] as const
+export interface NavPage { label: string; href: string }
+export interface NavGroup { label: string; pages: readonly NavPage[] }
+
+// Main tabs; a group with several pages shows them as subtabs and opens the first. Page addresses never change.
+export const NAV_GROUPS: readonly NavGroup[] = [
+  { label: 'Overview', pages: [{ label: 'Overview', href: '/' }] },
+  { label: 'Equity', pages: [
+    { label: 'Mutual Funds', href: '/mutual-funds' },
+    { label: 'Stocks', href: '/stocks' },
+    { label: 'US Stocks', href: '/us-stocks' },
+  ] },
+  { label: 'Fixed', pages: [
+    { label: 'FD', href: '/deposits' },
+    { label: 'PPF', href: '/ppf' },
+    { label: 'EPF', href: '/epf' },
+    { label: 'NPS', href: '/nps' },
+  ] },
+  { label: 'Gold', pages: [{ label: 'Gold', href: '/gold' }] },
+  { label: 'Real Estate', pages: [{ label: 'Real Estate', href: '/real-estate' }] },
+  { label: 'Tax', pages: [
+    { label: 'ITR', href: '/itr' },
+    { label: 'Tax', href: '/tax' },
+  ] },
+  { label: 'Goals', pages: [{ label: 'Goals', href: '/goals' }] },
+  { label: 'Personal Info', pages: [{ label: 'Personal Info', href: '/personal-info' }] },
+  { label: 'Imports', pages: [{ label: 'Imports', href: '/imports' }] },
+]
+
+// The page an asset detail belongs under, for highlighting the navigation
+export const ASSET_TYPE_PAGE: Record<string, string> = {
+  STOCK_IN: '/stocks', MF: '/mutual-funds', STOCK_US: '/us-stocks', RSU: '/us-stocks',
+  FD: '/deposits', RD: '/deposits', PPF: '/ppf', EPF: '/epf', NPS: '/nps',
+  GOLD: '/gold', SGB: '/gold', REAL_ESTATE: '/real-estate',
+}
+
+// What each kind of statement or import is called on the Imports page
+export const STATEMENT_LABELS: Record<string, string> = {
+  cas: 'CAMS statement', cdsl: 'CDSL eCAS', mfcentral: 'MF Central CAS', mfu: 'MFU statement',
+  nps: 'NPS statement', epf: 'EPF passbook', ppf: 'PPF statement', zerodha: 'Zerodha tradebook',
+  ibkr: 'IBKR trades', fidelity_open: 'Fidelity open lots', fidelity_closed: 'Fidelity closed lots',
+  hdfc_fd: 'HDFC FD advice', icici_fd: 'ICICI FD advice', sbi_fd: 'SBI FD advice', paasa: 'Paasa weekly snapshot', paasa_order: 'Paasa order',
+}

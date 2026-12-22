@@ -67,3 +67,11 @@ export function formatMFCategory(raw: string | null | undefined): string {
 export function maskPan(pan: string): string {
   return pan.length >= 6 ? `XXXX${pan.slice(4, 8)}${pan.slice(-1)}` : pan
 }
+
+/** Day, month and time, e.g. "22 Dec 2026, 11:27". Null shows as "—". */
+export const formatDateTime = (iso: string | null | undefined): string => {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return '—'
+  return d.toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
+}

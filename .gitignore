@@ -40,3 +40,6 @@ backend/fixtures/.worktrees/
 
 # Remove pdf fixtures from git tracking, as they are large and can be regenerated from the original source files if needed.
 backend/tests/fixtures/*.pdf
+
+# Local issue tracker: notes hold real personal figures, the repo is public
+.scratch/

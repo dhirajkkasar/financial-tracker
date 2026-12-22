@@ -44,7 +44,6 @@ export default function OverviewPage() {
     else { setBdSortKey(key); setBdSortDir('desc') }
   }
 
-  const totalInvested = overview?.total_invested ?? 0
   const totalCurrentValue = overview?.total_current_value ?? 0
   const sortedBreakdown = [...breakdown].sort((a, b) => {
     const nullLast = (v: number | string | null) =>
@@ -68,10 +67,12 @@ export default function OverviewPage() {
     return bdSortDir === 'asc' ? na - nb : nb - na
   })
 
-  function BdTh({ k, label, align = 'right' }: { k: BdSortKey; label: string; align?: 'left' | 'right' }) {
+  // a plain function, not a component: a component defined during render is remade on every render
+  function bdTh(k: BdSortKey, label: string, align: 'left' | 'right' = 'right') {
     const active = bdSortKey === k
     return (
       <th
+        key={k}
         onClick={() => bdHandleSort(k)}
         className={`pb-3 text-[10px] font-semibold uppercase tracking-[0.1em] cursor-pointer select-none transition-colors ${align === 'right' ? 'text-right' : 'text-left'} ${active ? 'text-secondary' : 'text-tertiary hover:text-secondary'}`}
       >
@@ -247,13 +248,13 @@ export default function OverviewPage() {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border">
-                <BdTh k="asset_type" label="Asset Type" align="left" />
-                <BdTh k="share" label="Share" />
-                <BdTh k="total_invested" label="Invested" />
-                <BdTh k="total_current_value" label="Current Value" />
-                <BdTh k="xirr" label="XIRR" />
-                <BdTh k="current_pnl" label="Current P&L" />
-                <BdTh k="alltime_pnl" label="All-time P&L" />
+                {bdTh('asset_type', 'Asset Type', 'left')}
+                {bdTh('share', 'Share')}
+                {bdTh('total_invested', 'Invested')}
+                {bdTh('total_current_value', 'Current Value')}
+                {bdTh('xirr', 'XIRR')}
+                {bdTh('current_pnl', 'Current P&L')}
+                {bdTh('alltime_pnl', 'All-time P&L')}
               </tr>
             </thead>
             <tbody>

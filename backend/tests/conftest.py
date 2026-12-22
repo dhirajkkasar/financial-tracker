@@ -1,12 +1,29 @@
+import os
+
+os.environ["ALLOW_MANUAL_ENTRY"] = "1"      # tests set up holdings through the API; test_entry_rules.py turns the rules on
+
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from app.database import Base, get_db
+from app.api import dependencies
 from app.main import app
+from app.services.foreign_market_data import ForeignMarketData
+from app.services.sbi_rates import SbiMonthlyRates
 from fastapi.testclient import TestClient
 
 SQLALCHEMY_TEST_URL = "sqlite:///:memory:"
+
+
+@pytest.fixture(autouse=True)
+def no_exchange_rates(monkeypatch):
+    """Tests never fetch SBI's rates. Those that need some replace usd_rates themselves."""
+    def offline(self):
+        raise ValueError("Could not fetch the SBI exchange rates")
+
+    monkeypatch.setattr(ForeignMarketData, "usd_rates", offline)
+    monkeypatch.setattr(dependencies, "_sbi_rates", SbiMonthlyRates(ForeignMarketData()))
 
 
 class _ApiClient:

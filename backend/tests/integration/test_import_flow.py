@@ -59,7 +59,7 @@ class TestBrokerCSVPreview:
         new_count = preview_data["new_count"]
 
         # Step 2: Commit
-        resp = client.post(f"/import/commit-file/{preview_id}")
+        resp = client.post(f"/import/commit-file/{preview_id}?accept_risks=true")
         assert resp.status_code == 200
         commit_data = resp.json()
         assert commit_data["inserted"] == new_count
@@ -72,7 +72,7 @@ class TestBrokerCSVPreview:
             files={"file": ("tradebook.csv", zerodha_csv_bytes, "text/csv")},
         )
         preview_id = resp.json()["preview_id"]
-        client.post(f"/import/commit-file/{preview_id}")
+        client.post(f"/import/commit-file/{preview_id}?accept_risks=true")
 
         # Second preview of the same file — all should be duplicates now
         resp = client.post(
@@ -91,7 +91,7 @@ class TestBrokerCSVPreview:
             files={"file": ("tradebook.csv", zerodha_csv_bytes, "text/csv")},
         )
         preview_id = resp.json()["preview_id"]
-        client.post(f"/import/commit-file/{preview_id}")
+        client.post(f"/import/commit-file/{preview_id}?accept_risks=true")
 
         # Second import: preview then commit
         resp = client.post(
@@ -100,12 +100,12 @@ class TestBrokerCSVPreview:
         )
         preview_id = resp.json()["preview_id"]
 
-        resp = client.post(f"/import/commit-file/{preview_id}")
+        resp = client.post(f"/import/commit-file/{preview_id}?accept_risks=true")
         assert resp.status_code == 200
         assert resp.json()["inserted"] == 0
 
     def test_commit_expired_preview_id_returns_404(self, client):
-        resp = client.post(f"/import/commit-file/{uuid.uuid4()}")
+        resp = client.post(f"/import/commit-file/{uuid.uuid4()}?accept_risks=true")
         assert resp.status_code == 404
 
     def test_commit_missing_preview_id_returns_422(self, client):
@@ -134,7 +134,7 @@ class TestNPSCSVPreview:
         preview_id = resp.json()["preview_id"]
         new_count = resp.json()["new_count"]
 
-        resp = client.post(f"/import/commit-file/{preview_id}")
+        resp = client.post(f"/import/commit-file/{preview_id}?accept_risks=true")
         assert resp.status_code == 200
         assert resp.json()["inserted"] == new_count
 
@@ -145,7 +145,7 @@ class TestNPSCSVPreview:
             files={"file": ("nps.csv", nps_csv_bytes, "text/csv")},
         )
         preview_id = resp.json()["preview_id"]
-        client.post(f"/import/commit-file/{preview_id}")
+        client.post(f"/import/commit-file/{preview_id}?accept_risks=true")
 
         # Second import — all duplicates
         resp = client.post(
@@ -180,7 +180,7 @@ class TestCASPDFPreview:
         preview_id = resp.json()["preview_id"]
         new_count = resp.json()["new_count"]
 
-        resp = client.post(f"/import/commit-file/{preview_id}")
+        resp = client.post(f"/import/commit-file/{preview_id}?accept_risks=true")
         assert resp.status_code == 200
         assert resp.json()["inserted"] == new_count
 
@@ -192,7 +192,7 @@ class TestCASPDFPreview:
                 files={"file": ("cas.pdf", b"fake", "application/pdf")},
             )
             preview_id = resp.json()["preview_id"]
-            client.post(f"/import/commit-file/{preview_id}")
+            client.post(f"/import/commit-file/{preview_id}?accept_risks=true")
 
             resp = client.post(
                 "/import/preview-file?source=cas&format=pdf",
@@ -224,30 +224,33 @@ class TestPPFImport:
                       asset_type=AssetType.PPF, asset_class=AssetClass.DEBT, currency="INR")
         db.add(asset); db.commit()
         preview = self._post_ppf(client).json()
-        commit_resp = client.post(f"/import/commit-file/{preview['preview_id']}")
+        commit_resp = client.post(f"/import/commit-file/{preview['preview_id']}?accept_risks=true")
         assert commit_resp.status_code == 200
         data = commit_resp.json()
         assert data["inserted"] == 2
         assert data["skipped"] == 0
 
     def test_ppf_import_creates_valuation(self, client, db):
+        from app.repositories.unit_of_work import UnitOfWork
         from app.models.asset import Asset, AssetType, AssetClass
         asset = Asset(name="PPF - SBI", identifier="10000000001",
                       asset_type=AssetType.PPF, asset_class=AssetClass.DEBT, currency="INR")
         db.add(asset); db.commit()
         preview = self._post_ppf(client).json()
-        commit_resp = client.post(f"/import/commit-file/{preview['preview_id']}")
-        data = commit_resp.json()
-        assert data.get("valuation_created") is True or data.get("inserted") >= 0
+        commit_resp = client.post(f"/import/commit-file/{preview['preview_id']}?accept_risks=true")
+        assert commit_resp.status_code == 200
+        db.expire_all()
+        assert [(v.date, v.value_inr) for v in UnitOfWork(db).valuations.list_by_asset(asset.id)] == [
+            (PARSED_PPF_CSV.closing_valuation_date, round(PARSED_PPF_CSV.closing_valuation_inr * 100))]
 
     def test_ppf_reimport_is_idempotent(self, client, db):
         from app.models.asset import Asset, AssetType, AssetClass
         asset = Asset(name="PPF - SBI", identifier="10000000001",
                       asset_type=AssetType.PPF, asset_class=AssetClass.DEBT, currency="INR")
         db.add(asset); db.commit()
-        first_preview = self._post_ppf(client).json(); client.post(f"/import/commit-file/{first_preview['preview_id']}")
+        first_preview = self._post_ppf(client).json(); client.post(f"/import/commit-file/{first_preview['preview_id']}?accept_risks=true")
         second_preview = self._post_ppf(client).json()
-        second_commit = client.post(f"/import/commit-file/{second_preview['preview_id']}")
+        second_commit = client.post(f"/import/commit-file/{second_preview['preview_id']}?accept_risks=true")
         assert second_commit.status_code == 200
         assert second_commit.json()["inserted"] == 0
         assert second_commit.json()["skipped"] >= 0
@@ -282,6 +285,52 @@ class TestEPFImport:
                 files={"file": ("epf.pdf", b"fake", "application/pdf")},
             )
 
+    def test_passbook_replaces_a_differing_auto_filled_month(self, client, db):
+        """EPF auto-fill repeats the last month's amounts; the passbook says what was really paid."""
+        import copy
+        from datetime import date as _date
+        from app.models.transaction import Transaction, TransactionType
+        asset = self._make_epf_asset(db)
+        db.add(Transaction(asset_id=asset.id, txn_id="epf_auto_filled", type=TransactionType.CONTRIBUTION,
+                           date=_date(2025, 4, 30), amount_inr=-2300000, notes="Employee Share"))
+        db.commit()
+        with patch("app.importers.epf_pdf_importer.EPFPDFImporter") as MockEPF:
+            MockEPF.return_value.parse.return_value = copy.deepcopy(PARSED_EPF)
+            preview = client.post("/import/preview-file?source=epf&format=pdf", files={"file": ("epf.pdf", b"fake", "application/pdf")}).json()
+        client.post(f"/import/commit-file/{preview['preview_id']}?accept_risks=true")
+        db.expire_all()
+        april = [t.amount_inr for t in db.query(Transaction).filter(Transaction.asset_id == asset.id, Transaction.notes == "Employee Share",
+                                                                     Transaction.date == _date(2025, 4, 30))]
+        assert april == [-2400000]
+
+    @pytest.mark.parametrize("estimate", [(-24000, -22000, -1250), (-23000, -21000, -1250)])
+    def test_auto_fill_then_passbook_leaves_one_row_per_month_and_share(self, client, db, estimate):
+        """Auto-fill repeats March; the April passbook then brings the same amounts, or others."""
+        import copy
+        from collections import Counter
+        from datetime import date as _date
+        from app.models.transaction import Transaction, TransactionType
+        from app.services.epf_auto_contrib_service import EPFAutoContribService
+        asset = self._make_epf_asset(db)
+        for notes, amount in zip(("Employee Share", "Employer Share", "Pension Contribution (EPS)"), estimate):
+            db.add(Transaction(asset_id=asset.id, txn_id=f"epf_march_{notes}", type=TransactionType.CONTRIBUTION,
+                               date=_date(2025, 3, 31), amount_inr=amount * 100, notes=notes))
+        db.commit()
+        assert EPFAutoContribService(db).backfill_missing_contributions(today=_date(2025, 5, 15))["months_inserted"] == 1
+        db.rollback()           # what the service did not commit is gone, as when the server closes its session
+        assert db.query(Transaction).filter(Transaction.asset_id == asset.id).count() == 6
+        with patch("app.importers.epf_pdf_importer.EPFPDFImporter") as MockEPF:
+            MockEPF.return_value.parse.return_value = copy.deepcopy(PARSED_EPF)
+            preview = client.post("/import/preview-file?source=epf&format=pdf", files={"file": ("epf.pdf", b"fake", "application/pdf")}).json()
+        client.post(f"/import/commit-file/{preview['preview_id']}?accept_risks=true")
+        db.expire_all()
+        rows = db.query(Transaction).filter(Transaction.asset_id == asset.id, Transaction.type == TransactionType.CONTRIBUTION)
+        per_month = Counter((t.date.year, t.date.month, t.notes) for t in rows)
+        assert max(per_month.values()) == 1
+        assert {t.notes: t.amount_inr for t in rows if (t.date.year, t.date.month) == (2025, 4)}["Employee Share"] == -2400000
+        # and a later start fills nothing again
+        assert EPFAutoContribService(db).backfill_missing_contributions(today=_date(2025, 5, 15))["months_inserted"] == 0
+
     def test_epf_import_returns_200(self, client, db):
         self._make_epf_asset(db)
         resp = self._post_epf(client)
@@ -290,7 +339,7 @@ class TestEPFImport:
     def test_epf_import_writes_transactions(self, client, db):
         self._make_epf_asset(db)
         preview = self._post_epf(client).json()
-        commit_resp = client.post(f"/import/commit-file/{preview['preview_id']}")
+        commit_resp = client.post(f"/import/commit-file/{preview['preview_id']}?accept_risks=true")
         assert commit_resp.status_code == 200
         data = commit_resp.json()
         assert data["inserted"] > 0
@@ -301,7 +350,7 @@ class TestEPFImport:
         from app.models.asset import Asset, AssetType
         self._make_epf_asset(db)
         preview = self._post_epf(client).json()
-        client.post(f"/import/commit-file/{preview['preview_id']}")
+        client.post(f"/import/commit-file/{preview['preview_id']}?accept_risks=true")
         eps_asset = db.query(Asset).filter(
             Asset.identifier == f"{EPF_MEMBER_ID}_EPS"
         ).first()
@@ -310,7 +359,7 @@ class TestEPFImport:
     def test_epf_import_creates_epf_valuation(self, client, db):
         self._make_epf_asset(db)
         preview = self._post_epf(client).json()
-        commit_resp = client.post(f"/import/commit-file/{preview['preview_id']}")
+        commit_resp = client.post(f"/import/commit-file/{preview['preview_id']}?accept_risks=true")
         data = commit_resp.json()
         assert data.get("epf_valuation_created") is True or data.get("inserted") >= 0
 
@@ -327,9 +376,9 @@ class TestEPFImport:
     def test_epf_reimport_is_idempotent(self, client, db):
         self._make_epf_asset(db)
         first = self._post_epf(client).json()
-        client.post(f"/import/commit-file/{first['preview_id']}")
+        client.post(f"/import/commit-file/{first['preview_id']}?accept_risks=true")
         second = self._post_epf(client).json()
-        second_committed = client.post(f"/import/commit-file/{second['preview_id']}")
+        second_committed = client.post(f"/import/commit-file/{second['preview_id']}?accept_risks=true")
         assert second_committed.status_code == 200
         assert second_committed.json()["inserted"] == 0
         assert second_committed.json()["skipped"] >= 0
@@ -374,7 +423,7 @@ class TestBrokerCSVAutoInactive:
         )
         assert resp.status_code == 200
         preview_id = resp.json()["preview_id"]
-        resp = client.post(f"/import/commit-file/{preview_id}")
+        resp = client.post(f"/import/commit-file/{preview_id}?accept_risks=true")
         assert resp.status_code == 200
         return resp.json()
 
@@ -459,7 +508,7 @@ class TestBrokerCSVAutoInactive:
         ):
             self._import(client, self._make_csv(rows))
 
-        mock_instance.process_asset.assert_called_once()
+        mock_instance.process_asset.assert_called()        # once on the trial copy, once for real
 
     def test_corp_actions_failure_does_not_break_import(self, client):
         """If CorpActionsService raises, the import commit still returns 200."""

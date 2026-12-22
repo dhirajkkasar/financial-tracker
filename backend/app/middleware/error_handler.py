@@ -28,6 +28,26 @@ class DuplicateError(AppError):
     code = "DUPLICATE"
 
 
+class ConflictError(AppError):
+    status_code = 409
+    code = "CONFLICT"
+
+
+class ForbiddenError(AppError):
+    status_code = 403
+    code = "NOT_ALLOWED"
+
+
+class ConfirmationNeeded(AppError):
+    """The message says what is at risk. The same request with the confirmation goes through."""
+    status_code = 409
+    code = "CONFIRMATION_NEEDED"
+
+
+class BackupFailed(AppError):
+    code = "BACKUP_FAILED"
+
+
 class ValidationError(AppError):
     status_code = 422
     code = "VALIDATION_ERROR"

@@ -30,10 +30,12 @@ class CasSnapshotRepository:
         self.db.refresh(snap)
         return snap
 
-    def get_latest_by_asset_id(self, asset_id: int) -> Optional[CasSnapshot]:
+    def get_latest_by_asset_id(self, asset_id: int, before: Optional[date] = None) -> Optional[CasSnapshot]:
+        query = self.db.query(CasSnapshot).filter(CasSnapshot.asset_id == asset_id)
+        if before is not None:
+            query = query.filter(CasSnapshot.date < before)
         return (
-            self.db.query(CasSnapshot)
-            .filter(CasSnapshot.asset_id == asset_id)
+            query
             .order_by(CasSnapshot.date.desc(), CasSnapshot.created_at.desc())
             .first()
         )

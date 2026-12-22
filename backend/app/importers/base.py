@@ -63,6 +63,41 @@ class ParsedFundSnapshot:
     holder_pan: Optional[str] = None
 
 
+@dataclass(frozen=True)
+class ParsedDeposit:
+    """The terms printed on a fixed deposit advice."""
+    bank: str
+    account: str
+    principal_inr: float
+    rate_pct: float
+    start_date: date
+    maturity_date: date
+    maturity_inr: float
+    compounding: str = "QUARTERLY"
+
+    @property
+    def identifier(self) -> str:
+        # A renewal keeps the account number, but is a new deposit.
+        return f"{self.bank}:{self.account}:{self.start_date}"
+
+
+@dataclass(frozen=True)
+class ClosingUnits:
+    """Units of one holding at the end of a statement, as printed."""
+    name: str
+    day: date
+    units: float
+
+
+@dataclass(frozen=True)
+class DematHolding:
+    """Units of one security in a demat account, as printed."""
+    isin: str
+    name: str
+    day: date
+    units: float
+
+
 @dataclass
 class ImportResult:
     """Result of parsing a file."""
@@ -70,7 +105,10 @@ class ImportResult:
     transactions: list[ParsedTransaction] = field(default_factory=list)
     snapshots: list[ParsedFundSnapshot] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
-    warnings: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)       # something may be wrong
+    risks: list[str] = field(default_factory=list)          # warnings, and what a trial import showed
+    notices: list[str] = field(default_factory=list)        # worth showing, nothing wrong
+    notes: list[str] = field(default_factory=list)          # shown with what a trial import showed
     duplicate_count: int = 0
     # Every parsed txn_id before deduplication (superset of transactions'
     # ids). Snapshot sources (fidelity_open) use it to tell unchanged rows
@@ -79,6 +117,24 @@ class ImportResult:
     # CAS only: (id of a stored row, the same row as parsed now). Commit refreshes these
     # in place instead of inserting a second copy.
     superseded: list[tuple[int, ParsedTransaction]] = field(default_factory=list)
+    # Rows the deduplicator left out because their txn_id is already stored.
+    recognised: list[ParsedTransaction] = field(default_factory=list)
+    # NPS only.
+    closing_units: list[ClosingUnits] = field(default_factory=list)
+    # CDSL only: compared with the tracker, never imported.
+    demat: list[DematHolding] = field(default_factory=list)
+    # Paasa weekly snapshot: the account's holdings (isin is the ticker), compared with the Paasa trades stored.
+    account: list[DematHolding] = field(default_factory=list)
+    statement_start: Optional[date] = None
+    # Fidelity only: the share it is about, and whether another file may settle its warnings.
+    ticker: str = ""
+    needs_another_file: bool = False
+    # FD advices only: the terms, and the stored FD they are about if there is one.
+    deposit: Optional[ParsedDeposit] = None
+    deposit_asset_id: Optional[int] = None
+    # First and last transaction dates in the file, duplicates included.
+    period_start: Optional[date] = None
+    period_end: Optional[date] = None
     closing_valuation_inr: Optional[float] = None
     closing_valuation_date: Optional[date] = None
     closing_valuation_source: Optional[str] = None

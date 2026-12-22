@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.services.notifier import INotifier, MacNotifier, NullNotifier
 from app.services.scheduler import Scheduler
+from app.services.inbox.summary import GmailSender, MonthlySummary, check_and_report
 from app.importers.pipeline import ImportPipeline
 from app.importers.registry import ImporterRegistry
 from app.repositories.local_backup import IBackup, LocalBackup
@@ -131,7 +132,11 @@ def build_scheduler(db: Session) -> Scheduler:
     secrets = get_secret_store()
     inbox = get_inbox_service(db, secrets, get_mailbox(secrets))
     notifier = get_notifier()
-    return _scheduler(db, get_statement_check_service(db, inbox, get_backup(db), notifier).check, notifier)
+    checker = get_statement_check_service(db, inbox, get_backup(db), notifier)
+    returns = PortfolioReturnsService(db, DefaultReturnsStrategyRegistry())
+    summary = MonthlySummary(lambda: UnitOfWork(db), overview=returns.get_overview, breakdown=returns.get_breakdown,
+                             missing=lambda: checker.missing(datetime.now()), sender=GmailSender(secrets))
+    return _scheduler(db, check_and_report(checker.check, summary, notifier), notifier)
 
 
 def get_scheduler(db: Session = Depends(get_db),

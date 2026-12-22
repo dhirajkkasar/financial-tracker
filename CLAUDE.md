@@ -299,6 +299,7 @@ match when set and found; otherwise it falls back to FIFO with a warning log.
   in `foreign_market_data.py`. None within 7 days of that month's end, or a month not over yet: the file waits. Never fall back to another month
 - **Ticker** (Fidelity): from the email subject, else the only Fidelity holding. A ticker not held yet is a warning
 - **Share source** (closed lots): from the stored lots; only an unknown one is a warning
+- **Each sold portion is a lot of its own** (closed lots get their own `lot_id`), so a sale keeps its cost; vests are told apart by acquisition date + cost per share
 - **A lot may only shrink by what was sold from it** since the last snapshot (`compare_lots()`); otherwise the open lots file waits for the
   closed one. `result.needs_another_file` makes the inbox check try it again after other files were saved
 - Tests are offline: `conftest.py` makes `usd_rates` fail, and tests that need rates replace it

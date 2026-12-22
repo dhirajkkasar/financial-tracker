@@ -152,15 +152,15 @@ def test_open_and_closed_share_lot_ids(client, db):
     assert len(rows) == 8  # 2 open + 6 closed
     sells = [t for t in rows if _ttype(t) == "SELL"]
     assert len(sells) == 3
-    lots = {t.lot_id for t in rows}
-    # One economic lot per (acquired date, unit cost): Mar-10 and Jun-20
-    assert len(lots) == 2
+    # Two vests (acquired date, unit cost): Mar-10 and Jun-20. Each sold portion is a lot of its own.
+    assert len({(t.date, round(t.price_per_unit)) for t in rows if _ttype(t) != "SELL"}) == 2
+    assert len({t.lot_id for t in rows}) == 2 + 3
     for sell in sells:
         siblings = [t for t in rows if t.lot_id == sell.lot_id and _ttype(t) != "SELL"]
         assert siblings, "every SELL shares its lot with an acquisition leg"
     # SP legs are BUY (open remainder + closed STC acquisition leg)
-    jun_lot = next(t.lot_id for t in rows if t.date == date(2025, 6, 20))
-    jun_types = {_ttype(t) for t in rows if t.lot_id == jun_lot}
+    jun_lots = {t.lot_id for t in rows if t.date == date(2025, 6, 20)}
+    jun_types = {_ttype(t) for t in rows if t.lot_id in jun_lots}
     assert jun_types == {"BUY", "SELL"}
 
 

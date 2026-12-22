@@ -150,3 +150,15 @@ def test_another_members_lots_are_never_removed(api, box, db, rates, members):
                  files={"file": ("a.csv", open_lots(JUNE))}, data={"user_inputs": json.dumps({"ticker": "ACME"})})
     api.post(f"/import/commit-file/{r.json()['preview_id']}?accept_risks=true")
     assert held(db) == 65
+
+
+def test_each_sale_keeps_its_own_cost(client, db):
+    """Two sales from one vest, imported a year apart at different rates: neither changes the other's gain."""
+    from app.engine.lot_helper import LotHelper
+    for sold, rate in ((date(2025, 6, 10), 80.0), (date(2026, 6, 10), 90.0)):
+        months = {"2025-03": rate, f"{sold:%Y-%m}": rate}
+        body = upload(client, "fidelity_closed", closed_lots(("Mar/10/2025", 5, sold)), {"ticker": "ACME", "exchange_rates": months}).json()
+        client.post(f"/import/commit-file/{body['preview_id']}?accept_risks=true")
+    helper = LotHelper(stcg_days=730)
+    gains = [round(m["realised_gain_inr"]) for m in helper.match(*helper.build_lots_sells(rows(db)))]
+    assert gains == [5 * 20 * 80, 5 * 20 * 90]

@@ -114,8 +114,9 @@ def _read_rows(file_bytes: bytes) -> list[dict]:
     return rows
 
 
-def _lot_id(ticker: str, acq_iso: str, cbs_cents: int) -> str:
-    return str(uuid.uuid5(_LOT_NAMESPACE, f"fidelity-lot|{ticker}|{acq_iso}|{cbs_cents}"))
+def _lot_id(ticker: str, acq_iso: str, cbs_cents: int, sale: str = "") -> str:
+    key = f"fidelity-lot|{ticker}|{acq_iso}|{cbs_cents}" + (f"|{sale}" if sale else "")
+    return str(uuid.uuid5(_LOT_NAMESPACE, key))
 
 
 def _txn_id(prefix: str, *parts: str) -> str:
@@ -341,7 +342,8 @@ class FidelityClosedLotsImporter(_FidelityLotsBase):
         acq_type = _acq_type(source)
         cbs_cents = round(cost_share * 100)
         qty_int = round(qty * 10000)
-        lot = _lot_id(ticker, acq.isoformat(), cbs_cents)
+        # Each sold portion is a lot of its own, so its cost (and the rate it was converted at) stays its own.
+        lot = _lot_id(ticker, acq.isoformat(), cbs_cents, f"sold {sold.isoformat()} {qty_int}")
         vest_leg = ParsedTransaction(
             source=self.source,
             asset_name=ticker,

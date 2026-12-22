@@ -196,6 +196,9 @@ catches up when it is back:
 
 - **Prices and a snapshot** (the Net Worth chart) once a day
 - **The statement check** once a month, from the 20th; a month missed is caught up by the next check. A real **Check now** counts
+- After the monthly check, an email from the statements mailbox to the default member's own address: net worth and its change,
+  returns by type, what came, what waits or is missing, and FDs maturing in 45 days. Amounts are in; PANs, account numbers
+  and file names are not
 - A Mac notification when a file waits for you. A failed run is tried again an hour later; `GET /api/inbox/status` shows the last error
 
 EPF has no monthly statement, so `EPF_AUTOFILL_ON_STARTUP=1` adds each month's contribution with the last month's amounts. When a

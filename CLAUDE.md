@@ -166,7 +166,7 @@ Hash must be **stable across re-imports** — never include internal DB IDs in t
 - Tax endpoints (`/api/tax/summary`, `/api/tax/unrealised`, `/api/tax/harvest-opportunities`) require `?member_id=<id>` (single, per-PAN)
 - Snapshots are stored per-member; listing returns date-aggregated totals
 - **CLI:** `add-member --pan ABCDE1234F --member-name "Asha"`; all import commands require `--pan <PAN>`; `resolve_or_create_member(pan)` looks up via `GET /api/members` and prompts for a name to create one if not found
-- **Frontend:** Global `MemberSelector` multi-select in header (persisted to localStorage); tax page has independent single-select picker
+- **Frontend:** one global `MemberSelector` in the top bar (persisted to localStorage), never on a page of its own; hidden where figures do not follow it (`NO_MEMBER_FILTER` in `TabNavClient.tsx`: tax and ITR have their own one-PAN picker). The Net Worth chart follows it too (`GET /api/snapshots?member_ids=`)
 
 ### Asset Types
 `STOCK_IN`, `STOCK_US`, `MF`, `FD`, `RD`, `PPF`, `EPF`, `NPS`, `GOLD`, `SGB`, `REAL_ESTATE`, `RSU`

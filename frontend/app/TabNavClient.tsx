@@ -4,8 +4,12 @@ import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { ASSET_TYPE_PAGE, NavGroup } from '@/constants'
 import { api } from '@/lib/api'
+import MemberSelector from '@/components/ui/MemberSelector'
 import { usePrivateMode } from '@/context/PrivateModeContext'
 import { useDarkMode } from '@/context/DarkModeContext'
+
+// Pages whose figures do not follow the member selection: their own one-PAN picker, or not per member
+const NO_MEMBER_FILTER = ['/tax', '/itr', '/goals', '/imports', '/personal-info', '/assets/detail']
 
 const matches = (href: string, path: string) => (href === '/' ? path === '/' : path.startsWith(href))
 
@@ -42,10 +46,14 @@ export function TabNavClient({ groups }: { groups: readonly NavGroup[] }) {
   const { isPrivate, toggle } = usePrivateMode()
   const { isDark, toggle: toggleDark } = useDarkMode()
   const current = groups.find((g) => g.pages.some((p) => matches(p.href, page)))
+  const pathname = usePathname()
+  const filtered = !NO_MEMBER_FILTER.some((p) => pathname.startsWith(p))
 
   return (
     <>
-    <div className="flex items-center gap-1 overflow-x-auto py-2.5">
+    <div className="flex items-center gap-2 py-2.5">
+    {/* the tabs scroll on a narrow screen; the controls stay put, so the member menu is never clipped */}
+    <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
       <span className="mr-5 font-serif text-base font-normal tracking-tight text-primary">
         Portfolio
       </span>
@@ -55,6 +63,8 @@ export function TabNavClient({ groups }: { groups: readonly NavGroup[] }) {
           {group.label}
         </Link>
       ))}
+    </div>
+      {filtered && <MemberSelector />}
       <button
         onClick={toggleDark}
         title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
@@ -81,7 +91,7 @@ export function TabNavClient({ groups }: { groups: readonly NavGroup[] }) {
       <button
         onClick={toggle}
         title={isPrivate ? 'Exit private mode' : 'Enter private mode'}
-        className={`ml-auto rounded-md px-2 py-1.5 transition-colors ${
+        className={`rounded-md px-2 py-1.5 transition-colors ${
           isPrivate
             ? 'bg-accent-subtle text-accent'
             : 'text-secondary hover:bg-border hover:text-primary'

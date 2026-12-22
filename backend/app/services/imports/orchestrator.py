@@ -45,7 +45,7 @@ from app.services.sbi_rates import IMonthlyRates
 
 logger = logging.getLogger(__name__)
 
-CAS_SOURCES = ("cas", "cdsl")
+CAS_SOURCES = ("cas", "cdsl", "mfcentral")
 
 ASSET_CLASS_MAP: dict[str, AssetClass] = {
     "STOCK_IN": AssetClass.EQUITY,

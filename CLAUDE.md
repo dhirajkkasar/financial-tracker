@@ -217,6 +217,13 @@ for period and PAN. Fund rows follow the CAS rules above, with IDs `cdsl_v1_`.
 - **Demat units are compared, never imported** (`demat_differences()` in `services/inbox/checks.py`; no trade price is printed). A difference
   is a note on the inbox file and does not hold up the funds. Matching is by ISIN, or its first 9 characters after a face-value change
 
+### MF Central Import
+`MFCentralImporter` (source `mfcentral`, IDs `mfc_v1_`) reads the CAS that MF Central sends to members without a demat account:
+monthly with transactions, half-yearly with holdings only (two layouts). It covers both registrars, so funds bought through MFU
+too. It follows the CDSL rules: `SECONDARY` in `cas_reconciler.py` lists the statements CAMS corrects and that never correct a row.
+- Amounts may differ by the stamp duty (0.005%): MF Central prints a reinvested dividend gross, CAMS net
+- MFU's own CoTS (password: PAN in lower case) is recognised but not imported
+
 ### Corporate Actions
 Bonus, split and dividend rows are recognised by holding + kind + ex-date (`_recorded()`), not by `txn_id`: the ID holds the ISIN
 of the time, and an ISIN can be corrected or change with a split. A split rescales every earlier row, bonus shares included.

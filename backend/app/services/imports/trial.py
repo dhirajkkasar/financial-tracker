@@ -8,7 +8,7 @@ from typing import Optional
 from app.importers.base import ImportResult
 from app.models.asset import AssetType
 from app.repositories.workspace import IWorkspace
-from app.services.imports.cas_reconciler import MAX_DAYS_APART
+from app.services.imports.cas_reconciler import MAX_DAYS_APART, SECONDARY
 from app.services.imports.nps_reconciler import scheme_key
 from app.services.inbox.checks import (
     Balance, Held, balance_problems, demat_differences, oversold, units_near, units_on,
@@ -29,7 +29,7 @@ def assess(copy: IWorkspace, result: ImportResult, done, member_id: Optional[int
         differ, notes = [], []
         if member_id is not None:
             differ = balance_problems(_balances(result, uow, member_id))
-            if differ and result.source == "cdsl":
+            if differ and result.source in SECONDARY:
                 differ.append(_statement_needed(result, uow, member_id))
             notes = _demat_notes(result, uow, member_id)
         changes = uow.import_batches.get(done.batch_id).changes
@@ -39,7 +39,7 @@ def assess(copy: IWorkspace, result: ImportResult, done, member_id: Optional[int
 
 
 def _missing_purchases(result: ImportResult, uow, member_id: Optional[int]) -> list[str]:
-    if result.source in ("cas", "cdsl", "nps"):         # their closing units are compared
+    if result.source in ("cas", *SECONDARY, "nps"):         # their closing units are compared
         return []
     touched = {t.asset_identifier for t in result.transactions if t.units}
     assets = uow.assets.list(active=None, member_ids=[member_id] if member_id is not None else None)
@@ -48,7 +48,7 @@ def _missing_purchases(result: ImportResult, uow, member_id: Optional[int]) -> l
 
 def _balances(result: ImportResult, uow, member_id: int) -> list[Balance]:
     """Printed closing units next to the tracker's, per holding. A holding can have several folios or plans."""
-    if result.source in ("cas", "cdsl"):
+    if result.source in ("cas", *SECONDARY):
         kind = AssetType.MF
         printed = [(s.isin, s.asset_name, max(s.date, result.period_end or s.date), s.closing_units) for s in result.snapshots]
         def key(asset): return asset.identifier
@@ -68,7 +68,7 @@ def _balances(result: ImportResult, uow, member_id: int) -> list[Balance]:
         total = sum(p[2] for p in parts)
         rows = uow.transactions.list_by_asset(assets[k].id) if k in assets else []
         # A purchase near the end of a month can be in the next month's CDSL statement.
-        held = units_near(rows, day, total, MAX_DAYS_APART, MAX_DAYS_APART) if result.source == "cdsl" else units_on(rows, day)
+        held = units_near(rows, day, total, MAX_DAYS_APART, MAX_DAYS_APART) if result.source in SECONDARY else units_on(rows, day)
         found.append(Balance(parts[-1][0], day, total, held))
     return found
 

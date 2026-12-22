@@ -6,6 +6,7 @@ from app.importers.base import ValidationResult
 from app.importers.zerodha_importer import ZerodhaImporter
 from app.importers.cas_importer import CASImporter
 from app.importers.cdsl_importer import CDSLImporter
+from app.importers.mfcentral_importer import MFCentralImporter
 from app.importers.nps_csv_importer import NPSImporter
 from app.importers.nps_pdf_importer import NPSPDFImporter
 from app.importers.fd_advice_importer import HDFCFDImporter, ICICIFDImporter, SBIFDImporter

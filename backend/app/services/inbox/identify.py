@@ -15,7 +15,7 @@ import pypdfium2.raw as pdfium_c
 logger = logging.getLogger(__name__)
 
 # Kinds an importer can read today. The value is the importer's source name.
-IMPORTABLE = {"cas", "cdsl", "epf", "ppf", "nps", "zerodha", "ibkr", "fidelity_open", "fidelity_closed", "sbi_fd", "icici_fd", "hdfc_fd"}
+IMPORTABLE = {"cas", "cdsl", "mfcentral", "epf", "ppf", "nps", "zerodha", "ibkr", "fidelity_open", "fidelity_closed", "sbi_fd", "icici_fd", "hdfc_fd"}
 
 
 class CannotRead(Exception):
@@ -47,6 +47,7 @@ def _passwords(people: list[Person], cams_password: Optional[str]) -> dict[str, 
     found: dict[str, set[int]] = {}
     for p in people:
         found.setdefault(p.pan.upper(), set()).add(p.id)                                        # CDSL
+        found.setdefault(p.pan.lower(), set()).add(p.id)                                        # MFU
         if p.birth_date:
             letters = _letters(p.name)
             found.setdefault(letters + p.birth_date.strftime("%d%m"), set()).add(p.id)          # NPS
@@ -120,6 +121,10 @@ def _pdf_kind(text: str) -> Optional[str]:
         return "cas"
     if "consolidated account statement" in t and "cdsl demat account" in t:
         return "cdsl"
+    if "consolidated transaction statement (cots)" in t:
+        return "mfu"
+    if "consolidated account statement" in t and "summary of holdings as on" in t and "during the period" in t:
+        return "mfcentral"
     if "nps transaction statement" in t:
         return "nps"
     if "passbook" in t and re.search(r"provident fund|epfo", t):

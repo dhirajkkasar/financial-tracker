@@ -22,6 +22,17 @@ class Attachment:
     content: bytes
 
 
+_GMAIL = ("gmail.com", "googlemail.com")
+
+
+def mailbox(address: str) -> str:
+    """One spelling per mailbox. Gmail ignores dots and anything after a plus, and googlemail.com is gmail.com."""
+    local, _, domain = address.strip().lower().rpartition("@")
+    if domain in _GMAIL:
+        return local.split("+")[0].replace(".", "") + "@gmail.com"
+    return f"{local}@{domain}" if local else domain
+
+
 def _within(domain: str, parent: str) -> bool:
     return domain == parent or domain.endswith("." + parent)
 
@@ -32,7 +43,7 @@ def distrust_reason(header: MessageHeader, member_addresses: Collection[str]) ->
         return None     # Gmail does not sign what an account sends to itself
     sender = header.sender.lower()
     domain = sender.rpartition("@")[2]
-    if sender in member_addresses:
+    if mailbox(sender) in {mailbox(a) for a in member_addresses}:
         expected = domain
     else:
         expected = next((p for p in PROVIDER_DOMAINS if _within(domain, p)), None)
@@ -45,7 +56,7 @@ def distrust_reason(header: MessageHeader, member_addresses: Collection[str]) ->
 
 def recipients(raw: bytes) -> list[str]:
     msg = email.message_from_bytes(raw)
-    return [a.lower() for _, a in getaddresses([str(v) for v in msg.get_all("To") or []])]
+    return [mailbox(a) for _, a in getaddresses([str(v) for v in msg.get_all("To") or []])]
 
 
 def attachments(raw: bytes) -> list[Attachment]:

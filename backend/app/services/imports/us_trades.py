@@ -116,13 +116,20 @@ def stale_open_lots(uow, result: ImportResult) -> list:
             if t.txn_id.startswith(OPEN_TXN_PREFIX) and t.txn_id not in keep]
 
 
+def _vests(rows) -> dict:
+    """Which vest each lot is part of: acquisition date and cost per share. A sold portion is a lot of its own."""
+    return {t.lot_id: (t.date, round((t.price_per_unit or 0) * 100)) for t in rows if t.type.value != "SELL" and t.lot_id}
+
+
 def compare_lots(uow, result: ImportResult) -> None:
     """A lot may only shrink by what was sold from it since the last snapshot."""
     rows = _fidelity_rows(uow, result.member_id).get(result.ticker, [])
+    vest = _vests(rows)
     if result.source == "fidelity_closed":
-        last = {t.lot_id: t for t in rows if t.txn_id.startswith(OPEN_TXN_PREFIX)}
+        new = {t.lot_id: (t.date, round((t.price_per_unit or 0) * 100)) for t in result.transactions if t.txn_type != "SELL"}
+        last = {vest[t.lot_id]: t for t in rows if t.txn_id.startswith(OPEN_TXN_PREFIX) and t.lot_id in vest}
         sold = sum(t.units for t in result.transactions
-                   if t.txn_type == "SELL" and t.lot_id in last and t.date >= last[t.lot_id].created_at.date())
+                   if t.txn_type == "SELL" and new.get(t.lot_id) in last and t.date >= last[new[t.lot_id]].created_at.date())
         if sold:
             result.notes.append(f"{sold:g} {result.ticker} shares were sold since the last open lots file. "
                                 "The holding is right once the new open lots file is imported too.")
@@ -134,7 +141,7 @@ def compare_lots(uow, result: ImportResult) -> None:
         before = sum(t.units for t in old)
         after = sum(t.units for t in result.transactions if t.lot_id == lot_id)
         since = min(t.created_at for t in old).date()
-        sold = sum(t.units for t in rows if t.lot_id == lot_id and t.type.value == "SELL" and t.date >= since)
+        sold = sum(t.units for t in rows if t.type.value == "SELL" and vest.get(t.lot_id) == vest[lot_id] and t.date >= since)
         lot = f"The {result.ticker} lot of {old[0].date:%d %b %Y} goes from {before:g} to {after:g} shares"
         if abs(before - after - sold) <= _SAME:
             result.notes.append(f"{lot}, as {sold:g} were sold.")

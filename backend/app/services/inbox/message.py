@@ -10,7 +10,7 @@ from typing import Collection, Optional
 from app.services.inbox.mailbox import MessageHeader
 
 # Providers whose emails are used, by the domain that must have signed them.
-PROVIDER_DOMAINS = ("cdslstatement.com", "proteantech.in", "camsonline.com", "interactivebrokers.com", "paasa.co")
+PROVIDER_DOMAINS = ("cdslstatement.com", "proteantech.in", "camsonline.com", "interactivebrokers.com", "paasa.co", "mfcentral.com")
 
 _FILE_TYPES = (".pdf", ".csv")
 _MAX_DEPTH = 3      # an email inside an email inside an email

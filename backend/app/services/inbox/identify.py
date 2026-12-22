@@ -12,10 +12,12 @@ import pdfplumber
 import pypdfium2
 import pypdfium2.raw as pdfium_c
 
+from app.services.inbox.message import ORDER_EMAIL
+
 logger = logging.getLogger(__name__)
 
 # Kinds an importer can read today. The value is the importer's source name.
-IMPORTABLE = {"cas", "cdsl", "mfcentral", "epf", "ppf", "nps", "zerodha", "ibkr", "fidelity_open", "fidelity_closed", "sbi_fd", "icici_fd", "hdfc_fd"}
+IMPORTABLE = {"paasa", "paasa_order", "cas", "cdsl", "mfcentral", "epf", "ppf", "nps", "zerodha", "ibkr", "fidelity_open", "fidelity_closed", "sbi_fd", "icici_fd", "hdfc_fd"}
 
 
 class CannotRead(Exception):
@@ -93,6 +95,8 @@ def _pdf_text(content: bytes) -> str:
 
 def file_kind(filename: str, text: str) -> Optional[str]:
     """Which statement this is, from its content. Names of senders and files are not relied on."""
+    if filename.lower().endswith(".txt"):
+        return "paasa_order" if ORDER_EMAIL.search(text) else None
     return _pdf_kind(text) if filename.lower().endswith(".pdf") else _csv_kind(text)
 
 

@@ -313,6 +313,13 @@ match when set and found; otherwise it falls back to FIFO with a warning log.
   closed one. `result.needs_another_file` makes the inbox check try it again after other files were saved
 - Tests are offline: `conftest.py` makes `usd_rates` fail, and tests that need rates replace it
 
+### Paasa Import (`importers/paasa_importer.py`)
+A US account whose trades IBKR carries out. No statement has transactions:
+- **Each "order executed" email is one trade** (source `paasa_order`, IDs `paasa_`). `message.py` turns the email's text into a `.txt`
+  file (`ORDER_EMAIL`), forwarded or sent by Paasa itself. The fill time is IST; the trade date is New York's. SBI rate, as IBKR
+- **The weekly snapshot** (source `paasa`) is never imported: `account_differences()` compares it with the `paasa_` rows only, and a
+  difference is a note saying an order email is missing. VOO/NVDA bought through Paasa share the asset with IBKR's
+
 ### IBKR Import
 `IBKRTradesImporter` reads the Activity Flex Query **Trades** CSV — the only supported IBKR
 report. Scope and conventions are in `CONTEXT.md`; the constraints that bite:

@@ -123,6 +123,8 @@ class ImportResult:
     closing_units: list[ClosingUnits] = field(default_factory=list)
     # CDSL only: compared with the tracker, never imported.
     demat: list[DematHolding] = field(default_factory=list)
+    # Paasa weekly snapshot: the account's holdings (isin is the ticker), compared with the Paasa trades stored.
+    account: list[DematHolding] = field(default_factory=list)
     statement_start: Optional[date] = None
     # Fidelity only: the share it is about, and whether another file may settle its warnings.
     ticker: str = ""

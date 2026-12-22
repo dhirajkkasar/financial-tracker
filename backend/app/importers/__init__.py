@@ -15,6 +15,7 @@ from app.importers.epf_pdf_importer import EPFPDFImporter
 from app.importers.fidelity_lots_importer import FidelityOpenLotsImporter
 from app.importers.fidelity_lots_importer import FidelityClosedLotsImporter
 from app.importers.ibkr_csv_importer import IBKRTradesImporter
+from app.importers.paasa_importer import PaasaOrderImporter, PaasaSnapshotImporter
 
 __all__ = [
     "ZerodhaImporter",

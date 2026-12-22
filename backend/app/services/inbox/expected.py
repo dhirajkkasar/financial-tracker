@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Iterable, Optional
 
-MONTHLY = {"cdsl", "mfcentral", "nps", "ibkr", "fidelity_open"}
+MONTHLY = {"cdsl", "mfcentral", "nps", "ibkr", "fidelity_open", "paasa"}
 LATE_AFTER = timedelta(days=35)
 
 

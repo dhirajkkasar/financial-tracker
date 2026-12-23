@@ -27,8 +27,7 @@ class ImportantDataRepository:
 
     def update(self, obj: ImportantData, **kwargs) -> ImportantData:
         for key, value in kwargs.items():
-            if value is not None:
-                setattr(obj, key, value)
+            setattr(obj, key, value)
         self.db.flush()
         self.db.refresh(obj)
         return obj

@@ -9,7 +9,7 @@ import { usePrivateMode } from '@/context/PrivateModeContext'
 import { useDarkMode } from '@/context/DarkModeContext'
 
 // Pages whose figures do not follow the member selection: their own one-PAN picker, or not per member
-const NO_MEMBER_FILTER = ['/tax', '/itr', '/goals', '/imports', '/personal-info', '/assets/detail']
+const NO_MEMBER_FILTER = ['/tax', '/itr', '/goals', '/imports', '/assets/detail']
 
 const matches = (href: string, path: string) => (href === '/' ? path === '/' : path.startsWith(href))
 

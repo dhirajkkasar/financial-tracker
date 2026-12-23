@@ -87,7 +87,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     { label: 'Tax', href: '/tax' },
   ] },
   { label: 'Goals', pages: [{ label: 'Goals', href: '/goals' }] },
-  { label: 'Personal Info', pages: [{ label: 'Personal Info', href: '/personal-info' }] },
+  { label: 'Family Info', pages: [{ label: 'Family Info', href: '/personal-info' }] },
   { label: 'Imports', pages: [{ label: 'Imports', href: '/imports' }] },
 ]
 

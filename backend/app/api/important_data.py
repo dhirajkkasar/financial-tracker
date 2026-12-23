@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, Query, status
 
 from app.api.dependencies import get_important_data_service
 from app.models.important_data import ImportantDataCategory
-from app.schemas.important_data import ImportantDataCreate, ImportantDataUpdate, ImportantDataResponse
+from app.schemas.important_data import ImportantDataCreate, ImportantDataUpdate, ImportantDataResponse, MissingCardResponse
 from app.services.important_data_service import ImportantDataService
 
 router = APIRouter(prefix="/important-data", tags=["important-data"])
@@ -22,6 +22,11 @@ def list_important_data(
 @router.post("", response_model=ImportantDataResponse, status_code=status.HTTP_201_CREATED)
 def create_important_data(body: ImportantDataCreate, svc: ImportantDataService = Depends(get_important_data_service)):
     return svc.create(body)
+
+
+@router.get("/gaps", response_model=list[MissingCardResponse])
+def list_missing_cards(svc: ImportantDataService = Depends(get_important_data_service)):
+    return svc.gaps()
 
 
 @router.get("/{item_id}", response_model=ImportantDataResponse)

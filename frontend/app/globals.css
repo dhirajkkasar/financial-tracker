@@ -103,3 +103,15 @@ h1 {
 .num-transition {
   transition: color 0.2s ease;
 }
+
+/* On paper the dark theme's light text would vanish: print in the light colours */
+@media print {
+  .dark {
+    --color-card: #ffffff !important;
+    --color-page: #ffffff !important;
+    --color-border: #e5e5e0 !important;
+    --color-primary: #1a1a18 !important;
+    --color-secondary: #6b6b67 !important;
+    --color-tertiary: #6b6b67 !important;
+  }
+}

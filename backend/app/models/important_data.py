@@ -12,6 +12,15 @@ class ImportantDataCategory(str, enum.Enum):
     IDENTITY = "IDENTITY"
     INSURANCE = "INSURANCE"
     ACCOUNT = "ACCOUNT"
+    EMPLOYER = "EMPLOYER"
+    CARD = "CARD"
+    LOAN = "LOAN"
+    PROPERTY = "PROPERTY"
+    VEHICLE = "VEHICLE"
+    UTILITY = "UTILITY"
+    CONTACT = "CONTACT"
+    DOCUMENT = "DOCUMENT"
+    LINK = "LINK"
     OTHER = "OTHER"
 
 
@@ -19,6 +28,7 @@ class ImportantData(Base):
     __tablename__ = "important_data"
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    # None: shared by the household
     member_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("members.id"), nullable=True, index=True)
     category: Mapped[ImportantDataCategory] = mapped_column(
         SAEnum(ImportantDataCategory), nullable=False, index=True

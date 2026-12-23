@@ -19,7 +19,7 @@ Statements arrive by email and are imported by themselves: the tracker reads a G
 - **ITR preparation** — offline ITR-1/ITR-2 JSON for the official Common Offline Utility, from Form 16 and your portfolio
 - **Goals** — allocate assets to financial goals, SIP calculator, progress tracking
 - **Imports that never double** — statements can overlap, arrive in any order or twice; US trades are converted at SBI's published rate
-- **Personal info** — store bank accounts, MF folios, identity docs, insurance details
+- **Family info** — one place for accounts, policies, loans, utilities, contacts and where documents are kept, per person or shared; editable, searchable, and printable as a PDF for the family. Never put passwords in it
 
 ## Supported Providers
 
@@ -425,7 +425,7 @@ page shows (Tax and ITR pick one PAN of their own).
 | Real Estate | | Property valuations |
 | Tax | ITR, Tax | Return preparation and JSON download; gains, set-off and harvesting |
 | Goals | | Goal funding and progress |
-| Personal Info | | Bank accounts, folios, insurance, identity documents |
+| Family Info | | Accounts, insurance, loans, property, utilities, contacts, documents and links |
 | Imports | | Last and next check, Check now, waiting files, missing statements, recent imports with undo |
 
 ---

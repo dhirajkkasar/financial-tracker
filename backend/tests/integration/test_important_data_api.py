@@ -62,3 +62,65 @@ def test_list_all_without_filter(client):
     resp = client.get("/important-data")
     assert resp.status_code == 200
     assert len(resp.json()) == 2
+
+
+# ── whose card it is, and the kinds of card ───────────────────────────────
+
+def _member(client, pan="ABCDE1234F", name="Asha"):
+    return client.post("/members", json={"pan": pan, "name": name}).json()["id"]
+
+
+def test_a_card_belongs_to_a_member_or_is_shared(client):
+    asha = _member(client)
+    own = client.post("/important-data", json=make_important_data(member_id=asha)).json()
+    shared = client.post("/important-data", json=make_important_data(category="UTILITY", label="Electricity")).json()
+
+    assert own["member_id"] == asha
+    assert shared["member_id"] is None
+
+
+def test_an_update_changes_only_what_is_sent_and_null_makes_a_card_shared(client):
+    asha = _member(client)
+    card = client.post("/important-data", json=make_important_data(member_id=asha, notes="Joint account")).json()
+
+    renamed = client.put(f"/important-data/{card['id']}", json={"label": "Renamed"}).json()
+    assert (renamed["member_id"], renamed["notes"]) == (asha, "Joint account")
+
+    cleared = client.put(f"/important-data/{card['id']}", json={"member_id": None, "notes": None}).json()
+    assert (cleared["member_id"], cleared["notes"], cleared["label"]) == (None, None, "Renamed")
+
+
+def test_a_name_or_category_cannot_be_emptied(client):
+    card = client.post("/important-data", json=make_important_data()).json()
+    for body in ({"label": None}, {"label": "  "}, {"category": None}):
+        assert client.put(f"/important-data/{card['id']}", json=body).status_code == 422
+    assert client.post("/important-data", json=make_important_data(label=" ")).status_code == 422
+
+
+def test_an_unknown_member_is_refused(client):
+    assert client.post("/important-data", json=make_important_data(member_id=99)).status_code == 404
+    card = client.post("/important-data", json=make_important_data()).json()
+    assert client.put(f"/important-data/{card['id']}", json={"member_id": 99}).status_code == 404
+
+
+@pytest.mark.parametrize("category", [
+    "EMPLOYER", "CARD", "LOAN", "PROPERTY", "VEHICLE", "UTILITY", "CONTACT", "DOCUMENT", "LINK",
+])
+def test_every_kind_of_card_is_kept(client, category):
+    client.post("/important-data", json=make_important_data(category=category))
+    assert [c["category"] for c in client.get(f"/important-data?category={category}").json()] == [category]
+
+
+def test_holdings_no_card_mentions_are_listed_per_member(client):
+    asha = _member(client)
+    client.post("/assets", json={"name": "Acme Inc", "identifier": "ACME", "asset_type": "STOCK_US",
+                                 "asset_class": "EQUITY", "currency": "USD", "member_id": asha})
+    client.post("/assets", json={"name": "Old Inc", "identifier": "OLD", "asset_type": "STOCK_US",
+                                 "asset_class": "EQUITY", "currency": "USD", "member_id": asha, "is_active": False})
+
+    assert client.get("/important-data/gaps").json() == [
+        {"member_id": asha, "category": "ACCOUNT", "holding": "ACME"}]
+
+    client.post("/important-data", json=make_important_data(
+        category="ACCOUNT", label="A broker", fields={"Holds": "ACME"}, member_id=asha))
+    assert client.get("/important-data/gaps").json() == []

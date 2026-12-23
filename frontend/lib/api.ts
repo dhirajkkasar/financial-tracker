@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { Asset, AssetType, Transaction, Valuation, FDDetail, Goal, GoalAllocation, ReturnResult, OverviewReturns, BreakdownResponse, LotsResponse, PaginatedTransactions, AllocationResponse, GainersResponse, ImportantData, BulkReturnResponse, TaxSummaryResponse, UnrealisedResponse, HarvestResponse, PortfolioSnapshot, ItrReturnSummary, ItrReadiness, ItrReturnDetail, ItrDraft, ItrInput, ItrValidation, ItrFiledImport, ItrForm16Upload, CheckResult, ImportBatch, InboxFile, InboxFileStatus, MissingStatement, ScheduleStatus } from '@/types'
+import { Asset, AssetType, Transaction, Valuation, FDDetail, Goal, GoalAllocation, ReturnResult, OverviewReturns, BreakdownResponse, LotsResponse, PaginatedTransactions, AllocationResponse, GainersResponse, FamilyCard, FamilyCardInput, MissingFamilyCard, BulkReturnResponse, TaxSummaryResponse, UnrealisedResponse, HarvestResponse, PortfolioSnapshot, ItrReturnSummary, ItrReadiness, ItrReturnDetail, ItrDraft, ItrInput, ItrValidation, ItrFiledImport, ItrForm16Upload, CheckResult, ImportBatch, InboxFile, InboxFileStatus, MissingStatement, ScheduleStatus } from '@/types'
 import { Member } from '@/constants'
 
 export class ApiError extends Error {
@@ -122,8 +122,11 @@ export const api = {
       client.get<GoalAllocation[]>(`/goals/${goalId}/allocations`).then((r) => r.data),
   },
   importantData: {
-    list: (category?: string) =>
-      client.get<ImportantData[]>('/important-data', { params: category ? { category } : {} }).then((r) => r.data),
+    list: () => client.get<FamilyCard[]>('/important-data').then((r) => r.data),
+    gaps: () => client.get<MissingFamilyCard[]>('/important-data/gaps').then((r) => r.data),
+    create: (data: FamilyCardInput) => client.post<FamilyCard>('/important-data', data).then((r) => r.data),
+    update: (id: number, data: FamilyCardInput) => client.put<FamilyCard>(`/important-data/${id}`, data).then((r) => r.data),
+    delete: (id: number) => client.delete(`/important-data/${id}`).then(() => undefined),
   },
   tax: {
     fiscalYears: () =>

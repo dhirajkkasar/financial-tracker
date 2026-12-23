@@ -249,6 +249,12 @@ What the mailbox can import comes only by email. Enforced in the API, so no clie
   (`services/imports/trial.py`, shared with the inbox check) and returns `risks`; commit needs `?accept_risks=true` if there are any
 - A new asset type belongs in `_STATEMENT` or `_RISK`. `ALLOW_MANUAL_ENTRY=1` turns the typing and upload rules off for a repair; the test suite sets it
 
+### Family Info (`/personal-info`, `important_data`)
+A calm reference the family can read: what exists and where, never steps, "how to claim" or passwords.
+- A card has a category, a name, free `fields` and an owner; `member_id` null = shared by the household. `PUT` changes only what is sent, null empties
+- Kinds, sections and suggested fields are generic and live in `frontend/constants/familyInfo.ts`. The repo is public: household values stay in the DB
+- `GET /api/important-data/gaps` (`engine/family_info.py`): active holdings no card mentions. A new asset type needs a rule in `_need()`
+
 ### Import Batches and Undo
 Every commit writes an `import_batches` row plus one `import_changes` row per stored row it changed
 (before/after), in the same database transaction. `POST /api/import/batches/{id}/undo` puts them back.
@@ -566,7 +572,7 @@ services/
   price_feed.py             → BasePriceFetcher ABC + @register_fetcher; staleness on class
   tax_service.py            → uses IUnitOfWorkFactory + TaxStrategyRegistry; dispatches by (asset_type, asset_class)
   corp_actions_service.py   → fetches NSE corp actions (bonus, split, dividend) and applies transactions
-  important_data_service.py → key-value store for bank accounts, MF folios, identity docs, insurance
+  important_data_service.py → Family Info cards, and the holdings none of them mention (gaps)
   epf_auto_contrib_service.py → backfills missing EPF monthly CONTRIBUTION rows on startup (EPF_AUTOFILL_ON_STARTUP=1)
   itr_service.py            → ITR returns: prepare/list/get, Form 16 parse+attach, input PUT
   itr_assembler.py          → ReturnDraft: buckets + set-off + carry-forward + foreign + tax
@@ -690,7 +696,7 @@ context/            → App-wide React contexts: MemberContext (selected members
                       PrivateModeContext (masks amounts), DarkModeContext
 app/                → App Router pages (no src/ dir). Addresses never change; TabNav groups them:
                       Equity (mutual-funds, stocks, us-stocks), Fixed (deposits, ppf, epf, nps), Tax (itr, tax),
-                      and imports, goals, gold, real-estate, personal-info. An asset page highlights its type's tab
+                      and imports, goals, gold, real-estate, personal-info (shown as "Family Info"). An asset page highlights its type's tab
 ```
 - No typecheck script — `npm run build` is the type gate (and `npm run lint`)
 ---

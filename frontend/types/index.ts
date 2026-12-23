@@ -238,12 +238,25 @@ export interface GainersResponse {
   losers: GainerEntry[]
 }
 
-export interface ImportantData {
-  id: number
-  category: 'BANK' | 'MF_FOLIO' | 'IDENTITY' | 'INSURANCE' | 'ACCOUNT' | 'OTHER'
+export type FamilyCardCategory =
+  | 'IDENTITY' | 'EMPLOYER' | 'BANK' | 'CARD' | 'ACCOUNT' | 'MF_FOLIO' | 'INSURANCE' | 'LOAN' | 'PROPERTY'
+  | 'VEHICLE' | 'UTILITY' | 'CONTACT' | 'DOCUMENT' | 'LINK' | 'OTHER'
+
+export interface FamilyCardInput {
+  category: FamilyCardCategory
   label: string
+  member_id: number | null    // null: shared by the household
   fields: Record<string, string> | null
   notes: string | null
+}
+
+export interface FamilyCard extends FamilyCardInput { id: number }
+
+/** A holding none of the member's cards mention, and the kind of card to add. */
+export interface MissingFamilyCard {
+  member_id: number | null
+  category: FamilyCardCategory
+  holding: string
 }
 
 // ── Tax types ──────────────────────────────────────────────────────────────

@@ -429,6 +429,8 @@ AssetReturnsStrategy (ABC, template method)
 - `allocation_pct` is set explicitly per `(asset, goal)` pair
 - **Sum of `allocation_pct` across ALL goals for one asset must equal exactly 100%** (or 0 if no allocations exist)
 - Must be a **whole number and a multiple of 10** (10, 20, 30 ... 100)
+- **A closed holding counts towards no goal** and is not listed in one (`_counting()` in `goal_service.py`); its successor is assigned instead. Its
+  shares stay stored, so a holding reopened by an undo or a corrected statement gets them back. It still counts in all-time P&L and XIRR
 
 ### Goal Projection and Allocation Targets
 - `engine/goal_projection.py`: where a goal ends up from its value, `monthly_contribution_inr` and `assumed_return_pct`. The goal page tries other

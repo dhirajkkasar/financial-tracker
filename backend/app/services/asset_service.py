@@ -35,7 +35,7 @@ class AssetService:
             asset = uow.assets.get_by_id(asset_id)
             if not asset:
                 raise NotFoundError(f"Asset {asset_id} not found")
-            allocations = uow.goals.list_allocations_for_asset(asset_id)
+            allocations = uow.goals.list_allocations_for_asset(asset_id) if asset.is_active else []
             asset.goals = [{"id": a.goal.id, "name": a.goal.name} for a in allocations]
             return asset
 

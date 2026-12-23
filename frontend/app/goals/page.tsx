@@ -12,6 +12,7 @@ import { sumOf } from '@/lib/holdings'
 import { AssignHoldings } from '@/components/domain/AssignHoldings'
 import { GoalForm } from '@/components/domain/GoalForm'
 import { GoalRow } from '@/components/domain/GoalRow'
+import { GoalsProgress } from '@/components/domain/GoalsProgress'
 import { ErrorBanner } from '@/components/ui/ErrorBanner'
 import { RowsSkeleton } from '@/components/ui/Skeleton'
 import { SubTabs } from '@/components/ui/SubTabs'
@@ -26,9 +27,8 @@ function GoalsContent() {
   const [adding, setAdding] = useState(false)
 
   const used = new Set(goals.flatMap((g) => g.allocations.map((a) => a.asset_id)))
-  // A matured deposit still counts towards its goals, and its share can be changed
-  const assignable = holdings.filter((h) => h.is_active || used.has(h.asset_id))
-  const free = holdings.filter((h) => h.is_active && !used.has(h.asset_id)).sort((a, b) => (b.current_value ?? 0) - (a.current_value ?? 0))
+  const open = holdings.filter((h) => h.is_active)        // closed holdings count towards no goal
+  const free = open.filter((h) => !used.has(h.asset_id)).sort((a, b) => (b.current_value ?? 0) - (a.current_value ?? 0))
   const ready = !(loading && goals.length === 0) && !(loadingHoldings && holdings.length === 0)
 
   return (
@@ -43,9 +43,10 @@ function GoalsContent() {
       {holdingsError && <ErrorBanner message={holdingsError} onRetry={reloadHoldings} />}
       {error || holdingsError ? null : !ready ? <RowsSkeleton /> : assigning ? (
         goals.length === 0 ? <p>Add a goal first. <Link href="/goals" className="lnk">Go to goals</Link></p>
-          : <AssignHoldings goals={goals} holdings={assignable} onSaved={() => { reload(); router.push('/goals') }} />
+          : <AssignHoldings goals={goals} holdings={open} onSaved={() => { reload(); router.push('/goals') }} />
       ) : (
         <div className="max-w-[860px]">
+          <GoalsProgress goals={goals} className="pb-8" />
           {adding && (
             <GoalForm onCancel={() => setAdding(false)} onSave={async (values) => {
               await api.goals.create({ ...values, monthly_contribution_inr: 0, assumed_return_pct: DEFAULT_GOAL_GROWTH_PCT })

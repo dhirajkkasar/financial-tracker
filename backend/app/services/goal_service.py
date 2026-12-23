@@ -19,6 +19,16 @@ logger = logging.getLogger(__name__)
 _PAISE = ("target_amount_inr", "monthly_contribution_inr")
 
 
+def _counting(goal) -> list[GoalAllocation]:
+    """Shares of closed holdings stay stored, for a holding that is reopened, but count towards nothing."""
+    return [a for a in goal.allocations if a.asset.is_active]
+
+
+def _refuse_closed(asset) -> None:
+    if not asset.is_active:
+        raise ValidationError(f"{asset.name} is closed, so it cannot count towards a goal.")
+
+
 class GoalService:
     def __init__(self, uow_factory: IUnitOfWorkFactory, returns_service: PortfolioReturnsService):
         self._uow_factory = uow_factory
@@ -41,7 +51,7 @@ class GoalService:
         allocs_out: list[GoalAllocationWithAsset] = []
         total_current = 0.0
 
-        for alloc in goal.allocations:
+        for alloc in _counting(goal):
             asset = alloc.asset
             try:
                 ret = self._returns_service.get_asset_returns(alloc.asset_id)
@@ -142,12 +152,16 @@ class GoalService:
             goal = uow.goals.get_by_id(goal_id)
             if not goal:
                 raise NotFoundError(f"Goal {goal_id} not found")
-            shared = [a.asset.name for a in goal.allocations if self._sum_allocations(uow, a.asset_id, exclude_allocation_id=a.id)]
+            shared = [a.asset.name for a in _counting(goal) if self._sum_allocations(uow, a.asset_id, exclude_allocation_id=a.id)]
             if shared:
                 raise ValidationError(
                     f"{shared[0]}{f' and {len(shared) - 1} more' if len(shared) > 1 else ''} also counts towards another "
                     "goal. Assign it in full to the goals that stay (Goals, Assign holdings), then delete this one."
                 )
+            for closed in (a.asset_id for a in list(goal.allocations) if not a.asset.is_active):
+                for other in uow.goals.list_allocations_for_asset(closed):
+                    if other.goal_id != goal_id:        # reopened, it must not be left with part of its shares
+                        uow.goals.delete_allocation(other)
             uow.goals.delete(goal)
 
     def share_out(self, holdings: list[HoldingShares]) -> list[GoalResponse]:
@@ -159,6 +173,8 @@ class GoalService:
                 if not asset:
                     raise NotFoundError(f"Asset {h.asset_id} not found")
                 shares = {goal: pct for goal, pct in h.shares.items() if pct}
+                if shares:
+                    _refuse_closed(asset)
                 unknown = set(shares) - goals
                 if unknown:
                     raise NotFoundError(f"Goal {min(unknown)} not found")
@@ -183,14 +199,16 @@ class GoalService:
             goal = uow.goals.get_by_id(goal_id)
             if not goal:
                 raise NotFoundError(f"Goal {goal_id} not found")
-            return list(goal.allocations)
+            return _counting(goal)
 
     def add_allocation(self, goal_id: int, body: GoalAllocationCreate) -> GoalAllocation:
         with self._uow_factory() as uow:
             if not uow.goals.get_by_id(goal_id):
                 raise NotFoundError(f"Goal {goal_id} not found")
-            if not uow.assets.get_by_id(body.asset_id):
+            asset = uow.assets.get_by_id(body.asset_id)
+            if not asset:
                 raise NotFoundError(f"Asset {body.asset_id} not found")
+            _refuse_closed(asset)
             self._validate_pct(body.allocation_pct)
             current = self._sum_allocations(uow, body.asset_id)
             if current + body.allocation_pct > 100:

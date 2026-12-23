@@ -7,7 +7,7 @@ from app.api.dependencies import get_mailbox, get_secret_store
 from app.main import app
 from tests.factories import make_member
 from tests.fd_advices import hdfc_branch, icici, sbi
-from tests.inbox_fakes import FakeMailbox, FakeSecretStore, mail, pdf
+from tests.inbox_fakes import DUMMY_CAMS_KEY, FakeMailbox, FakeSecretStore, mail, pdf
 
 ASHA, RAVI, STRANGER = "ABCDE1234F", "PQRSX6789Z", "ZZZZZ9999Z"
 CDSL, NPS, CAMS = "eCAS@cdslstatement.com", "nps-statements@mailer.proteantech.in", "donotreply@camsonline.com"
@@ -30,7 +30,7 @@ def members(db):
 
 @pytest.fixture
 def store(members):
-    return FakeSecretStore(cams_password="Cams#1", **{f"birth_date:{members[0]}": "1985-04-12", f"birth_date:{members[1]}": "1982-11-03"})
+    return FakeSecretStore(cams_password=DUMMY_CAMS_KEY, **{f"birth_date:{members[0]}": "1985-04-12", f"birth_date:{members[1]}": "1982-11-03"})
 
 
 @pytest.fixture
@@ -62,7 +62,7 @@ def only_file(api):
 @pytest.mark.parametrize("sender, lines, password, kind, status", [
     (CDSL, CDSL_TEXT, ASHA, "cdsl", "ready"),
     (NPS, NPS_TEXT, "asha1204", "nps", "ready"),
-    (CAMS, CAMS_TEXT, "Cams#1", "cas", "ready"),
+    (CAMS, CAMS_TEXT, DUMMY_CAMS_KEY, "cas", "ready"),
     (CAMS, CAMS_TEXT, ASHA.lower(), "cas", "ready"),                 # MFU
     ("support@paasa.co", ("Weekly snapshot", "Investor", "Name Asha Tester", "Direct Investing"), "asha1985", "paasa", "ready"),
     ("asha@home.example", ("Consolidated Transaction Statement (CoTS)", "First: ASHA TESTER", "PAN ABCDE1234F"), ASHA.lower(), "mfu", "waiting"),
@@ -181,11 +181,11 @@ def test_same_file_sent_twice_is_used_once(api, box):
 def test_identifying_changes_nothing_and_reveals_no_password(api, box, db):
     def everything():
         return {t: db.execute(text(f"select count(*) from {t}")).scalar() for t in ("transactions", "assets", "inbox_messages", "import_batches")}
-    box.deliver(mail(CAMS, ("s.pdf", pdf(*filled(CAMS_TEXT), password="Cams#1"))))
+    box.deliver(mail(CAMS, ("s.pdf", pdf(*filled(CAMS_TEXT), password=DUMMY_CAMS_KEY))))
     before = everything()
     out = repr(identify(api))
     assert everything() == before and len(identify(api)) == 1
-    assert "Cams#1" not in out and ASHA not in out
+    assert DUMMY_CAMS_KEY not in out and ASHA not in out
 
 
 def test_an_address_belongs_to_one_member_and_can_be_replaced(api, members):
@@ -218,9 +218,11 @@ def test_fd_advice_belongs_to_the_holder_not_the_nominee_or_sender(api, box, mem
 
 def test_huf_deposit_is_the_hufs_even_though_it_is_in_the_kartas_name(api, box, db, store):
     huf = make_member(db, pan="AAAHT1234K", name="HUF"); db.commit()
-    store.values[f"birth_date:{huf.id}"] = "2015-08-02"
-    # ICICI makes the password from the karta's name and the HUF's own date.
-    box.deliver(mail("asha@home.example", ("a.pdf", icici(password="asha0208")), ("b.pdf", icici(account="500000000002"))))
+    huf_birth_date = "2015-08-02"
+    store.values[f"birth_date:{huf.id}"] = huf_birth_date
+    # ICICI makes the password from the karta's name and the HUF's own date (DDMM).
+    icici_key = "asha" + huf_birth_date[8:10] + huf_birth_date[5:7]
+    box.deliver(mail("asha@home.example", ("a.pdf", icici(password=icici_key)), ("b.pdf", icici(account="500000000002"))))
     [m] = identify(api)
     assert [(f["kind"], f["member_id"], f["status"]) for f in m["files"]] == [("icici_fd", huf.id, "ready")] * 2
 

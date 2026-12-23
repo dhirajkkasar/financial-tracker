@@ -5,6 +5,13 @@ from fpdf import FPDF
 
 from app.services.inbox.mailbox import MailboxError, parse_header
 
+# Made-up credentials for tests, never real ones: one place, so no test spells them out.
+DUMMY_APP_KEY = "fake fake fake fake"           # Gmail shows app passwords as 4 groups of 4 letters
+DUMMY_APP_KEY_SAVED = DUMMY_APP_KEY.replace(" ", "")
+DUMMY_CAMS_KEY = "dummy-cams"
+DUMMY_CAMS_KEY_CHANGED = "dummy-cams-changed"
+DUMMY_BAD_APP_KEY = "dummy-not-16-letters"
+
 
 class FakeSecretStore:
     def __init__(self, **values):

@@ -10,6 +10,7 @@ import requests_mock as req_mock_module
 # Make cli.py importable from backend root
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from tests.inbox_fakes import DUMMY_APP_KEY, DUMMY_CAMS_KEY  # noqa: E402
 import cli  # noqa: E402 — imported after sys.path patch
 
 
@@ -855,12 +856,12 @@ class TestInboxSetup:
         return sent
 
     def test_sends_what_was_typed_and_does_not_print_secrets(self, monkeypatch, capsys):
-        sent = self._run(monkeypatch, ["statements@example.com", "12-04-1985", "asha@home.example, a@work.example"], ["abcd efgh ijkl mnop", "Cams#1"])
-        assert sent == {"address": "statements@example.com", "app_password": "abcd efgh ijkl mnop",
-                        "cams_password": "Cams#1", "birth_dates": {"1": "1985-04-12"},
+        sent = self._run(monkeypatch, ["statements@example.com", "12-04-1985", "asha@home.example, a@work.example"], [DUMMY_APP_KEY, DUMMY_CAMS_KEY])
+        assert sent == {"address": "statements@example.com", "app_password": DUMMY_APP_KEY,
+                        "cams_password": DUMMY_CAMS_KEY, "birth_dates": {"1": "1985-04-12"},
                         "member_addresses": {"1": ["asha@home.example", "a@work.example"]}}
         out = capsys.readouterr().out
-        assert "abcd" not in out and "Cams#1" not in out and "3" in out
+        assert DUMMY_APP_KEY not in out and DUMMY_CAMS_KEY not in out and "3" in out
 
     def test_blank_answers_are_left_out(self, monkeypatch):
         assert self._run(monkeypatch, ["", "", ""], ["", ""]) == {}

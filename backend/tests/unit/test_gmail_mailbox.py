@@ -6,7 +6,7 @@ import ssl
 import pytest
 
 from app.services.inbox.mailbox import GmailMailbox, MailboxError, dkim_domains
-from tests.inbox_fakes import FakeSecretStore
+from tests.inbox_fakes import DUMMY_APP_KEY_SAVED, FakeSecretStore
 
 HEADER = (b"Delivered-To: statements@example.com\r\n"
           b"Authentication-Results: mx.google.com;\r\n       dkim=pass header.i=@provider.example header.s=k1;\r\n"
@@ -45,7 +45,7 @@ class Connection:
 
 
 def box(conn, **secrets):
-    secrets = secrets or {"mailbox_address": "statements@example.com", "mailbox_app_password": "abcdefghijklmnop"}
+    secrets = secrets or {"mailbox_address": "statements@example.com", "mailbox_app_password": DUMMY_APP_KEY_SAVED}
     return GmailMailbox(FakeSecretStore(**secrets), connect=lambda: conn)
 
 
@@ -75,7 +75,7 @@ def test_skips_known_messages_and_an_empty_mailbox():
 def test_failures_become_a_plain_reason_without_the_password(error, hint):
     with pytest.raises(MailboxError) as e:
         box(Connection(login_error=error)).headers(skip=set())
-    assert hint in str(e.value) and "abcdefghijklmnop" not in str(e.value)
+    assert hint in str(e.value) and DUMMY_APP_KEY_SAVED not in str(e.value)
 
 
 def test_fetches_whole_messages_only_from_the_same_mailbox():
@@ -135,10 +135,10 @@ def test_connects_only_to_a_server_that_proves_it_is_gmail(monkeypatch):
 def test_connection_problems_are_told_apart_and_logged(error, hint, caplog):
     def connect():
         raise error
-    secrets = FakeSecretStore(mailbox_address="statements@example.com", mailbox_app_password="abcdefghijklmnop")
+    secrets = FakeSecretStore(mailbox_address="statements@example.com", mailbox_app_password=DUMMY_APP_KEY_SAVED)
     with pytest.raises(MailboxError, match=hint):
         GmailMailbox(secrets, connect=connect).headers(skip=set())
-    assert type(error).__name__ in caplog.text and "abcdefghijklmnop" not in caplog.text
+    assert type(error).__name__ in caplog.text and DUMMY_APP_KEY_SAVED not in caplog.text
 
 
 def test_marks_only_what_gmail_has_under_sent():

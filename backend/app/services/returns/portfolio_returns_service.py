@@ -295,8 +295,7 @@ class PortfolioReturnsService:
     def get_allocation(self, member_ids: Optional[list[int]] = None) -> dict:
         """Portfolio allocation by asset class with percentages, and the household's targets.
 
-        ``plan`` leaves real estate out of the shares. Targets are for everyone's holdings together, so they
-        are compared only when nobody is left out.
+        Targets are for everyone's holdings together, so they are compared only when nobody is left out.
         """
         with self._uow_factory() as uow:
             assets = uow.assets.list(active=True, member_ids=member_ids)
@@ -322,13 +321,11 @@ class PortfolioReturnsService:
             everyone = member_ids is None or {m.id for m in uow.members.list_all()} <= set(member_ids)
 
         allocation = compute_allocation(entries)
-        rows = {a["asset_class"]: a for a in allocation["allocations"]}
-        property_ = rows.pop("REAL_ESTATE", None)
+        values = {a["asset_class"]: a["value_inr"] for a in allocation["allocations"]}
         allocation["plan"] = {
             "targets_apply": everyone,
             "band": band,
-            "classes": compare_with_targets({c: a["value_inr"] for c, a in rows.items()}, targets if everyone else {}, band),
-            "real_estate": property_ and {"value_inr": property_["value_inr"], "pct_of_total": property_["pct_of_total"]},
+            "classes": compare_with_targets(values, targets if everyone else {}, band),
         }
         return allocation
 

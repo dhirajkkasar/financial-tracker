@@ -33,11 +33,9 @@ def _save(client, **kw):
     return client.put("/overview/allocation/targets", json={"targets": {}, "band": 5, **kw})
 
 
-def test_real_estate_is_outside_the_shares(client, holdings):
+def test_shares_are_of_everything_real_estate_included(client, holdings):
     plan, c = _classes(client)
-    assert set(c) == {"EQUITY", "DEBT", "GOLD"}
-    assert (c["EQUITY"]["pct"], c["DEBT"]["pct"], c["GOLD"]["pct"]) == (50.0, 40.0, 10.0)
-    assert (plan["real_estate"]["value_inr"], plan["real_estate"]["pct_of_total"]) == (100000.0, 50.0)
+    assert [(k, v["pct"]) for k, v in c.items()] == [("EQUITY", 25.0), ("DEBT", 20.0), ("GOLD", 5.0), ("REAL_ESTATE", 50.0)]
     assert plan["targets_apply"] and c["EQUITY"]["target_pct"] is None
 
 
@@ -45,22 +43,22 @@ def test_a_class_below_its_target_says_what_brings_it_back(client, holdings):
     assert _save(client, targets={"EQUITY": 65}).status_code == 200
     plan, c = _classes(client)
     e = c["EQUITY"]
-    assert (e["target_pct"], e["drift_pts"], e["outside_range"]) == (65, -15.0, True)
-    assert e["move_inr"] == pytest.approx(15000)                    # 65,000 of 1,00,000
-    assert e["new_money_inr"] == pytest.approx(15000 / 0.35)        # (50,000 + x) / (1,00,000 + x) = 65%
+    assert (e["target_pct"], e["drift_pts"], e["outside_range"]) == (65, -40.0, True)
+    assert e["move_inr"] == pytest.approx(80000)                    # 1,30,000 of 2,00,000
+    assert e["new_money_inr"] == pytest.approx(80000 / 0.35)        # (50,000 + x) / (2,00,000 + x) = 65%
     assert c["DEBT"]["target_pct"] is None and not c["DEBT"]["outside_range"]
     assert plan["band"] == 5
 
 
 def test_a_class_above_its_target_needs_money_in_the_others(client, holdings):
-    _save(client, targets={"EQUITY": 40}, band=5)
+    _save(client, targets={"EQUITY": 20}, band=4)
     e = _classes(client)[1]["EQUITY"]
     assert e["move_inr"] == pytest.approx(-10000)
-    assert e["new_money_inr"] == pytest.approx(25000)               # 50,000 is 40% of 1,25,000
+    assert e["new_money_inr"] == pytest.approx(50000)               # 50,000 is 20% of 2,50,000
 
 
 def test_inside_the_range_nothing_is_asked(client, holdings):
-    _save(client, targets={"EQUITY": 54}, band=5)
+    _save(client, targets={"EQUITY": 29}, band=5)
     e = _classes(client)[1]["EQUITY"]
     assert not e["outside_range"]
 
@@ -76,7 +74,6 @@ def test_targets_are_for_the_whole_household(client, holdings):
 @pytest.mark.parametrize("body,words", [
     ({"targets": {"EQUITY": 101}}, "between 0 and 100"),
     ({"targets": {"EQUITY": 65, "DEBT": 40}}, "105%"),
-    ({"targets": {"EQUITY": 65, "DEBT": 20, "GOLD": 5}}, "90%"),
     ({"targets": {"EQUITY": 65}, "band": 0}, "1 to 20"),
     ({"targets": {"REAL_ESTATE": 10}}, "REAL_ESTATE"),
 ])
@@ -84,6 +81,11 @@ def test_targets_that_cannot_work_are_refused(client, body, words):
     resp = _save(client, **body)
     assert resp.status_code == 422
     assert words in resp.json()["error"]["message"]
+
+
+def test_what_the_targets_leave_goes_to_real_estate(client, holdings):
+    assert _save(client, targets={"EQUITY": 60, "DEBT": 20, "GOLD": 5}).status_code == 200
+    assert _classes(client)[1]["REAL_ESTATE"]["target_pct"] is None
 
 
 def test_a_target_can_be_cleared(client, holdings):

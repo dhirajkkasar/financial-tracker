@@ -430,8 +430,8 @@ AssetReturnsStrategy (ABC, template method)
 ### Goal Projection and Allocation Targets
 - `engine/goal_projection.py`: where a goal ends up from its value, `monthly_contribution_inr` and `assumed_return_pct`. The goal page tries other
   numbers through the API without saving them. Shares of many holdings are saved in one call, all or none
-- `allocation_targets`: percentages per asset class and the range that counts as on target, for the whole household. **Real estate is left out of the
-  percentages** (it cannot be rebalanced) and shown as a share of net worth. The part of NPS in scheme E counts as equity
+- `allocation_targets`: percentages per asset class and the range that counts as on target, for the whole household. Shares are of
+  everything held, **real estate included**, as on the Holdings page, but it takes no target itself. The part of NPS in scheme E counts as equity
 
 ### Tax Module
 - **Rates are config-driven:** one `config/tax_rates/{FY}.yaml` per FY (2024-25 … 2027-28 bundled).

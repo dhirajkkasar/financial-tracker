@@ -7,7 +7,7 @@ find_top_gainers: sorts assets by absolute_return_pct, returns top N gainers/los
 from collections import defaultdict
 from typing import Optional
 
-# Property cannot be bought or sold in small steps, so targets leave it out.
+# Property counts in the shares but has no target: it cannot be bought or sold in small steps.
 TARGET_CLASSES = ("EQUITY", "DEBT", "GOLD")
 
 
@@ -80,8 +80,6 @@ def check_targets(targets: dict[str, int], band: int) -> Optional[str]:
     if not 1 <= band <= 20:
         return "Choose a range from 1 to 20 points."
     total = sum(targets.values())
-    if len(targets) == len(TARGET_CLASSES) and total != 100:
-        return f"The targets add up to {total}%. They need to add up to 100%."
     if total > 100:
         return f"The targets add up to {total}%. They cannot go over 100%."
     return None

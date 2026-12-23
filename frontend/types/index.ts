@@ -249,7 +249,7 @@ export interface AllocationEntry {
 export interface ClassAgainstTarget {
   asset_class: AssetClass
   value_inr: number
-  pct: number                     // of everything but real estate
+  pct: number                     // of everything held
   target_pct: number | null
   drift_pts: number | null
   outside_range: boolean
@@ -261,7 +261,6 @@ export interface AllocationPlan {
   targets_apply: boolean          // false when some members are left out
   band: number
   classes: ClassAgainstTarget[]
-  real_estate: { value_inr: number; pct_of_total: number } | null
 }
 
 export type AllocationTargets = Partial<Record<AssetClass, number>>

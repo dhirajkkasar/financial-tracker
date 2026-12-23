@@ -95,7 +95,7 @@ export function AllocationSection({ plan, owner, onSaved }: { plan: AllocationPl
               {plan.targets_apply && c.target_pct !== null && <b style={{ left: `${c.target_pct}%` }} />}
             </span>
             <b>{formatPoints(c.pct)}</b>
-            {editing ? (
+            {editing && TARGET_CLASSES.includes(c.asset_class) ? (
               <span className="flex items-center justify-end gap-1">
                 <input className="input h-10! w-20! text-right" type="number" min="0" max="100" step="1" placeholder="None" aria-label={`${ASSET_CLASS_LABELS[c.asset_class]} target, percent`}
                   value={targets[c.asset_class] ?? ''} onChange={(e) => setTargets({ ...targets, [c.asset_class]: e.target.value })} />%
@@ -108,12 +108,6 @@ export function AllocationSection({ plan, owner, onSaved }: { plan: AllocationPl
             <span className="only-wide">{short(c.value_inr)}</span>
           </div>
         ))}
-        {plan.real_estate && plan.real_estate.value_inr > 0 && (
-          <div className="ln">
-            <span><b>Real estate</b> <span className="ml-2 text-sm text-secondary">Not part of the targets</span></span>
-            <span><span className="mr-4 text-sm text-secondary">{formatPoints(plan.real_estate.pct_of_total)} of net worth</span>{short(plan.real_estate.value_inr)}</span>
-          </div>
-        )}
         {editing ? (
           <div className="ln flex-wrap items-center">
             <label className="flex flex-wrap items-center gap-2">

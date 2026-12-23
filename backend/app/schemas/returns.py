@@ -109,7 +109,7 @@ class AllocationEntry(BaseModel):
 class ClassAgainstTarget(BaseModel):
     asset_class: str
     value_inr: float
-    pct: float                               # of everything but real estate
+    pct: float                               # of everything held
     target_pct: Optional[int] = None         # None: no target set
     drift_pts: Optional[float] = None
     outside_range: bool = False
@@ -117,16 +117,10 @@ class ClassAgainstTarget(BaseModel):
     new_money_inr: Optional[float] = None    # or added: to the class when below, to the others when above
 
 
-class RealEstateShare(BaseModel):
-    value_inr: float
-    pct_of_total: float
-
-
 class AllocationPlanResponse(BaseModel):
     targets_apply: bool                      # False when some members are left out
     band: int
     classes: List[ClassAgainstTarget]
-    real_estate: Optional[RealEstateShare] = None
 
 
 class AllocationResponse(BaseModel):

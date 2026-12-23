@@ -6,6 +6,8 @@ import app.services.tax.strategies  # noqa: F401 — triggers @register_tax_stra
 from app.engine.capital_gains import (
     BUCKETS,
     LTCG_112A_EXEMPTION_INR,
+    LTCG_PCT,
+    STCG_111A_PCT,
     bucket_for,
     compute_tax,
 )
@@ -16,12 +18,14 @@ from app.engine.lot_engine import _STCG_DAYS, EQUITY_STCG_DAYS, compute_lot_unre
 from app.engine.lot_helper import LotHelper
 from app.engine.tax_engine import (
     TaxRuleResolver,
+    next_advance_tax_date,
     parse_fy,
 )
 from app.engine.tax_harvest import loss_opportunities, profit_opportunities
 from app.models.tax_loss_carryforward import LossType
 from app.middleware.error_handler import NotFoundError
 from app.repositories.unit_of_work import IUnitOfWorkFactory
+from app.schemas.tax import TaxPaymentCreate, TaxPaymentResponse
 from app.services.tax.strategies.base import AssetTaxGainsResult, TaxStrategyRegistry
 
 logger = logging.getLogger(__name__)
@@ -67,6 +71,28 @@ class TaxService:
                 raise NotFoundError(f"Member {member_id} not found")
             uow.member_tax_profiles.upsert(member_id, fy_label, total_income_inr)
         return {"member_id": member_id, "fy": fy_label, "total_income_inr": total_income_inr}
+
+    # ── Tax already paid ────────────────────────────────────────────────────────
+
+    def add_payment(self, body: TaxPaymentCreate) -> TaxPaymentResponse:
+        with self._uow_factory() as uow:
+            if uow.members.get_by_id(body.member_id) is None:
+                raise NotFoundError(f"Member {body.member_id} not found")
+            data = body.model_dump(exclude={"fy"})
+            data["amount_inr"] = round(data["amount_inr"] * 100)
+            return self._payment(uow.tax_payments.create(fy_label=body.fy, **data))
+
+    def delete_payment(self, payment_id: int) -> None:
+        with self._uow_factory() as uow:
+            row = uow.tax_payments.get(payment_id)
+            if row is None:
+                raise NotFoundError(f"Payment {payment_id} not found")
+            uow.tax_payments.delete(row)
+
+    @staticmethod
+    def _payment(row) -> TaxPaymentResponse:
+        return TaxPaymentResponse(id=row.id, kind=row.kind, description=row.description, paid_on=row.paid_on,
+                                  reference=row.reference, amount_inr=row.amount_inr / 100)
 
     def _get_income_tax_config(self, fy_label: str) -> IncomeTaxConfig:
         """Load income tax config for FY."""
@@ -168,6 +194,9 @@ class TaxService:
             }
 
             all_results, asset_identifiers = self._gains_per_asset(uow, fy_label, member_ids)
+            dividends = self._dividends_per_asset(uow, fy_start, fy_end, member_ids)
+            payments = [] if member_id is None else [
+                self._payment(p).model_dump() for p in uow.tax_payments.list(member_id, fy_label)]
 
         # Separate interest income (FD/RD/EPF) from capital gains assets
         interest_results = [r for r in all_results if r.asset_type in INTEREST_ASSET_TYPES]
@@ -236,6 +265,12 @@ class TaxService:
                 total_interest, total_income, income_tax_config
             )
 
+        # Dividends come on top of the interest, at slab too
+        total_dividends = sum(d["amount_inr"] for d in dividends)
+        dividend_tax = self._compute_slab_tax_on_amount(
+            total_dividends, total_income + max(0.0, total_interest), income_tax_config)
+        dividend_tax_total = self._compute_slab_tax_with_cess(dividend_tax, total_income, income_tax_config)[2]
+
         # Losses, the 112A exemption, surcharge and cess: same rules as harvesting and the ITR
         gains, losses, deemed_st = self._buckets(cg_results)
         cg = compute_tax(
@@ -256,7 +291,7 @@ class TaxService:
         )
 
         # ── 87A rebate (applies to total tax including capital gains) ──────────
-        total_tax_before_rebate = cg_tax_total + slab_tax_total
+        total_tax_before_rebate = cg_tax_total + slab_tax_total + dividend_tax_total
         rebate = 0.0
         if income_tax_config.rebate_87a is not None:
             if total_income <= income_tax_config.rebate_87a.income_threshold_inr:
@@ -328,6 +363,21 @@ class TaxService:
             for r in interest_results if r.st_gain > 0
         ]
 
+        slab_pct = self._get_marginal_slab_rate(total_income, income_tax_config)
+        rows = self._gain_rows(cg_results, gains, losses, cg, slab_pct)
+        if total_interest > 0:
+            rows.append({
+                "key": "interest", "rate_pct": slab_pct, "is_slab": True, "amount_inr": total_interest,
+                "taxable_inr": total_interest, "tax_inr": slab_tax_total,
+                "holdings": [{"asset_id": a["asset_id"], "asset_name": a["asset_name"], "asset_type": a["asset_type"],
+                              "amount_inr": a["interest"]} for a in interest_assets],
+            })
+        if total_dividends > 0:
+            rows.append({"key": "dividends", "rate_pct": slab_pct, "is_slab": True, "amount_inr": total_dividends,
+                         "taxable_inr": total_dividends, "tax_inr": dividend_tax_total, "holdings": dividends})
+        paid = round(sum(p["amount_inr"] for p in payments), 2)
+        next_date = next_advance_tax_date(date.today()) if fy_label == self._current_fy_label() else None
+
         # Carry-forward summary
         cf_summary = {
             "stcl": [
@@ -378,6 +428,17 @@ class TaxService:
                 "surcharge": slab_surcharge,
                 "cess": slab_cess,
                 "total": slab_tax_total,
+            },
+            # What the tax page shows: tax per kind of income, surcharge and cess included
+            "estimate": {
+                "rows": rows,
+                "rebate_inr": rebate,
+                "exemption_used_inr": exemption_used,
+                "total_tax_inr": round(total_tax, 2),
+                "payments": payments,
+                "paid_inr": paid,
+                "still_to_pay_inr": round(total_tax - paid, 2),      # negative: more was paid than is due
+                "next_advance_tax_date": next_date and next_date.isoformat(),
             },
             "rebate_87a": rebate,
             "total_tax": total_tax,
@@ -484,6 +545,39 @@ class TaxService:
                 if slab and not short:
                     deemed_st += max(0.0, gain)
         return gains, losses, deemed_st
+
+    @staticmethod
+    def _gain_rows(results: list[AssetTaxGainsResult], gains: dict, losses: dict, cg, slab_pct: float) -> list[dict]:
+        """One row per rate bucket with any gain or loss, and the holdings behind it."""
+        behind: dict[str, dict[int, dict]] = {b: {} for b in BUCKETS}
+        for r in results:
+            for gain, short, slab in ((r.st_gain, True, r.has_slab), (r.lt_gain, False, r.ltcg_slab)):
+                if not gain:
+                    continue
+                row = behind[bucket_for(short, slab, r.ltcg_exempt_eligible)].setdefault(r.asset_id, {
+                    "asset_id": r.asset_id, "asset_name": r.asset_name, "asset_type": r.asset_type, "amount_inr": 0.0})
+                row["amount_inr"] += gain
+        rates = {"stcg_111a": STCG_111A_PCT, "stcg_slab": slab_pct, "ltcg_112a": LTCG_PCT, "ltcg_other_12_5": LTCG_PCT}
+        return [{
+            "key": b, "rate_pct": rates[b], "is_slab": b == "stcg_slab",
+            "amount_inr": gains[b] - losses[b],
+            "taxable_inr": cg.net[b] - (cg.exemption_used if b == "ltcg_112a" else 0.0),
+            "tax_inr": cg.tax_with_levies[b],
+            "holdings": sorted(behind[b].values(), key=lambda h: -h["amount_inr"]),
+        } for b in BUCKETS if behind[b]]
+
+    @staticmethod
+    def _dividends_per_asset(uow, fy_start: date, fy_end: date, member_ids: list[int] | None) -> list[dict]:
+        rows = []
+        for asset in uow.assets.list(active=None, member_ids=member_ids):
+            if asset.asset_type.value not in LOT_ASSET_TYPES:
+                continue
+            amount = sum(t.amount_inr for t in uow.transactions.list_by_asset(asset.id)
+                         if t.type.value == "DIVIDEND" and fy_start <= t.date <= fy_end) / 100
+            if amount > 0:
+                rows.append({"asset_id": asset.id, "asset_name": asset.name, "asset_type": asset.asset_type.value,
+                             "amount_inr": amount})
+        return sorted(rows, key=lambda d: -d["amount_inr"])
 
     # ── Unrealised gains ──────────────────────────────────────────────────────
 

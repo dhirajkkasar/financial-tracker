@@ -12,7 +12,8 @@ def test_get_tax_summary_filters_by_member_id():
 
     svc = TaxService(uow_factory=uow_factory)
     svc.get_tax_summary("2024-25", member_id=1)
-    mock_uow.assets.list.assert_called_once_with(active=None, member_ids=[1])
+    calls = mock_uow.assets.list.call_args_list
+    assert calls and all(c.kwargs == {"active": None, "member_ids": [1]} for c in calls)
 
 
 def test_get_unrealised_filters_by_member_id():

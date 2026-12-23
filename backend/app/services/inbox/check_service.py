@@ -6,7 +6,7 @@ problem is it imported for real. A dry run does the same with a copy in place of
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import date, datetime
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -21,7 +21,7 @@ from app.services.imports.trial import assess
 from app.services.inbox.identify import IMPORTABLE
 from app.services.inbox.inbox_service import InboxService, OpenedFile
 from app.services.notifier import INotifier
-from app.services.inbox.expected import missing_statements
+from app.services.inbox.expected import MONTHLY, missing_statements, one_month_after
 
 logger = logging.getLogger(__name__)
 
@@ -166,7 +166,20 @@ class StatementCheckService:
     def missing(self, now: datetime) -> list[dict]:
         """Monthly statements that have not come for a member who gets them."""
         with self._workspace.uow_factory() as uow:
-            return missing_statements(((f.member_id, f.kind, f.received_at) for f in uow.inbox_files.list()), now)
+            hidden = uow.statement_reminders.hidden_on(now.date())
+            late = missing_statements(((f.member_id, f.kind, f.received_at) for f in uow.inbox_files.list()), now)
+            return [m for m in late if (m["member_id"], m["kind"]) not in hidden]
+
+    def remind_later(self, member_id: int, kind: str, now: datetime) -> date:
+        """Leave a statement out of the missing ones for a month."""
+        if kind not in MONTHLY:
+            raise ValidationError(f"{kind} is not a monthly statement, so there is no reminder for it.")
+        until = one_month_after(now.date())
+        with self._workspace.uow_factory() as uow:
+            if uow.members.get_by_id(member_id) is None:
+                raise NotFoundError(f"There is no member with ID {member_id}.")
+            uow.statement_reminders.hide(member_id, kind, until)
+        return until
 
     def approve(self, file_id: int, member_id: Optional[int] = None) -> CheckedFile:
         """Save a waiting file in spite of its doubts, provided they are still the ones the user saw."""

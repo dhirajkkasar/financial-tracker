@@ -98,6 +98,7 @@ def apply_setoff(gains: dict, losses: dict, cf_stcl: float, cf_ltcl: float):
 class CapitalGainsTax:
     net: dict[str, float]       # per bucket, after set-off, before the exemption
     tax: dict[str, float]       # per bucket, before surcharge and cess
+    tax_with_levies: dict[str, float]       # per bucket, with its share of both
     exemption_used: float
     surcharge: float
     cess: float
@@ -121,7 +122,13 @@ def compute_tax(
     }
     # The 15% surcharge cap covers gains taxed at special rates, not those taxed at slab.
     special = sum(tax.values()) - tax["stcg_slab"]
-    surcharge = (compute_surcharge(special, total_income, config, is_capital_gains=True)
-                 + compute_surcharge(tax["stcg_slab"], total_income, config))
+    special_surcharge = compute_surcharge(special, total_income, config, is_capital_gains=True)
+    slab_surcharge = compute_surcharge(tax["stcg_slab"], total_income, config)
+    surcharge = special_surcharge + slab_surcharge
+    with_levies = {
+        b: (t + (slab_surcharge if b == "stcg_slab" else special_surcharge * t / special if special else 0.0))
+        * (1 + config.cess_pct / 100)
+        for b, t in tax.items()
+    }
     cess = (sum(tax.values()) + surcharge) * config.cess_pct / 100
-    return CapitalGainsTax(net, tax, exemption, surcharge, cess, sum(tax.values()) + surcharge + cess)
+    return CapitalGainsTax(net, tax, with_levies, exemption, surcharge, cess, sum(tax.values()) + surcharge + cess)

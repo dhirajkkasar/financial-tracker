@@ -7,7 +7,7 @@ from datetime import datetime
 
 from app.api.dependencies import get_inbox_service, get_scheduler, get_statement_check_service
 from app.schemas.inbox import (
-    CheckedFile, CheckResponse, MissingStatement, ScheduleStatus,
+    CheckedFile, CheckResponse, MissingStatement, ReminderHidden, ReminderLater, ScheduleStatus,
     ConnectionTestResponse, IdentifiedMessage, InboxMessageHeader, InboxSettingsResponse, InboxSettingsUpdate,
 )
 from app.services.inbox.inbox_service import InboxService
@@ -60,6 +60,12 @@ def check_now(
 def missing_statements(service: StatementCheckService = Depends(get_statement_check_service)):
     """Monthly statements (CDSL, MF Central, NPS, IBKR, Fidelity) not received for 35 days by a member who gets them."""
     return service.missing(datetime.now())
+
+
+@router.post("/missing/later", response_model=ReminderHidden)
+def remind_later(body: ReminderLater, service: StatementCheckService = Depends(get_statement_check_service)):
+    """Do not mention this missing statement for a month, here or in the monthly email."""
+    return {"hidden_until": service.remind_later(body.member_id, body.kind, datetime.now())}
 
 
 @router.get("/status", response_model=ScheduleStatus)

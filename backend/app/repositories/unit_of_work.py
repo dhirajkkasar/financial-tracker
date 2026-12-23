@@ -25,6 +25,7 @@ from app.repositories.valuation_repo import ValuationRepository
 from app.repositories.price_cache_repo import PriceCacheRepository
 from app.repositories.fd_repo import FDRepository
 from app.repositories.cas_snapshot_repo import CasSnapshotRepository
+from app.repositories.allocation_plan_repo import AllocationPlanRepository
 from app.repositories.goal_repo import GoalRepository
 from app.repositories.snapshot_repo import SnapshotRepository
 from app.repositories.important_data_repo import ImportantDataRepository
@@ -51,6 +52,7 @@ class UnitOfWork:
         self.price_cache = PriceCacheRepository(session)
         self.fd = FDRepository(session)
         self.cas_snapshots = CasSnapshotRepository(session)
+        self.allocation_plan = AllocationPlanRepository(session)
         self.goals = GoalRepository(session)
         self.snapshots = SnapshotRepository(session)
         self.important_data = ImportantDataRepository(session)

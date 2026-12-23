@@ -4,6 +4,7 @@ from typing import Optional
 from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 
+from app.engine.net_worth_history import net_put_in, tracked_since
 from app.repositories.snapshot_repo import SnapshotRepository
 from app.services.returns.portfolio_returns_service import PortfolioReturnsService
 from app.services.returns.strategies.registry import DefaultReturnsStrategyRegistry
@@ -73,11 +74,17 @@ class SnapshotService:
         return {"snapshots": results}
 
     def list(self, from_date=None, to_date=None, member_ids: Optional[list[int]] = None) -> list[dict]:
+        """Net worth per day, with the money put in by then: null while older holdings were still being entered."""
         rows = self.repo.list_aggregated(from_date, to_date, member_ids)
+        if not rows:
+            return []
+        holdings = PortfolioReturnsService(self.db, DefaultReturnsStrategyRegistry()).tracked_holdings(member_ids)
+        since = tracked_since(holdings)
         return [
             {
                 "date": str(row["date"]),
                 "total_value_inr": row["total_value_paise"] / 100.0,
+                "net_put_in_inr": None if since and row["date"] < since else net_put_in(holdings, row["date"]),
             }
             for row in rows
         ]

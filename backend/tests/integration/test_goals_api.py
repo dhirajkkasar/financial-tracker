@@ -232,3 +232,59 @@ def test_a_target_date_centuries_away_is_refused(client, two_goals):
     a, _, x, _ = two_goals
     assert client.put(f"/goals/{a}", json={"target_date": "9999-12-31"}).status_code == 422
     assert client.get("/goals").status_code == 200
+
+
+# ── closed holdings ────────────────────────────────────────────────────────
+
+@pytest.fixture
+def split(client, db):
+    """A holding shared by two goals, then closed."""
+    from app.models.asset import Asset
+    goals = [client.post("/goals", json=make_goal(name=n)).json()["id"] for n in ("One", "Two")]
+    asset = client.post("/assets", json=make_asset(name="Old deposit", asset_type="FD", asset_class="DEBT")).json()["id"]
+    _share_out(client, (asset, {goals[0]: 50, goals[1]: 50}))
+
+    def set_active(active):
+        db.get(Asset, asset).is_active = active
+        db.commit()
+    return goals, asset, set_active
+
+
+def test_a_closed_holding_is_in_no_goal_and_comes_back_if_reopened(client, split):
+    goals, asset, set_active = split
+    assert [a["asset_id"] for a in client.get(f"/goals/{goals[0]}").json()["allocations"]] == [asset]
+    set_active(False)
+    assert client.get(f"/goals/{goals[0]}").json()["allocations"] == []
+    assert client.get(f"/goals/{goals[0]}/allocations").json() == []
+    assert client.get(f"/assets/{asset}").json()["goals"] == []
+    set_active(True)
+    assert [a["allocation_pct"] for a in client.get(f"/goals/{goals[0]}").json()["allocations"]] == [50]
+
+
+def test_a_closed_holding_does_not_add_to_the_goal(client, split, monkeypatch):
+    from app.services.returns.portfolio_returns_service import PortfolioReturnsService
+    monkeypatch.setattr(PortfolioReturnsService, "get_asset_returns", lambda self, asset_id: {"current_value": 1000.0})
+    goals, _, set_active = split
+    assert client.get(f"/goals/{goals[0]}").json()["current_value_inr"] == 500
+    set_active(False)
+    assert client.get(f"/goals/{goals[0]}").json()["current_value_inr"] == 0
+
+
+def test_a_closed_holding_cannot_be_given_to_a_goal(client, split):
+    goals, asset, set_active = split
+    set_active(False)
+    shared = _share_out(client, (asset, {goals[0]: 100}))
+    assert shared.status_code == 422 and "closed" in shared.json()["error"]["message"]
+    assert _share_out(client, (asset, {})).status_code == 200
+    added = client.post(f"/goals/{goals[0]}/allocations", json={"asset_id": asset, "allocation_pct": 100})
+    assert added.status_code == 422 and "closed" in added.json()["error"]["message"]
+
+
+def test_a_closed_holding_does_not_hold_up_deleting_a_goal(client, split):
+    """Its other shares go too: reopened, it must not be left at 50%."""
+    goals, asset, set_active = split
+    assert client.delete(f"/goals/{goals[0]}").status_code == 422
+    set_active(False)
+    assert client.delete(f"/goals/{goals[0]}").status_code == 204
+    set_active(True)
+    assert client.get(f"/goals/{goals[1]}").json()["allocations"] == []

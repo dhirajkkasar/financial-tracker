@@ -855,12 +855,12 @@ class TestInboxSetup:
         return sent
 
     def test_sends_what_was_typed_and_does_not_print_secrets(self, monkeypatch, capsys):
-        sent = self._run(monkeypatch, ["statements@example.com", "12-04-1985", "asha@home.example, a@work.example"], ["abcd efgh ijkl mnop", "Cams#1"])
-        assert sent == {"address": "statements@example.com", "app_password": "abcd efgh ijkl mnop",
-                        "cams_password": "Cams#1", "birth_dates": {"1": "1985-04-12"},
+        sent = self._run(monkeypatch, ["statements@example.com", "12-04-1985", "asha@home.example, a@work.example"], ["fake fake fake fake", "dummy-cams"])
+        assert sent == {"address": "statements@example.com", "app_password": "fake fake fake fake",
+                        "cams_password": "dummy-cams", "birth_dates": {"1": "1985-04-12"},
                         "member_addresses": {"1": ["asha@home.example", "a@work.example"]}}
         out = capsys.readouterr().out
-        assert "abcd" not in out and "Cams#1" not in out and "3" in out
+        assert "fake fake" not in out and "dummy-cams" not in out and "3" in out
 
     def test_blank_answers_are_left_out(self, monkeypatch):
         assert self._run(monkeypatch, ["", "", ""], ["", ""]) == {}

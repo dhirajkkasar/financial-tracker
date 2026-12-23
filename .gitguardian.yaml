@@ -1,0 +1,6 @@
+version: 2
+secret:
+  # Test fixtures hold dummy passwords on purpose (inbox setup, PDF unlocking).
+  # Real secrets live only in the macOS Keychain, never in the repo.
+  ignored_paths:
+    - "backend/tests/**"

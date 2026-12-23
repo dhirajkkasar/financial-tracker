@@ -11,8 +11,8 @@ from app.services.inbox.mailbox import MessageHeader
 from tests.factories import make_member
 from tests.inbox_fakes import FakeMailbox, FakeSecretStore
 
-APP_PASSWORD = "abcd efgh ijkl mnop"
-SETTINGS = {"address": "Statements@Example.com", "app_password": APP_PASSWORD, "cams_password": "Cams#Secret1"}
+APP_PASSWORD = "fake fake fake fake"
+SETTINGS = {"address": "Statements@Example.com", "app_password": APP_PASSWORD, "cams_password": "dummy-cams-password"}
 
 
 @pytest.fixture
@@ -49,33 +49,33 @@ def test_settings_are_kept_in_the_secret_store_and_never_returned_or_logged(api,
     assert r.status_code == 200, r.text
     assert r.json() == {"address": "statements@example.com", "app_password_set": True, "cams_password_set": True,
                         "members_with_birth_date": [asha_id], "member_addresses": {}}
-    assert store.values == {"mailbox_address": "statements@example.com", "mailbox_app_password": "abcdefghijklmnop",
-                            "cams_password": "Cams#Secret1", f"birth_date:{asha_id}": "1985-04-12"}
+    assert store.values == {"mailbox_address": "statements@example.com", "mailbox_app_password": "fakefakefakefake",
+                            "cams_password": "dummy-cams-password", f"birth_date:{asha_id}": "1985-04-12"}
     seen = r.text + api.get("/inbox/settings").text + caplog.text
     for table in [t[0] for t in db.execute(text("select name from sqlite_master where type='table'")).all()]:
         seen += repr(db.execute(text(f"select * from {table}")).all())
-    for secret in (APP_PASSWORD, "abcdefghijklmnop", "Cams#Secret1", "1985-04-12"):
+    for secret in (APP_PASSWORD, "fakefakefakefake", "dummy-cams-password", "1985-04-12"):
         assert secret not in seen
 
 
 def test_leaving_a_setting_out_keeps_the_saved_one(api, store):
     api.put("/inbox/settings", json=SETTINGS)
-    assert api.put("/inbox/settings", json={"cams_password": "Changed#1"}).status_code == 200
-    assert store.values["mailbox_app_password"] == "abcdefghijklmnop"
-    assert store.values["cams_password"] == "Changed#1"
+    assert api.put("/inbox/settings", json={"cams_password": "dummy-cams-changed"}).status_code == 200
+    assert store.values["mailbox_app_password"] == "fakefakefakefake"
+    assert store.values["cams_password"] == "dummy-cams-changed"
 
 
 @pytest.mark.parametrize("bad, hint", [
-    ({"app_password": "MyRealPassw0rd!"}, "16 letters"),
+    ({"app_password": "dummy-not-16-letters"}, "16 letters"),
     ({"address": "not-an-address"}, "address"),
     ({"birth_dates": {"1": "2999-01-01"}}, "birth"),
     ({"birth_dates": {"999": "1985-04-12"}}, "member"),
 ])
 def test_bad_settings_are_refused_without_repeating_them_or_saving_any(api, db, store, bad, hint):
     make_member(db); db.commit()
-    r = api.put("/inbox/settings", json={"cams_password": "Cams#Secret1", **bad})
+    r = api.put("/inbox/settings", json={"cams_password": "dummy-cams-password", **bad})
     assert r.status_code == 422 and hint in r.text
-    assert "MyRealPassw0rd!" not in r.text and store.values == {}
+    assert "dummy-not-16-letters" not in r.text and store.values == {}
 
 
 def test_connection_test_says_it_works(api, box):

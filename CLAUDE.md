@@ -302,6 +302,9 @@ Only with `INBOX_SYNC_ENABLED=1`, which `backend/scripts/login_agent.sh` (a laun
 - **Hourly tick** (`_hourly_schedule()` in `main.py` → `build_scheduler()` in `dependencies.py` → `services/scheduler.py`). What is due
   comes from `job_runs`, so a Mac asleep only delays work: `prices` (refresh + snapshot) when the last success is a day old,
   `statements` from the 20th when there was none since the last 20th. A failure is recorded and tried at the next tick
+- **`backup`** (Google Drive, `backup.py`) is due when a check or an import batch is newer than the start of the last good backup, so Check now and
+  files approved later are covered. A failure waits a day. Only when `is_set_up()` (signed in once with `fintrack backup`, SQLite), and always
+  through `backup_unattended()`: the interactive path opens a browser or exits, which would hang or kill the schedule
 - **Check now** (`POST /api/inbox/check`, not a dry run) runs through the scheduler, so it counts as the month's check. Any check that
   saves takes a snapshot (`after_save`)
 - **Monthly email** (`services/inbox/summary.py`): sent only by the scheduled check (`check_and_report`), never Check now, to the

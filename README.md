@@ -7,7 +7,7 @@ Statements arrive by email and are imported by themselves: the tracker reads a G
 ## Features
 
 - **Statements by email** — CDSL, CAMS, MF Central, NPS, FD advices (HDFC, ICICI, SBI), EPF, PPF, Zerodha, Fidelity, IBKR and Paasa, read from a statements mailbox. Every file is tried on a copy first; only one that raises no doubt is saved, after a backup. See [Statements by Email](#statements-by-email)
-- **Runs by itself** — prices and net worth daily, the statement check monthly, then a summary email; a Mac notification only when something needs you. See [Running by Itself](#running-by-itself)
+- **Runs by itself** — prices and net worth daily, the statement check monthly, then a summary email and a Google Drive backup; a Mac notification only when something needs you. See [Running by Itself](#running-by-itself)
 - **Imports page** — what is waiting and why, statements that have not come, differences from the statements, and undo for any import
 - **Household** — members identified by PAN; one selector in the top bar filters Overview and Holdings, the Net Worth chart included; tax is per PAN
 - **Portfolio overview** — invested, current value, current P&L, all-time P&L, XIRR across all asset types, closed holdings included
@@ -215,7 +215,8 @@ catches up when it is back:
 | Prices and a net worth snapshot | Once a day |
 | Statement check | Once a month, from the 20th (statements arrive between about the 3rd and the 20th). A missed month is caught up; **Check now** on the Imports page counts as the month's check |
 | Summary email | After the scheduled check, from the statements mailbox to the default member: net worth and its change, returns by type, what came, what waits or is missing, FDs maturing in 45 days. Amounts are in; PANs, account numbers and file names are not |
-| Mac notification | Only when a file waits, a monthly statement has not come for 35 days, or a scheduled run failed. A failed run is tried again an hour later |
+| Google Drive backup | After each statement check, and after a file saved later, such as one you approve. Needs `fintrack backup` run once by hand, to sign in |
+| Mac notification | Only when a file waits, a monthly statement has not come for 35 days, or a scheduled run failed. A failed run is tried again an hour later, a failed backup a day later |
 
 Saving a statement also takes a snapshot, so the Net Worth chart moves with it.
 

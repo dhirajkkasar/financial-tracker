@@ -20,6 +20,10 @@ TOKEN_PATH = Path.home() / ".financial-tracker" / "token.json"
 SCOPES = ["https://www.googleapis.com/auth/drive.file"]
 
 
+class SignInNeeded(Exception):
+    """Google wants a new sign-in, and nobody is there to do it."""
+
+
 class _MediaInMemoryUploadWithBody(MediaInMemoryUpload):
     """MediaInMemoryUpload subclass that exposes raw bytes via ``_body``."""
 
@@ -51,8 +55,9 @@ def _snapshot(db_path: Path) -> bytes:
         return copy.read_bytes()
 
 
-def _get_credentials() -> Credentials:
-    """Load or obtain OAuth2 credentials, refreshing or re-authorizing as needed."""
+def _get_credentials(interactive: bool = True) -> Credentials:
+    """Load or obtain OAuth2 credentials, refreshing or re-authorizing as needed.
+    Not interactive: never opens a browser, raises SignInNeeded instead."""
     from google.auth.exceptions import RefreshError
 
     client_id = os.getenv("GOOGLE_CLIENT_ID")
@@ -76,10 +81,14 @@ def _get_credentials() -> Credentials:
             try:
                 creds.refresh(Request())
             except RefreshError:
+                if not interactive:
+                    raise SignInNeeded("Google sign-in has expired. Run: fintrack backup") from None
                 print("  → Stored token is invalid or revoked. Re-authorizing...")
                 TOKEN_PATH.unlink(missing_ok=True)
                 creds = None
         if not creds or not creds.valid:
+            if not interactive:
+                raise SignInNeeded("Google sign-in is needed. Run: fintrack backup")
             print("  → First run: opening browser for Google authorization...")
             flow = InstalledAppFlow.from_client_config(
                 {
@@ -129,7 +138,7 @@ def _get_or_create_folder(service, folder_name: str) -> str:
     return folder["id"]
 
 
-def backup_to_drive(folder_name: str | None = None) -> str:
+def backup_to_drive(folder_name: str | None = None, interactive: bool = True) -> str:
     """Compress the SQLite DB and upload to Google Drive. Returns Drive file ID."""
     load_dotenv()
 
@@ -142,7 +151,7 @@ def backup_to_drive(folder_name: str | None = None) -> str:
     compressed = gzip.compress(_snapshot(db_path))
 
     print("  → Authenticating with Google Drive...")
-    creds = _get_credentials()
+    creds = _get_credentials(interactive)
     service = build("drive", "v3", credentials=creds)
 
     folder_id = _get_or_create_folder(service, folder_name)
@@ -165,3 +174,17 @@ def backup_to_drive(folder_name: str | None = None) -> str:
     file_id = result["id"]
     print(f"  → Done. File ID: {file_id}")
     return file_id
+
+
+def is_set_up() -> bool:
+    """Signed in to Google before, with a database file to upload."""
+    return (TOKEN_PATH.exists() and bool(os.getenv("GOOGLE_CLIENT_ID"))
+            and os.getenv("DATABASE_URL", "").startswith("sqlite:///"))
+
+
+def backup_unattended() -> str:
+    """For the server's schedule: no browser, and an error where the command would exit."""
+    try:
+        return backup_to_drive(interactive=False)
+    except SystemExit as exc:
+        raise RuntimeError(str(exc)) from None

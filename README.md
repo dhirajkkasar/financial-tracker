@@ -9,15 +9,16 @@ Statements arrive by email and are imported by themselves: the tracker reads a G
 - **Statements by email** — CDSL, CAMS, MF Central, NPS, FD advices (HDFC, ICICI, SBI), EPF, PPF, Zerodha, Fidelity, IBKR and Paasa, read from a statements mailbox. Every file is tried on a copy first; only one that raises no doubt is saved, after a backup. See [Statements by Email](#statements-by-email)
 - **Runs by itself** — prices and net worth daily, the statement check monthly, then a summary email; a Mac notification only when something needs you. See [Running by Itself](#running-by-itself)
 - **Imports page** — what is waiting and why, statements that have not come, differences from the statements, and undo for any import
-- **Household** — members identified by PAN; one selector in the top bar filters every page, the Net Worth chart included
-- **Portfolio overview** — invested, current value, current P&L, all-time P&L, XIRR across all asset types
+- **Household** — members identified by PAN; one selector in the top bar filters Overview and Holdings, the Net Worth chart included; tax is per PAN
+- **Portfolio overview** — invested, current value, current P&L, all-time P&L, XIRR across all asset types, closed holdings included
+- **Asset allocation** — equity, debt, gold and real estate against your targets, and what it takes to get back to them
 - **Asset types** — Indian stocks, US stocks, mutual funds, FD/RD, PPF, EPF, NPS, gold, SGBs, real estate, RSUs
 - **Live price feeds** — MF NAV (mfapi.in), NPS NAV (npsnav.in), stocks/gold (yfinance), refreshed daily and on demand
 - **FIFO lot engine** — per-lot unrealized/realized gains, short-term vs long-term classification
-- **Tax module** — FY-aware gains with loss set-off, the ₹1.25L LTCG exemption, and your own income for slab and surcharge. Funds are taxed by what they hold (Indian shares, overseas, gold, debt)
+- **Tax module** — FY-aware gains with loss set-off, the ₹1.25L LTCG exemption, and a yearly estimate per person: slabs and surcharge follow from the holdings' income plus salary, rent or a Form 16. Funds are taxed by what they hold (Indian shares, overseas, gold, debt)
 - **Tax harvesting** — how many units to sell to use the unused exemption, and which losses save tax this year
 - **ITR preparation** — offline ITR-1/ITR-2 JSON for the official Common Offline Utility, from Form 16 and your portfolio
-- **Goals** — allocate assets to financial goals, SIP calculator, progress tracking
+- **Goals** — allocate assets to financial goals, with a projection from a monthly amount and expected growth
 - **Imports that never double** — statements can overlap, arrive in any order or twice; US trades are converted at SBI's published rate
 - **Family info** — one place for accounts, policies, loans, utilities, contacts and where documents are kept, per person or shared; editable, searchable, and printable as a PDF for the family. Never put passwords in it
 
@@ -230,7 +231,7 @@ scripts/login_agent.sh stop      # before `uvicorn --reload` on port 8000; `star
 scripts/login_agent.sh remove
 ```
 
-After pulling changes: `uv run alembic upgrade head`, then `stop` and `start`. The agent runs the backend only; start the
+After pulling changes: `stop`, back up the database, `uv run alembic upgrade head`, then `start` (a few seconds after `stop`, or it fails). The agent runs the backend only; start the
 frontend with `npm run dev` to open the website.
 
 ---
@@ -414,19 +415,26 @@ docker run --rm \
 ## Using the App
 
 Open `http://localhost:3000` after starting both servers. The member selector in the top bar chooses whose holdings every
-page shows (Tax and ITR pick one PAN of their own).
+page shows (Goals use everyone's; Tax picks one PAN of its own).
 
-| Tab | Pages | What it shows |
-|---|---|---|
-| Overview | | Net worth and its history, allocation, gainers and losers, goals at a glance |
-| Equity | Mutual Funds, Stocks, US Stocks | Holdings, lots, XIRR; US stocks include RSUs |
-| Fixed | FD, PPF, EPF, NPS | Deposits with maturity values, and retirement accounts |
-| Gold | | Physical gold, gold ETFs and SGBs |
-| Real Estate | | Property valuations |
-| Tax | ITR, Tax | Return preparation and JSON download; gains, set-off and harvesting |
-| Goals | | Goal funding and progress |
-| Family Info | | Accounts, insurance, loans, property, utilities, contacts, documents and links |
-| Imports | | Last and next check, Check now, waiting files, missing statements, recent imports with undo |
+| Tab | What it shows |
+|---|---|
+| Overview | Net worth, split into money added and growth; what needs attention; asset allocation against your targets; what each type returned |
+| Holdings | Every holding in one table, open or closed, grouped by type or asset class, with all-time P&L and XIRR per group. A holding opens its lots and transactions |
+| Goals | Funding and projection: try a monthly amount and growth rate before saving. Share out all holdings on one screen |
+| Tax | **This year:** estimated tax, total income, payments. **Save tax:** gains to take tax-free and losses to use. **File a return:** five steps to the ITR file |
+| Family | Accounts, insurance, loans, property, utilities, contacts, documents and links |
+
+The button in the top bar with the last update opens **Imports**: last and next check, Check now, waiting files, missing statements,
+and recent imports with undo. The eye hides all amounts.
+
+**Asset allocation.** Shares are of everything you hold, real estate included. Set a target for equity, debt or gold with **Edit targets**,
+and the range you accept; outside it, Overview says how much to move or add. Real estate takes no target.
+
+**Tax for each person.** Each PAN is taxed separately. With nothing else entered, interest, dividends and gains are the whole income, so a small
+income falls in the low slabs. Under **Total income** add a rough salary, rent and other income; a Form 16 added under **File a return** takes the place
+of the rough salary. Salary and rent carry over to the next year until you change them. Tax on the salary itself is left out, because the
+employer deducts it. It is an estimate under the new regime; the return works out the exact tax and compares both regimes.
 
 ---
 

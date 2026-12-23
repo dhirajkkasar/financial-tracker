@@ -143,6 +143,11 @@ compared side by side. Slabs and rebates come from
 | 2024-25 | 3L/7L/10L/12L/15L → 0/5/10/15/20/30% | 2.5L/5L/10L → 0/5/20/30% |
 | 2025-26, 2026-27 | 4L/8L/12L/16L/20L/24L → 0/5/10/15/20/25/30% | 2.5L/5L/10L → 0/5/20/30% |
 
+Used by the yearly estimate:
+- A typed **salary** gets the standard deduction; typed **rent** is taxed after a flat 30% deduction
+- **Advance tax** is due only when ₹10,000 or more is left after TDS
+- **Surcharge** stops at 15% on dividends and on gains with a rate of their own; dividends bear their share of the slab tax
+
 Surcharge (10/15/25/37% above 50L/1Cr/2Cr/5Cr, capital gains capped at 15%) and
 cess (4%) apply to both regimes.
 

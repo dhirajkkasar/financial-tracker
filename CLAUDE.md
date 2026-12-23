@@ -123,7 +123,7 @@ Commands are in `README.md`. The non-obvious parts:
 | `docs/taxation_rules.md` | Indian capital-gains rules the tax module encodes (source for `config/tax_rates/*.yaml`) |
 | `docs/superpowers/specs/` | Per-feature design docs (`YYYY-MM-DD-<feature>-design.md`) |
 | `docs/superpowers/plans/` | Per-feature implementation plans, including phase status |
-| `README.md` | Setup, statement-download steps per provider, full CLI reference |
+| `README.md` | Features, using the app, setup, statement-download steps per provider, full CLI reference |
 | `http://localhost:8000/docs` | Live API contract (FastAPI OpenAPI) — the only authority on routes |
 
 ---
@@ -430,7 +430,7 @@ AssetReturnsStrategy (ABC, template method)
 ### Goal Projection and Allocation Targets
 - `engine/goal_projection.py`: where a goal ends up from its value, `monthly_contribution_inr` and `assumed_return_pct`. The goal page tries other
   numbers through the API without saving them. Shares of many holdings are saved in one call, all or none
-- `allocation_targets`: percentages per asset class and the range that counts as on target, for the whole household. Shares are of
+- `allocation_plan`: target percentages per asset class and the range that counts as on target, for the whole household. Shares are of
   everything held, **real estate included**, as on the Holdings page, but it takes no target itself. The part of NPS in scheme E counts as equity
 
 ### Tax Module
@@ -460,7 +460,8 @@ AssetReturnsStrategy (ABC, template method)
 - **Harvesting** (`engine/tax_harvest.py`, `GET /api/tax/harvest-opportunities`): `profit` = long-term equity gains that
   fit in the unused ₹1.25L; `opportunities` = losses with the tax each would save this year. Indian holdings are sold
   FIFO (a loss behind older gains is not offered); US lots can be picked; NPS is never offered
-- **Response shape:** `GET /api/tax/summary` returns `entries` grouped by `asset_class` (EQUITY/DEBT/GOLD/REAL_ESTATE), each with `asset_breakdown[]` per asset and `slab_rate_pct` label
+- **Response shape:** `GET /api/tax/summary`: `estimate` (what the page shows), `other_income`, `tracked_income_inr`, `total_income_inr`, and the gains per asset
+  in `stcg` / `ltcg` / `interest`, which the ITR assembler reads
 - **Strategy hierarchy** (`services/tax/strategies/`): mirrors returns strategies — `TaxGainsStrategy`
   ABC, `FifoTaxGainsStrategy` base, keyed by `(asset_type, asset_class)` with `"*"` as the class wildcard
   - **Unlike returns strategies, these are wired by hand in `dependencies.py`**, via
@@ -611,7 +612,7 @@ repositories/
                         On success: commits. On exception: rolls back. Repos have NO db.commit().
   *.py                → All DB queries here. No db.commit() calls — UoW commits.
                         ITR-specific: itr_return_repo (one row per member+AY),
-                        member_tax_profile_repo, tax_loss_carryforward_repo (per-year
+                        member_tax_profile_repo + income_item_repo (typed income), tax_loss_carryforward_repo (per-year
                         unabsorbed losses, set off in later years)
 
 importers/
@@ -676,6 +677,12 @@ config/
 ---
 
 ## Coding Standards
+
+### Keep the Docs in Step (mandatory)
+A major design change is not finished until **both `README.md` and `CLAUDE.md`** describe it, in the same branch, before it is merged. Major means:
+page structure, what a figure means or how it is worked out, a new table, module, source or provider, an API contract, setup or running steps.
+- `README.md`: what a user sees and does. `CLAUDE.md`: rules and reasons a developer cannot read from the code
+- Replace what is no longer true; do not only add. A new domain term also goes in `CONTEXT.md`, a new tax rule in `docs/taxation_rules.md`
 
 ### TDD Workflow (mandatory)
 ```

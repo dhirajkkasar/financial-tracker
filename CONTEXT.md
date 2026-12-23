@@ -23,6 +23,8 @@ Local, offline preparation of the annual return; the generated JSON is imported 
 
 - **Return Draft**: the per-(PAN, AY) aggregation the builder consumes — income buckets, loss set-off, carry-forward, foreign rows, tax, warnings. The API's `assemble` step.
 - **Assessment Year (AY)**: the year the return is filed *for*; FY + 1 (FY `2025-26` → AY `2026-27`). Tax rules are FY-keyed, JSON schemas are AY-keyed.
+- **Tracked Income**: a year's interest, dividends and gains after losses, worked out from the holdings.
+- **Other Income**: what the tracker cannot see: salary, rent, other. Typed as rough figures, or read from a Form 16. With Tracked Income it makes the total income.
 - **Form 16 Summary**: the deterministic parse of one employer's Form 16 PDF (salary, exemptions, TDS, declared Chapter VI-A). A PAN may have zero (no salary) to many.
 - **Regime**: the two income-tax systems — *new* (`s.115BAC`, the default) and *old* (slabs + Chapter VI-A). The draft compares both and names the cheaper. The new regime forgoes Chapter VI-A **except** the *New-Regime Survivors* below — it is not a blanket exclusion.
 - **Chapter VI-A**: the deductions (80C/80D/…) claimed in the input document, clamped to each section's statutory cap and to the income they're deducted from. Honoured under the **old regime**; under the *new* regime, only the New-Regime Survivors apply — everything else is forgone.

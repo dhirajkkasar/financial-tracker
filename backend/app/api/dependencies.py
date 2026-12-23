@@ -10,7 +10,7 @@ after migration. All data access goes through a service factory from this file.
 import logging
 import os
 from datetime import datetime
-from typing import Optional
+from typing import Callable, Optional
 
 from fastapi import Depends
 from sqlalchemy.orm import Session
@@ -136,17 +136,26 @@ def get_statement_check_service(
                                  after_save=after_save, notifier=notifier)
 
 
-def _scheduler(db: Session, statements, notifier: Optional[INotifier] = None) -> Scheduler:
+def drive_backup() -> Optional[Callable[[], object]]:
+    """The Google Drive backup, once `fintrack backup` has signed in. `backup` is a script beside the app."""
+    import backup
+    return backup.backup_unattended if backup.is_set_up() else None
+
+
+def _scheduler(db: Session, statements, notifier: Optional[INotifier] = None, backup=None) -> Scheduler:
     def prices():
         fill_epf_months(db)
         PriceService(db).refresh_all()
         return SnapshotService(db).take_snapshot()
 
-    return Scheduler(lambda: UnitOfWork(db), {"prices": prices, "statements": statements}, datetime.now, notifier)
+    jobs = {"prices": prices, "statements": statements}
+    if backup is not None:
+        jobs["backup"] = backup
+    return Scheduler(lambda: UnitOfWork(db), jobs, datetime.now, notifier)
 
 
 def build_scheduler(db: Session) -> Scheduler:
-    """For the hourly tick, outside a request: prices + today's snapshot, and the statement check."""
+    """For the hourly tick, outside a request: prices + today's snapshot, the statement check, the Drive backup."""
     secrets = get_secret_store()
     inbox = get_inbox_service(db, secrets, get_mailbox(secrets))
     notifier = get_notifier()
@@ -154,7 +163,7 @@ def build_scheduler(db: Session) -> Scheduler:
     returns = PortfolioReturnsService(db, DefaultReturnsStrategyRegistry())
     summary = MonthlySummary(lambda: UnitOfWork(db), overview=returns.get_overview, breakdown=returns.get_breakdown,
                              missing=lambda: checker.missing(datetime.now()), sender=GmailSender(secrets))
-    return _scheduler(db, check_and_report(checker.check, summary, notifier), notifier)
+    return _scheduler(db, check_and_report(checker.check, summary, notifier), notifier, drive_backup())
 
 
 def get_scheduler(db: Session = Depends(get_db),

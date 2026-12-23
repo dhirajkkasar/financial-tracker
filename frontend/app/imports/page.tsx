@@ -67,7 +67,9 @@ export default function ImportsPage() {
               <button className="lnk ml-1" onClick={checkNow} disabled={checking}>{checking ? 'Checking the mailbox…' : 'Check now'}</button>
             </p>
             <p>Prices updated {formatDateTime(status.prices.last_ok)}.</p>
+            {status.backup.last_ok && <p>Backed up to Google Drive {formatDateTime(status.backup.last_ok)}.</p>}
             {status.statements.last_error && <p className="text-warn">The last check failed: {status.statements.last_error}</p>}
+            {status.backup.last_error && <p className="text-warn">The last Google Drive backup failed: {status.backup.last_error}</p>}
             {status.prices.last_error && <p className="text-warn">The last price update failed: {status.prices.last_error}</p>}
           </div>
           {message && <p role="status" className="mt-4 rounded-xl border border-border bg-card px-4 py-3">{message}</p>}

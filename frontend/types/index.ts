@@ -779,6 +779,7 @@ export interface ScheduleStatus {
   enabled: boolean
   prices: JobStatus
   statements: JobStatus & { next: string }
+  backup: JobStatus
 }
 
 export interface MissingStatement {

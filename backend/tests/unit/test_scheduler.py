@@ -33,3 +33,16 @@ def test_next_check():
     assert next_check(at(5), at(21, 11)) == at(20, hour=0)
     assert next_check(at(22), at(20)) == datetime(2027, 1, 20)
     assert next_check(at(19), at(21, 11)) == at(20, hour=0)
+
+
+@pytest.mark.parametrize("last, last_try, expected", [
+    ({}, None, False),                                                          # nothing to back up yet
+    ({"statements": at(20)}, None, True),
+    ({"statements": at(20), "backup": at(20)}, at(20), False),
+    ({"statements": at(20), "backup": at(20), "saved": at(22, hour=8)}, at(20), True),     # a waiting file approved later
+    ({"statements": at(20), "backup": at(1)}, at(21, hour=10), False),          # failed: tried again a day later
+    ({"statements": at(20), "backup": at(1)}, at(21, hour=9), True),
+    ({"statements": at(22, hour=8)}, at(22, hour=7), True),                     # new statements do not wait for that day
+])
+def test_backup_is_due_after_statements_were_saved(last, last_try, expected):
+    assert ("backup" in due(at(22), {"prices": at(22), **last}, last_backup_try=last_try)) == expected

@@ -163,3 +163,47 @@ def test_backup_to_drive_filename_has_timestamp(tmp_path, monkeypatch):
     filename = file_metadata["name"]
     assert filename.startswith("portfolio_backup_")
     assert filename.endswith(".db.gz")
+
+
+# ---------------------------------------------------------------------------
+# From the schedule: nobody is there to sign in
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def signed_in(tmp_path, monkeypatch):
+    import backup
+    token = tmp_path / "token.json"
+    token.write_text("{}")
+    monkeypatch.setattr(backup, "TOKEN_PATH", token)
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test_id")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test_secret")
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path}/portfolio.db")
+    return token
+
+
+def test_expired_sign_in_is_an_error_and_never_opens_a_browser(signed_in):
+    import backup
+    from google.auth.exceptions import RefreshError
+    creds = MagicMock(valid=False, expired=True, refresh_token="r")
+    creds.refresh.side_effect = RefreshError("revoked")
+    with patch("backup.Credentials.from_authorized_user_info", return_value=creds), \
+         patch("backup.InstalledAppFlow") as flow, pytest.raises(backup.SignInNeeded, match="fintrack backup"):
+        backup._get_credentials(interactive=False)
+    flow.from_client_config.assert_not_called()
+    assert signed_in.exists()
+
+
+def test_unattended_turns_an_exit_into_an_error_the_server_survives(signed_in):
+    import backup
+    with pytest.raises(RuntimeError, match="not found"):         # there is no database file
+        backup.backup_unattended()
+
+
+def test_unattended_needs_an_earlier_sign_in_and_sqlite(signed_in, monkeypatch):
+    import backup
+    assert backup.is_set_up()
+    monkeypatch.setenv("DATABASE_URL", "postgresql://localhost/mydb")
+    assert not backup.is_set_up()
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///x.db")
+    signed_in.unlink()
+    assert not backup.is_set_up()

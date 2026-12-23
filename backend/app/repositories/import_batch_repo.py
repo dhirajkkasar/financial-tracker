@@ -33,6 +33,9 @@ class ImportBatchRepository:
             q = q.filter(ImportBatch.member_id.in_(member_ids))
         return q.order_by(ImportBatch.id.desc()).all()
 
+    def last_saved_at(self) -> Optional[datetime]:
+        return self.db.query(func.max(ImportBatch.created_at)).scalar()
+
     def later_on_same_assets(self, batch: ImportBatch) -> list[int]:
         """Imports after this one, not undone, that changed any of the same holdings."""
         assets = {c.asset_id for c in batch.change_rows}

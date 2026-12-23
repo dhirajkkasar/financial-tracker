@@ -72,6 +72,63 @@ def test_a_job_can_be_run_on_demand_and_counts(db, ran):
     assert [name for name, _ in ran] == ["statements", "prices"]
 
 
+def with_backup(db, clock, ran, fail=(), notifier=None):
+    s = make(db, clock, ran, fail, notifier)
+
+    def backup():
+        ran.append(("backup", clock()))
+        if "backup" in fail:
+            raise RuntimeError("no network")
+    s._jobs["backup"] = backup
+    return s
+
+
+def test_backup_follows_the_statement_check_in_the_same_tick_and_only_once(db, ran):
+    clock = Clock(datetime(2026, 12, 20, 9))
+    with_backup(db, clock, ran).tick()
+    clock.now += timedelta(hours=1)
+    with_backup(db, clock, ran).tick()
+    assert [name for name, _ in ran] == ["prices", "statements", "backup"]
+
+
+def test_no_backup_after_a_failed_check(db, ran):
+    with_backup(db, Clock(datetime(2026, 12, 20, 9)), ran, fail={"statements"}).tick()
+    assert [name for name, _ in ran] == ["prices", "statements"]
+
+
+def test_check_now_is_backed_up_at_the_next_tick(db, ran):
+    clock = Clock(datetime(2026, 12, 21, 9))
+    with_backup(db, clock, ran).run("statements")
+    clock.now += timedelta(minutes=30)
+    with_backup(db, clock, ran).tick()
+    assert [name for name, _ in ran] == ["statements", "prices", "backup"]
+
+
+def test_a_file_saved_later_is_backed_up_too(db, ran):
+    from datetime import timezone
+    from app.models.import_batch import ImportBatch
+    clock = Clock(datetime(2026, 12, 20, 9))
+    with_backup(db, clock, ran).tick()
+    clock.now += timedelta(hours=5)
+    saved = (clock.now - timedelta(minutes=10)).astimezone(timezone.utc).replace(tzinfo=None)     # batches are in UTC
+    db.add(ImportBatch(source="cas", created_at=saved, inserted=1, skipped=0, pruned=0, changes=1))
+    db.commit()
+    with_backup(db, clock, ran).tick()
+    with_backup(db, clock, ran).tick()
+    assert [name for name, _ in ran].count("backup") == 2
+
+
+def test_a_failed_backup_is_told_and_kept_and_does_not_undo_the_check(db, ran):
+    n = FakeNotifier()
+    clock = Clock(datetime(2026, 12, 20, 9))
+    s = with_backup(db, clock, ran, fail={"backup"}, notifier=n)
+    s.tick()
+    assert n.sent == [("Portfolio tracker", "The Google Drive backup failed: no network")]
+    status = s.status()
+    assert status["backup"] == {"last_ok": None, "last_error": "no network"}
+    assert status["statements"]["last_ok"] == clock.now
+
+
 # ── through the API ────────────────────────────────────────────────────────
 
 from app.api.dependencies import get_notifier            # noqa: E402
@@ -107,6 +164,7 @@ def test_check_now_counts_as_this_months_check_and_saving_takes_a_snapshot(api, 
     box.deliver(mail("asha@home.example", ("fd.pdf", hdfc())))
     assert check(api)["files"][0]["status"] == "saved"
     status = api.get("/inbox/status").json()
+    assert status["backup"] == {"last_ok": None, "last_error": None}
     assert status["statements"]["last_ok"] is not None and status["statements"]["last_error"] is None
     assert len(snapshot_dates(db)) == 1
     assert notes.sent == []

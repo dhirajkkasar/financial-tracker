@@ -4,11 +4,12 @@ off only delays work: the next tick catches up.
 - prices (and a snapshot): when the last success is over a day old
 - statements (the inbox check): from the 20th, when there was no success since the last 20th. Statements
   arrive between about the 3rd and the 20th; one check reads every email not read before.
+- backup (Google Drive): when a statement check or an import came after the last one. After a failure, a day later
 """
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
 
 from app.repositories.unit_of_work import IUnitOfWorkFactory
@@ -17,8 +18,8 @@ from app.services.notifier import INotifier
 logger = logging.getLogger(__name__)
 
 STATEMENT_DAY = 20
-JOBS = ("prices", "statements")
-_NAMES = {"prices": "The price refresh", "statements": "The statement check"}
+JOBS = ("prices", "statements", "backup")      # in this order: the backup holds what the check saved
+_NAMES = {"prices": "The price refresh", "statements": "The statement check", "backup": "The Google Drive backup"}
 
 
 def _period_start(now: datetime) -> datetime:
@@ -29,12 +30,22 @@ def _period_start(now: datetime) -> datetime:
     return (this.replace(day=1) - timedelta(days=1)).replace(day=STATEMENT_DAY)
 
 
-def due(now: datetime, last_ok: dict[str, Optional[datetime]]) -> list[str]:
+def _backup_due(now: datetime, last_ok: dict[str, Optional[datetime]], last_try: Optional[datetime]) -> bool:
+    changes = [at for at in (last_ok.get("statements"), last_ok.get("saved")) if at is not None]
+    if not changes or (last_ok.get("backup") is not None and last_ok["backup"] >= max(changes)):
+        return False
+    return last_try is None or last_try < max(changes) or now - last_try >= timedelta(days=1)
+
+
+def due(now: datetime, last_ok: dict[str, Optional[datetime]], last_backup_try: Optional[datetime] = None) -> list[str]:
+    """`last_ok` holds the last success of each job, and under "saved" the last import."""
     found = []
     if last_ok.get("prices") is None or now - last_ok["prices"] >= timedelta(days=1):
         found.append("prices")
     if last_ok.get("statements") is None or last_ok["statements"] < _period_start(now):
         found.append("statements")
+    if _backup_due(now, last_ok, last_backup_try):
+        found.append("backup")
     return found
 
 
@@ -53,14 +64,23 @@ class Scheduler:
         self._clock = clock
         self._notifier = notifier
 
-    def _last_ok(self) -> dict[str, Optional[datetime]]:
+    def _due(self) -> list[str]:
         with self._uow_factory() as uow:
-            return {job: getattr(uow.job_runs.last(job, ok=True), "finished_at", None) for job in JOBS}
+            last_ok = {job: getattr(uow.job_runs.last(job, ok=True), "finished_at", None) for job in JOBS}
+            # A backup holds what was there when it started, not what was saved during the upload
+            last_ok["backup"] = getattr(uow.job_runs.last("backup", ok=True), "started_at", None)
+            last_try = getattr(uow.job_runs.last("backup"), "started_at", None)
+            saved = uow.import_batches.last_saved_at()
+        if saved is not None:       # import times are UTC, the schedule is local
+            last_ok["saved"] = saved.replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
+        return [job for job in due(self._clock(), last_ok, last_try) if job in self._jobs]
 
     def tick(self) -> list[str]:
         """Run what is due. A failure is recorded and tried again at the next tick."""
         ran = []
-        for job in due(self._clock(), self._last_ok()):
+        for job in JOBS:
+            if job not in self._due():      # asked again each time: a check makes the backup due
+                continue
             try:
                 self.run(job)
             except Exception as exc:     # recorded; the next tick tries again

@@ -132,6 +132,7 @@ class ScheduleStatus(BaseModel):
     enabled: bool          # INBOX_SYNC_ENABLED: the server runs the jobs by itself
     prices: JobStatus
     statements: StatementJobStatus
+    backup: JobStatus      # to Google Drive
 
 
 class ReminderLater(BaseModel):

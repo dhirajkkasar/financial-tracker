@@ -2,6 +2,7 @@
 import Link from 'next/link'
 import { usePopover } from '@/components/ui/usePopover'
 import { useStatus } from '@/hooks/useStatus'
+import { usePrivateMoney } from '@/hooks/usePrivateMoney'
 import { useMembers } from '@/context/MemberContext'
 import { statementLabel } from '@/constants'
 import { formatDate, formatDateTime, formatDayAgo } from '@/lib/formatters'
@@ -10,6 +11,7 @@ import { formatDate, formatDateTime, formatDayAgo } from '@/lib/formatters'
 export function StatusButton() {
   const { status, error } = useStatus()
   const { members } = useMembers()
+  const { hideAmounts } = usePrivateMoney()
   const { open, setOpen, ref } = usePopover()
   const name = (id: number | null) => members.find((m) => m.id === id)?.name
   const waiting = status?.waiting ?? []
@@ -34,7 +36,7 @@ export function StatusButton() {
               </p>
               {waiting.slice(0, 3).map((f, i) => (
                 <p key={f.id ?? i} className="text-sm">
-                  <b className="font-medium">{statementLabel(f.kind)}{name(f.member_id) ? `, ${name(f.member_id)}` : ''}.</b> {f.reasons[0]}
+                  <b className="font-medium">{statementLabel(f.kind)}{name(f.member_id) ? `, ${name(f.member_id)}` : ''}.</b> {hideAmounts(f.reasons[0] ?? '')}
                 </p>
               ))}
               {status.missing.length > 0 && <p className="text-sm">{status.missing.length} not received yet.</p>}

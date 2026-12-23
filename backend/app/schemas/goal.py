@@ -7,11 +7,13 @@ TargetAmount = Annotated[float, Field(gt=0, allow_inf_nan=False)]
 MonthlyAmount = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 ReturnPct = Annotated[float, Field(ge=0, le=30, allow_inf_nan=False)]       # an assumption for the projection
 
+TargetDate = Annotated[date, Field(le=date(2100, 12, 31))]       # a slip like 9999 would overflow the projection
+
 
 class GoalCreate(BaseModel):
     name: GoalName
     target_amount_inr: TargetAmount  # INR
-    target_date: date
+    target_date: TargetDate
     monthly_contribution_inr: MonthlyAmount = 0
     assumed_return_pct: ReturnPct = 12.0
     notes: Optional[str] = None
@@ -20,7 +22,7 @@ class GoalCreate(BaseModel):
 class GoalUpdate(BaseModel):
     name: Optional[GoalName] = None
     target_amount_inr: Optional[TargetAmount] = None
-    target_date: Optional[date] = None
+    target_date: Optional[TargetDate] = None
     monthly_contribution_inr: Optional[MonthlyAmount] = None
     assumed_return_pct: Optional[ReturnPct] = None
     notes: Optional[str] = None

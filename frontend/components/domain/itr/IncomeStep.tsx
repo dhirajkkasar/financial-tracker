@@ -8,7 +8,7 @@ import { ForeignAssetOverride, Form16SummaryInput } from '@/types'
 const orNull = (v: string) => (v.trim() === '' ? null : num(v))
 
 export function IncomeStep({ work }: { work: ItrWork }) {
-  const { form, setForm, draft, busy } = work
+  const { form, setForm, found, busy } = work
   const { formatINR } = usePrivateMoney()
   const salary = form.salary ?? []
   const other = form.other_income ?? {}
@@ -16,7 +16,7 @@ export function IncomeStep({ work }: { work: ItrWork }) {
   const setSalary = (i: number, patch: Partial<Form16SummaryInput>) => setForm({ ...form, salary: salary.map((s, j) => (j === i ? { ...s, ...patch } : s)) })
   const setOther = (patch: typeof other) => setForm({ ...form, other_income: { ...other, ...patch } })
   const setForeign = (patch: typeof foreign) => setForm({ ...form, foreign: { ...foreign, ...patch } })
-  const rows = foreignRows(form, draft)
+  const rows = foreignRows(form, found)
   // typing in a cell the app filled makes it the user's own
   const setAsset = (i: number, patch: Partial<ForeignAssetOverride>) => setForeign({
     fa_asset_overrides: rows.map((r, j) => (j === i ? { ...r, ...patch, derived: r.derived?.filter((k) => !(k in patch)) } : r)),
@@ -27,9 +27,9 @@ export function IncomeStep({ work }: { work: ItrWork }) {
     <>
       <h2>Income</h2>
       <p className="mb-4 mt-1.5 text-secondary">Gains and deposit interest come from the tracker, the rest from your documents. Open a line to check or change it.</p>
-      {salary.length === 0 && <p className="ln text-secondary">No salary. Add a Form 16 in Documents if there is one.</p>}
+      {salary.length === 0 && form.pan?.[3]?.toUpperCase() !== 'H' && <p className="ln text-secondary">No salary. Add a Form 16 in Documents if there is one.</p>}
       {salary.map((s, i) => (
-        <Part key={i} title={`Salary${s.employer_name ? `, ${s.employer_name}` : ''}`} note="Form 16" value={formatINR(s.gross_salary ?? 0)}>
+        <Part key={`${salary.length}-${i}`} title={`Salary${s.employer_name ? `, ${s.employer_name}` : ''}`} note="Form 16" value={formatINR(s.gross_salary ?? 0)}>
           <Fields>
             <Input label="Employer" type="text" value={s.employer_name} onChange={(v) => setSalary(i, { employer_name: v })} />
             <Input label="Employer TAN" type="text" value={s.employer_tan} onChange={(v) => setSalary(i, { employer_tan: v.toUpperCase() })} />
@@ -43,6 +43,7 @@ export function IncomeStep({ work }: { work: ItrWork }) {
             <StateField value={s.employer_state_code} onChange={(v) => setSalary(i, { employer_state_code: v })} />
             <Input label="Employer PIN code" value={s.employer_pin} onChange={(v) => setSalary(i, { employer_pin: orNull(v) })} />
           </Fields>
+          <button type="button" className="lnk" onClick={() => setForm({ ...form, salary: salary.filter((_, j) => j !== i) })}>Remove this salary</button>
         </Part>
       ))}
       <Part title="Interest" note="AIS, and the tracker for deposits" value={interest ? formatINR(interest) : undefined}>

@@ -43,6 +43,7 @@ class ItrReturnRepository:
         if record is None:
             raise ValueError(f"ITR return {return_id} not found")
         record.input_json = input_json
+        record.status = "draft"         # a file made earlier no longer matches
         record.updated_at = datetime.utcnow()
         self.db.flush()
         self.db.refresh(record)
@@ -54,6 +55,8 @@ class ItrReturnRepository:
         record = self.get(return_id)
         if record is None:
             raise ValueError(f"ITR return {return_id} not found")
+        if record.draft_json != draft_json:
+            record.status = "draft"
         record.draft_json = draft_json
         if form_type:
             record.form_type = form_type

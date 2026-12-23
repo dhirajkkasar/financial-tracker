@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { api } from '@/lib/api'
 import { useImports } from '@/hooks/useImports'
 import { statusChanged } from '@/hooks/useStatus'
+import { usePrivateMoney } from '@/hooks/usePrivateMoney'
 import { useMembers } from '@/context/MemberContext'
 import { statementLabel } from '@/constants'
 import { formatDate, formatDateTime } from '@/lib/formatters'
@@ -21,6 +22,7 @@ function summary(r: CheckResult): string {
 export default function ImportsPage() {
   const { status, waiting, recentFiles, missing, batches, loading, error, reload } = useImports()
   const { members } = useMembers()
+  const { hideAmounts } = usePrivateMoney()
   const [checking, setChecking] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
@@ -106,7 +108,7 @@ export default function ImportsPage() {
               {notes.map((f) => (
                 <div className="border-t border-border py-3.5" key={f.id}>
                   <p><b className="font-medium">{statementLabel(f.kind)}</b> <span className="ml-1 text-sm text-secondary">{name(f.member_id)}, {f.filename}</span></p>
-                  <ul className="mt-1 text-sm text-secondary">{f.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+                  <ul className="mt-1 text-sm text-secondary">{f.reasons.map((r) => <li key={r}>{hideAmounts(r)}</li>)}</ul>
                 </div>
               ))}
             </section>

@@ -142,11 +142,11 @@ class GoalService:
             goal = uow.goals.get_by_id(goal_id)
             if not goal:
                 raise NotFoundError(f"Goal {goal_id} not found")
-            shared = [a.asset.name for a in goal.allocations if a.allocation_pct < 100]
+            shared = [a.asset.name for a in goal.allocations if self._sum_allocations(uow, a.asset_id, exclude_allocation_id=a.id)]
             if shared:
                 raise ValidationError(
                     f"{shared[0]}{f' and {len(shared) - 1} more' if len(shared) > 1 else ''} also counts towards another "
-                    "goal. Assign it in full to the goals that stay, then delete this one."
+                    "goal. Assign it in full to the goals that stay (Goals, Assign holdings), then delete this one."
                 )
             uow.goals.delete(goal)
 

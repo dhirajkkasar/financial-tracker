@@ -41,7 +41,7 @@ export function SaveTaxView({ memberId }: { memberId: number }) {
         )}
       </section>
       <section className="mt-12">
-        <h2 className="mb-4">Losses that would save tax</h2>
+        <h2 className="mb-4">Losses you can use</h2>
         {losses.length === 0 ? <p className="text-secondary">No holding has a loss that can be used right now.</p> : (
           <table className="tbl">
             <thead><tr><th>Holding</th><th className="only-wide">Sale value</th><th>Loss</th><th>Tax saved</th></tr></thead>
@@ -49,7 +49,7 @@ export function SaveTaxView({ memberId }: { memberId: number }) {
               {losses.map((o) => (
                 <tr key={o.asset_id}>
                   <Name id={o.asset_id} name={o.asset_name} units={o.units_to_sell} />
-                  <td className="only-wide">{formatINR(o.sale_value)}</td><td className="text-loss">{signed(-Math.abs(o.unrealised_loss))}</td><td>{formatINR(o.tax_saved)}</td>
+                  <td className="only-wide">{formatINR(o.sale_value)}</td><td className="text-loss">{signed(-Math.abs(o.unrealised_loss))}</td><td>{o.tax_saved >= 1 ? formatINR(o.tax_saved) : <span className="text-secondary">Nothing this year<small>Carries forward for 8 years</small></span>}</td>
                 </tr>
               ))}
             </tbody>
@@ -57,6 +57,9 @@ export function SaveTaxView({ memberId }: { memberId: number }) {
           </table>
         )}
       </section>
+      <p className="mt-8 max-w-[72ch] text-sm text-secondary">
+        Check exit loads before selling. Units bought back start a new holding period. When you combine lines, keep the tax-free gains within the allowance together.
+      </p>
     </div>
   )
 }

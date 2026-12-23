@@ -20,7 +20,7 @@ class TaxPaymentCreate(BaseModel):
     description: Optional[str] = Field(None, max_length=255)
     paid_on: Optional[date] = None
     reference: Optional[str] = Field(None, max_length=100)      # challan number
-    amount_inr: float = Field(gt=0, allow_inf_nan=False)
+    amount_inr: float = Field(ge=0.01, allow_inf_nan=False)
 
 
 class TaxPaymentResponse(BaseModel):

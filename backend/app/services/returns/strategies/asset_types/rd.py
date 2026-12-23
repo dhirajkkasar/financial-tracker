@@ -69,16 +69,18 @@ class RDStrategy(ValuationBasedStrategy):
         fd = uow.fd.get_by_asset_id(asset.id)
         if fd is None:
             return []
-        total_months = _calendar_months(fd.start_date, fd.maturity_date)
+        return self._installments(fd, _calendar_months(fd.start_date, fd.maturity_date)) + [(fd.maturity_date, self._maturity_inr(fd))]
+
+    @staticmethod
+    def _maturity_inr(fd) -> float:
         if fd.is_matured and fd.maturity_amount is not None:
-            maturity_inr = fd.maturity_amount / 100.0
-        else:
-            maturity_inr = compute_rd_maturity(
-                fd.principal_amount / 100.0, fd.interest_rate_pct, total_months)
-        return self._installments(fd, total_months) + [(fd.maturity_date, maturity_inr)]
+            return fd.maturity_amount / 100.0
+        return compute_rd_maturity(fd.principal_amount / 100.0, fd.interest_rate_pct,
+                                   _calendar_months(fd.start_date, fd.maturity_date))
 
     def compute(self, asset, uow: UnitOfWork) -> AssetReturnsResponse:
         """Use build_cashflows directly — the maturity terminal is already included."""
+        fd = uow.fd.get_by_asset_id(asset.id)
         invested = self.get_invested_value(asset, uow)
         current = self.get_current_value(asset, uow)
         cashflows = self.build_cashflows(asset, uow)
@@ -96,4 +98,6 @@ class RDStrategy(ValuationBasedStrategy):
             current_pnl_pct=pnl_pct,
             alltime_pnl=self.get_alltime_pnl(asset, uow, current),
             xirr=xirr,
+            maturity_amount=self._maturity_inr(fd) if fd else None,
+            days_to_maturity=max(0, (fd.maturity_date - date_cls.today()).days) if fd else None,
         )

@@ -16,7 +16,7 @@ export function DownloadStep({ work, onReview }: { work: ItrWork; onReview: () =
         <button className={made ? 'ctl' : 'ctl ctl-main'} disabled={busy !== null || blockers.length > 0} onClick={work.generate}>{busy === 'generate' ? 'Making the file…' : made ? 'Make it again' : 'Make the return file'}</button>
         {made && <a className="ctl ctl-main" href={apiUrl(`/itr/returns/${record.id}/json`)}>Download return file</a>}
       </div>
-      {made && record.generated_at && <p className="mt-4 text-secondary">{record.form_type === 'ITR1' ? 'ITR-1' : 'ITR-2'} for assessment year {record.ay_label}, made on {formatDate(record.generated_at.slice(0, 10))}, form version {record.schema_version}.</p>}
+      {made && record.generated_at && <p className="mt-4 text-secondary">{record.form_type === 'ITR1' ? 'ITR-1' : 'ITR-2'} for assessment year {record.ay_label}, made on {formatDate(`${record.generated_at}Z`)}, form version {record.schema_version}.</p>}
       {validation && !validation.ok && (
         <div className="mt-6" role="alert">
           <p className="text-loss">The file was not made, because it does not fit the official form yet:</p>

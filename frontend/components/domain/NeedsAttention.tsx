@@ -6,7 +6,7 @@ import { usePrivateMoney } from '@/hooks/usePrivateMoney'
 import { useMembers } from '@/context/MemberContext'
 import { ASSET_CLASS_LABELS, assetHref, statementLabel } from '@/constants'
 import { formatDate, formatDaysAhead, formatPoints } from '@/lib/formatters'
-import { maturesSoon, monthsUnvalued } from '@/lib/holdings'
+import { daysLeft, maturesSoon, monthsUnvalued } from '@/lib/holdings'
 import { AllocationPlan, HoldingRow } from '@/types'
 
 interface Item { key: string; href: string; title: string; detail: string; when: string }
@@ -16,14 +16,14 @@ export function NeedsAttention({ holdings, plan }: { holdings: HoldingRow[]; pla
   const { status } = useStatus()
   const { data: allowances } = useUnusedAllowance()
   const { members, selectedMemberIds } = useMembers()
-  const { formatINR, short } = usePrivateMoney()
+  const { formatINR, short, hideAmounts } = usePrivateMoney()
   const name = (id: number | null) => members.find((m) => m.id === id)?.name ?? ''
 
-  const deposits: Item[] = holdings.filter(maturesSoon).sort((a, b) => a.days_to_maturity! - b.days_to_maturity!).map((h) => ({
+  const deposits: Item[] = holdings.filter(maturesSoon).sort((a, b) => daysLeft(a)! - daysLeft(b)!).map((h) => ({
     key: `fd${h.asset_id}`, href: assetHref(h.asset_id),
-    title: `${h.name} ${h.days_to_maturity! < 0 ? 'matured' : 'matures'} on ${formatDate(h.matures_on!)}`,
+    title: `${h.name} ${daysLeft(h)! < 0 ? 'matured' : 'matures'} on ${formatDate(h.matures_on!)}`,
     detail: `${h.maturity_amount ? `About ${short(h.maturity_amount)} needs` : 'Needs'} a decision: renew or move it`,
-    when: h.days_to_maturity! < 0 ? 'Past due' : formatDaysAhead(h.days_to_maturity!),
+    when: daysLeft(h)! < 0 ? 'Past due' : formatDaysAhead(daysLeft(h)!),
   }))
   const drift: Item[] = (plan?.targets_apply ? plan.classes : []).filter((c) => c.outside_range).map((c) => ({
     key: c.asset_class, href: '#allocation',
@@ -32,7 +32,7 @@ export function NeedsAttention({ holdings, plan }: { holdings: HoldingRow[]; pla
   }))
   const files: Item[] = (status?.waiting ?? []).filter((f) => f.member_id === null || selectedMemberIds.includes(f.member_id)).map((f, i) => ({
     key: `file${f.id ?? i}`, href: '/imports', title: `${statementLabel(f.kind)} needs your check`,
-    detail: [name(f.member_id), f.reasons[0]].filter(Boolean).join(': '), when: 'Waiting',
+    detail: [name(f.member_id), hideAmounts(f.reasons[0] ?? '')].filter(Boolean).join(': '), when: 'Waiting',
   }))
   const gains: Item[] = allowances.map((a) => ({
     key: `tax${a.memberId}`, href: `/tax?tab=save&member=${a.memberId}`, title: `${formatINR(a.amount)} of gains can still be booked tax-free`,

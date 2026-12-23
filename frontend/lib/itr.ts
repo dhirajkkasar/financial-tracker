@@ -5,9 +5,10 @@ import {
 /** One box of a repeated record: a number unless `type` says otherwise, or a choice. */
 export type Column<T> = { key: keyof T & string; text: string; type?: string; options?: [string, string][] }
 
+/** What was typed as an amount: never negative, which no box of a return takes. */
 export function num(value: string): number {
   const n = Number(value)
-  return Number.isFinite(n) ? n : 0
+  return Number.isFinite(n) ? Math.max(0, n) : 0
 }
 
 // The official form's state codes.

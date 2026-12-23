@@ -41,7 +41,7 @@ export function TaxLotTable({ assetId }: { assetId: number }) {
               ))}
             </tbody>
           </table>
-          <Pagination page={held.page} total={held.total} totalPages={held.total_pages} onPageChange={setOpenPage} />
+          <Pagination oldestFirst page={held.page} total={held.total} totalPages={held.total_pages} onPageChange={setOpenPage} />
         </section>
       )}
       {sold.total > 0 && (
@@ -64,7 +64,7 @@ export function TaxLotTable({ assetId }: { assetId: number }) {
               ))}
             </tbody>
           </table>
-          <Pagination page={sold.page} total={sold.total} totalPages={sold.total_pages} onPageChange={setSoldPage} />
+          <Pagination oldestFirst page={sold.page} total={sold.total} totalPages={sold.total_pages} onPageChange={setSoldPage} />
         </section>
       )}
     </div>

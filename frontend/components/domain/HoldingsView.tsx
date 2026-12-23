@@ -7,7 +7,7 @@ import { Money, usePrivateMoney } from '@/hooks/usePrivateMoney'
 import { useMembers } from '@/context/MemberContext'
 import { ASSET_CLASS_LABELS, HOLDING_TYPES, TYPE_OF_PAGE, assetHref, holdingTypeOf } from '@/constants'
 import { formatDate, formatPoints, formatXIRR } from '@/lib/formatters'
-import { holdingWarning, sumOf } from '@/lib/holdings'
+import { holdingWarning, sumOf, maturesSoon } from '@/lib/holdings'
 import { ErrorBanner } from '@/components/ui/ErrorBanner'
 import { tone } from '@/components/ui/Figure'
 import { RowsSkeleton } from '@/components/ui/Skeleton'
@@ -121,7 +121,7 @@ export function HoldingsView() {
     return [
       by === 'asset_type' ? '' : holdingTypeOf(h.asset_type).label,
       by === 'member' || selectedMemberIds.length === 1 ? '' : memberName(h.member_id),
-      h.is_active && h.matures_on && (h.days_to_maturity ?? 0) > 30 ? `matures ${formatDate(h.matures_on)}` : '',
+      h.is_active && h.matures_on && !maturesSoon(h) ? `matures ${formatDate(h.matures_on)}` : '',
       h.closed_on ? `closed ${formatDate(h.closed_on)}` : '',
     ].filter(Boolean).join(', ')
   }

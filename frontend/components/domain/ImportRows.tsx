@@ -2,6 +2,7 @@
 import { useState } from 'react'
 import { api } from '@/lib/api'
 import { Member, statementLabel } from '@/constants'
+import { usePrivateMoney } from '@/hooks/usePrivateMoney'
 import { formatDate, formatDateTime, formatDayAgo } from '@/lib/formatters'
 import { ImportBatch, InboxFile } from '@/types'
 
@@ -26,6 +27,7 @@ function useAction(onDone: () => void) {
 
 export function WaitingFile({ file, owner, members, onDone }: { file: InboxFile; owner: string; members: Member[]; onDone: () => void }) {
   const { busy, problem, act } = useAction(onDone)
+  const { hideAmounts } = usePrivateMoney()
   const [whose, setWhose] = useState('')
   const [asking, setAsking] = useState<'save' | 'dismiss' | null>(null)
   const unknown = file.member_id === null
@@ -35,7 +37,7 @@ export function WaitingFile({ file, owner, members, onDone }: { file: InboxFile;
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1 basis-80">
           <p><b>{statementLabel(file.kind)}</b> <span className="ml-1 text-sm text-secondary">{owner}</span></p>
-          <ul>{file.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+          <ul>{file.reasons.map((r) => <li key={r}>{hideAmounts(r)}</li>)}</ul>
           <p className="break-words text-sm text-secondary">{file.filename}, received {formatDate(file.received_at ?? '')}</p>
         </div>
         <div className="flex flex-wrap gap-2">

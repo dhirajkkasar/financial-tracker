@@ -1,10 +1,13 @@
 import { MATURING_WITHIN_DAYS, VALUE_IS_OLD_AFTER_MONTHS } from '@/constants'
-import { formatDaysAhead, monthsSince } from '@/lib/formatters'
+import { formatDaysAhead, monthsSince, parseDay } from '@/lib/formatters'
 import { HoldingRow } from '@/types'
 
+/** Days until a deposit ends, negative once it is past; null when it has no end. */
+export const daysLeft = (h: HoldingRow): number | null =>
+  h.matures_on ? Math.round((parseDay(h.matures_on).getTime() - new Date().setHours(0, 0, 0, 0)) / 86_400_000) : null
+
 /** An open deposit that ends soon, or ended and is still open. */
-export const maturesSoon = (h: HoldingRow): boolean =>
-  h.is_active && h.days_to_maturity != null && h.days_to_maturity <= MATURING_WITHIN_DAYS
+export const maturesSoon = (h: HoldingRow): boolean => h.is_active && (daysLeft(h) ?? Infinity) <= MATURING_WITHIN_DAYS
 
 /** Whole months since a property was valued, once that is long ago; null otherwise. */
 export const monthsUnvalued = (h: HoldingRow): number | null => {
@@ -16,7 +19,7 @@ export const monthsUnvalued = (h: HoldingRow): number | null => {
 /** What someone should know before trusting or keeping this holding as it is. */
 export function holdingWarning(h: HoldingRow): string | null {
   if (maturesSoon(h)) {
-    const days = h.days_to_maturity!
+    const days = daysLeft(h)!
     return days < 0 ? 'Past its maturity date' : days < 2 ? `Matures ${formatDaysAhead(days).toLowerCase()}` : `Matures in ${days} days`
   }
   const months = monthsUnvalued(h)

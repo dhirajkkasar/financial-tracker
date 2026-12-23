@@ -86,7 +86,7 @@ export function YearView({ memberId }: { memberId: number }) {
                 {part(e.still_to_pay_inr < 0 ? 'Paid too much' : 'Still to pay', Math.abs(e.still_to_pay_inr))}
               </div>
             </>
-          ) : <p className="mt-3">This year has ended. <Link href={`/itr?member=${memberId}`} className="lnk">File a return</Link> works out the exact tax and what was already paid.</p>}
+          ) : <p className="mt-3">This year has ended. <Link href={`/itr?member=${memberId}`} className="lnk">File a return</Link> works out the exact tax.{e.paid_inr > 0 && <> Of this estimate, {formatINR(e.paid_inr)} is paid.</>}</p>}
           <p className="mt-4 max-w-[78ch] text-sm text-secondary">
             On gains, interest and dividends {fy === running ? 'so far this year' : 'of that year'}. Salary is left out, because the employer deducts that.{' '}
             {summary.income_source_fy === null ? 'No total income is entered, so the highest tax band is assumed.'
@@ -96,7 +96,7 @@ export function YearView({ memberId }: { memberId: number }) {
           {editing && <IncomeForm key={fy} fy={fy} memberId={memberId} income={summary.income_source_fy === null ? null : summary.total_income_inr}
             onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); reload() }} />}
           <section className="mt-10"><h2 className="mb-4">What is taxed</h2><Breakdown summary={summary} /></section>
-          {fy === running && <Payments fy={fy} memberId={memberId} payments={e.payments} total={e.paid_inr} onChange={reload} />}
+          <Payments fy={fy} memberId={memberId} payments={e.payments} total={e.paid_inr} onChange={reload} />
         </div>
       )}
     </>

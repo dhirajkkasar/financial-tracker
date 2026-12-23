@@ -1,5 +1,5 @@
 'use client'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '@/lib/api'
 import { useQuery } from '@/hooks/useQuery'
 import { ItrDraft, ItrInput, ItrReturnDetail, ItrReturnSummary, ItrValidation } from '@/types'
@@ -13,17 +13,25 @@ export const useItrReturns = (memberId: number) =>
 const useReadiness = (id: number, version: string) =>
   useQuery(() => api.itr.readiness(id).catch(() => null), null, `${id}|${version}`)     // advice only: never in the way
 
-export type ItrAction = 'save' | 'form16' | 'statement' | 'foreign' | 'assemble' | 'generate'
+// The save of a return that was just left; opening one waits for it, so it never shows the figures from before
+let leaving: Promise<unknown> = Promise.resolve()
+
+export const useStoredReturn = (id: number) =>
+  useQuery<ItrReturnDetail | null>(() => leaving.then(() => api.itr.get(id)), null, String(id))
+
+export type ItrAction = 'save' | 'form16' | 'statement' | 'foreign' | 'filed' | 'assemble' | 'generate'
 
 /**
  * One return being worked on. `form` is what is on the screen; whatever reads the stored document (uploads, the draft, the file)
- * saves it first, so no edit is lost. Remount (key) per return.
+ * saves it first, and leaving the page saves too, so no edit is lost. Remount (key) per return. `onWorkedOut` is told when
+ * the return was assembled, which can change its form.
  */
-export function useItrReturn(record: ItrReturnDetail) {
+export function useItrReturn(record: ItrReturnDetail, onWorkedOut: () => void) {
   const [stored, setStored] = useState(record)
   const [form, setFormState] = useState<ItrInput>(record.input)
   const [dirty, setDirty] = useState(false)
   const [draft, setDraft] = useState<ItrDraft | null>(null)
+  const [found, setFound] = useState<ItrDraft | null>(null)      // the last draft, for the holdings it found: kept through edits
   const [validation, setValidation] = useState<ItrValidation | null>(null)
   const [notes, setNotes] = useState<string[]>([])
   const [busy, setBusy] = useState<ItrAction | null>(null)
@@ -36,6 +44,12 @@ export function useItrReturn(record: ItrReturnDetail) {
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
   }, [dirty])
+
+  const unsaved = useRef<ItrInput | null>(null)
+  useEffect(() => { unsaved.current = dirty ? form : null }, [dirty, form])
+  useEffect(() => () => {
+    if (unsaved.current) leaving = api.itr.updateInput(record.id, unsaved.current).catch(() => null)
+  }, [record.id])
 
   const setForm = useCallback((next: ItrInput) => {
     setFormState(next)
@@ -101,6 +115,14 @@ export function useItrReturn(record: ItrReturnDetail) {
     }
   })
 
+  /** A return already filed, of this year or an earlier one: `add` stores it and says what it brought. */
+  const uploadFiled = (add: () => Promise<string[]>) => run('filed', async () => {
+    await store(form)
+    const read = await add()
+    await refresh()
+    setNotes(read)
+  })
+
   const fillForeign = () => run('foreign', async () => {
     await store(form)
     const result = await api.itr.fillForeignValues(record.id)
@@ -117,10 +139,13 @@ export function useItrReturn(record: ItrReturnDetail) {
       setDirty(false)
     }
     setValidation(null)
-    setDraft(await api.itr.assemble(record.id))
+    const result = await api.itr.assemble(record.id)
+    setDraft(result)
+    setFound(result)
     const detail = await api.itr.get(record.id)
     setStored(detail)
     setFormState(detail.input)
+    onWorkedOut()
   })
 
   const generate = () => run('generate', async () => {
@@ -133,8 +158,8 @@ export function useItrReturn(record: ItrReturnDetail) {
   })
 
   return {
-    record: stored, form, setForm, dirty, draft, validation, notes, busy, error, readiness: readiness.data,
-    save, uploadForm16, uploadStatements, fillForeign, assemble, generate, refresh,
+    record: stored, form, setForm, dirty, draft, found, validation, notes, busy, error, readiness: readiness.data,
+    save, uploadForm16, uploadStatements, uploadFiled, fillForeign, assemble, generate,
   }
 }
 

@@ -21,14 +21,15 @@ function CopyButton({ name, value }: { name: string; value: string }) {
 /** A number stays hidden until Show. On paper it is printed, unless amounts are hidden too. */
 function Hidden({ name, value }: { name: string; value: string }) {
   const { isPrivate } = usePrivateMode()
-  const [shown, setShown] = useState(false)
+  const [asked, setShown] = useState(false)
+  const shown = asked && !isPrivate
   const digits = value.replace(/\s/g, '')
   const masked = `••••${!isPrivate && digits.length > 6 ? ` ${digits.slice(-4)}` : ''}`
   return (
     <>
       <span className="print:hidden">{shown ? value : masked}</span>
       <span className="hidden print:inline">{isPrivate ? '••••' : value}</span>
-      <button onClick={() => setShown(!shown)} aria-label={`${shown ? 'Hide' : 'Show'} ${name}`} className="lnk ml-3 text-sm print:hidden">{shown ? 'Hide' : 'Show'}</button>
+      {!isPrivate && <button onClick={() => setShown(!shown)} aria-label={`${shown ? 'Hide' : 'Show'} ${name}`} className="lnk ml-3 text-sm print:hidden">{shown ? 'Hide' : 'Show'}</button>}
       <CopyButton name={name} value={value} />
     </>
   )

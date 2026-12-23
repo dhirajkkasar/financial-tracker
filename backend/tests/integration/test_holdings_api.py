@@ -1,4 +1,6 @@
 """GET /returns/holdings: every holding with its figures, and the same totals grouped three ways."""
+from datetime import date, timedelta
+
 import pytest
 
 from app.repositories.unit_of_work import UnitOfWork
@@ -131,3 +133,15 @@ def test_recurring_deposits_are_listed_with_the_other_deposits(client):
     body = _get(client, "?types=FD,RD")
     assert [(g["key"], g["open_count"]) for g in body["groups"]["asset_type"]] == [("FD", 2)]
     assert {h["asset_type"] for h in body["holdings"]} == {"FD", "RD"}
+
+
+def test_a_recurring_deposit_says_when_it_matures_and_with_how_much(client):
+    a = _asset(client, asset_type="RD", asset_class="DEBT", name="RD", identifier="RD")
+    end = date.today() + timedelta(days=20)
+    resp = client.post(f"/assets/{a}/fd-detail", json={
+        "bank": "B", "fd_type": "RD", "principal_amount": 1000, "interest_rate_pct": 7, "compounding": "QUARTERLY",
+        "start_date": str(end.replace(year=end.year - 1, day=min(end.day, 28))), "maturity_date": str(end)})
+    assert resp.status_code in (200, 201), resp.text
+    row = _get(client, "?types=RD")["holdings"][0]
+    assert row["days_to_maturity"] == 20
+    assert row["maturity_amount"] > 11_000

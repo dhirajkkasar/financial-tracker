@@ -52,7 +52,7 @@ export function AssignHoldings({ goals, holdings, onSaved }: { goals: Goal[]; ho
         const sum = total(h.asset_id), mine = shares(h.asset_id)
         return (
           <div className="assign" key={h.asset_id}>
-            <span><b className="font-medium">{h.name}</b> <span className="text-sm text-secondary">{h.current_value == null ? '' : short(h.current_value)}</span></span>
+            <span><b className="font-medium">{h.name}</b> <span className="text-sm text-secondary">{h.current_value == null ? '' : short(h.current_value)}{!h.is_active && ' (closed)'}</span></span>
             {goals.map((g) => (
               <label key={g.id}>
                 <span className="only-phone mb-1 block truncate text-xs text-secondary">{g.name}</span>

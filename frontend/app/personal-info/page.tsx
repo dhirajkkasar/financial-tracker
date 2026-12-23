@@ -1,5 +1,5 @@
 'use client'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useFamilyInfo } from '@/hooks/useFamilyInfo'
 import { useMembers } from '@/context/MemberContext'
@@ -32,18 +32,24 @@ export default function FamilyInfoPage() {
   const sections = FAMILY_SECTIONS.map((s) => ({ title: s.title, cards: s.categories.flatMap((category) => shown.filter((c) => c.category === category)) })).filter((s) => s.cards.length)
   const newOwner = selectedMemberIds.length === 1 ? selectedMemberIds[0] : null      // a new card starts with the one person looked at
 
-  function print() {
-    flushSync(() => setPrinting(true))       // paper cannot be clicked open
-    window.print()
-    setPrinting(false)
-  }
+  // Paper cannot be clicked open: every card opens, also when printing from the browser's own menu
+  useEffect(() => {
+    const before = () => flushSync(() => setPrinting(true))
+    const after = () => setPrinting(false)
+    window.addEventListener('beforeprint', before)
+    window.addEventListener('afterprint', after)
+    return () => {
+      window.removeEventListener('beforeprint', before)
+      window.removeEventListener('afterprint', after)
+    }
+  }, [])
 
   return (
     <div className="wrap pt-8">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div><h1>Family info</h1><p className="mt-1.5 text-secondary">What exists and where it is kept. No passwords.</p></div>
         <div className="flex gap-3 print:hidden">
-          <button className="ctl" onClick={print} title={isPrivate ? 'Amounts are hidden, so numbers are hidden on paper too' : 'Choose "Save as PDF" in the print window for a file'}>Print</button>
+          <button className="ctl" onClick={() => window.print()} title={isPrivate ? 'Amounts are hidden, so numbers are hidden on paper too' : 'Choose "Save as PDF" in the print window for a file'}>Print</button>
           <button className="ctl ctl-main" onClick={() => setDraft({ category: 'BANK', member_id: newOwner })}>Add a card</button>
         </div>
       </div>

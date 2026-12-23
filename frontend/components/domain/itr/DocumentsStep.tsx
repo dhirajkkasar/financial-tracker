@@ -57,13 +57,14 @@ export function DocumentsStep({ work, onFiled }: { work: ItrWork; onFiled: (file
   const accounts = form.bank_accounts ?? []
   const refund = accounts.some((a) => String(a.is_refund_account) === 'true')
   const waiting = busy !== null
+  const isHuf = form.pan?.[3]?.toUpperCase() === 'H'
   return (
     <>
       <h2>Documents</h2>
       <p className="mb-4 mt-1.5 text-secondary">Files are read on this computer and never uploaded.</p>
-      <Document title="Form 16" note={salary.length ? salary.map((s) => `${s.employer_name || 'Employer'}, salary ${formatINR(s.gross_salary ?? 0)}`).join('; ') : 'From your employer, in June'}>
-        <FileButton text={busy === 'form16' ? 'Reading…' : salary.length ? 'Replace' : 'Add'} accept="application/pdf" disabled={waiting} onFiles={work.uploadForm16} />
-      </Document>
+      {!isHuf && <Document title="Form 16" note={salary.length ? salary.map((s) => `${s.employer_name || 'Employer'}, salary ${formatINR(s.gross_salary ?? 0)}`).join('; ') : 'From your employer, in June'}>
+        <FileButton text={busy === 'form16' ? 'Reading…' : salary.length ? 'Add another' : 'Add'} accept="application/pdf" disabled={waiting} onFiles={work.uploadForm16} />
+      </Document>}
       <Document title="26AS, AIS and challans" note={paid.others + paid.self > 0 ? `Tax paid outside salary: ${formatINR(paid.others + paid.self)}` : 'From the income tax portal. Fills in interest, dividends and tax paid'}>
         <FileButton text={busy === 'statement' ? 'Reading…' : 'Add'} accept="application/pdf" multiple disabled={waiting} onFiles={work.uploadStatements} />
       </Document>

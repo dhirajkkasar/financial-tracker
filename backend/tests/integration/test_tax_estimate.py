@@ -113,3 +113,63 @@ def test_next_advance_tax_date_within_the_year(today, expected):
 
 def test_only_the_running_year_has_a_next_date(client, member):
     assert _estimate(client, member, "2024-25")[0]["estimate"]["next_advance_tax_date"] is None
+
+
+# ── Small incomes. The income entered includes the interest, dividends and gains of the year ──
+
+def _income(client, member, amount):
+    client.put("/tax/income", json={"member_id": member, "fy": FY, "total_income_inr": amount})
+
+
+def _dividend(client, member, amount):
+    a = _asset(client, asset_type="STOCK_IN", asset_class="EQUITY", name="PAYER", identifier="PAYER", member_id=member)
+    _txn(client, a, "BUY", "2024-01-02", 10, -1000.0)
+    _txn(client, a, "DIVIDEND", "2025-08-01", 10, float(amount))
+
+
+@pytest.mark.parametrize("income,tax", [
+    (1_150_000, 0), (1_200_000, 0),
+    (1_210_000, 10_000 * 1.04),                 # marginal relief: no more than the income above 12 lakh
+    (1_600_000, (400_000 * .15 + 100_000 * .10) * 1.04),      # the top five lakh of the income
+])
+def test_dividends_are_the_top_part_of_the_income_entered(client, member, income, tax):
+    _income(client, member, income)
+    _dividend(client, member, 500_000)
+    s, rows = _estimate(client, member)
+    assert s["estimate"]["total_tax_inr"] == pytest.approx(tax)
+    assert rows["dividends"]["tax_inr"] - s["estimate"]["rebate_inr"] == pytest.approx(tax)
+
+
+def test_surcharge_on_dividends_stops_at_15_percent(client, member):
+    _income(client, member, 25_000_000)
+    _dividend(client, member, 500_000)
+    assert _estimate(client, member)[1]["dividends"]["tax_inr"] == pytest.approx(500_000 * .30 * 1.15 * 1.04)
+
+
+def test_the_rebate_does_not_cover_equity_gains(client, member):
+    _income(client, member, 1_000_000)
+    _sold(client, member, "NEW", "STOCK_IN", "2025-04-02", "2025-06-02", 100_000, 400_000)
+    s, _ = _estimate(client, member)
+    assert (s["estimate"]["rebate_inr"], s["estimate"]["total_tax_inr"]) == (0, pytest.approx(62_400))
+
+
+def test_a_huf_gets_no_rebate(client):
+    huf = client.post("/members", json={"pan": "ABCHE1234F", "name": "Family"}).json()["id"]
+    _income(client, huf, 1_000_000)
+    _dividend(client, huf, 100_000)
+    assert _estimate(client, huf)[0]["estimate"]["total_tax_inr"] == pytest.approx(10_400)
+
+
+@pytest.mark.parametrize("income,taxable", [(300_000, 0), (400_000, 0), (500_000, 100_000), (900_000, 300_000)])
+def test_the_unused_basic_exemption_comes_off_equity_gains(client, member, income, taxable):
+    _income(client, member, income)
+    _sold(client, member, "NEW", "STOCK_IN", "2025-04-02", "2025-06-02", 100_000, 400_000)       # +3,00,000
+    s, rows = _estimate(client, member)
+    assert rows["stcg_111a"]["taxable_inr"] == pytest.approx(taxable)
+    assert s["estimate"]["total_tax_inr"] == pytest.approx(taxable * .20 * 1.04)
+
+
+def test_a_payment_is_kept_under_the_usual_name_of_the_year(client, member):
+    assert _pay(client, member, fy="2025-2026").status_code == 201
+    assert _estimate(client, member)[0]["estimate"]["paid_inr"] == 5000
+    assert _pay(client, member, amount_inr=0.001).status_code == 422

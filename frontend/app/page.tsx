@@ -22,7 +22,7 @@ export default function OverviewPage() {
   const holdings = useHoldings()
   const allocation = useAllocation()
   const gainers = useGainers(3)
-  const { goals } = useGoals()
+  const { goals, loading: loadingGoals, error: goalsError, reload: reloadGoals } = useGoals()
   const { short, signedShort } = usePrivateMoney()
 
   const total = holdings.data?.total ?? null
@@ -62,7 +62,8 @@ export default function OverviewPage() {
         <div className="mt-12 grid gap-12 min-[821px]:grid-cols-2">
           <section>
             <div className="mb-4 flex items-baseline justify-between gap-4"><h2>Goals</h2><Link href="/goals" className="lnk whitespace-nowrap">All goals</Link></div>
-            {goals.length ? goals.map((g) => <GoalRow key={g.id} goal={g} />) : <p className="text-secondary">No goals yet.</p>}
+            {goalsError ? <ErrorBanner message={goalsError} onRetry={reloadGoals} /> : goals.length ? goals.map((g) => <GoalRow key={g.id} goal={g} />)
+              : loadingGoals ? <RowsSkeleton rows={3} /> : <p className="text-secondary">No goals yet.</p>}
           </section>
           <section>
             <div className="mb-4 flex items-baseline justify-between gap-4"><h2>Best and worst</h2><span className="text-sm text-secondary">Gain on cost</span></div>

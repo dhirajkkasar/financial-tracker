@@ -220,3 +220,15 @@ def test_a_goal_that_shares_a_holding_is_not_deleted_until_the_holding_is_reassi
     _share_out(client, (x, {a: 100}))
     assert client.delete(f"/goals/{a}").status_code == 204
     assert _shares(client) == {}
+
+
+def test_a_goal_with_the_only_part_of_a_holding_can_be_deleted(client, two_goals):
+    a, _, x, _ = two_goals
+    assert client.post(f"/goals/{a}/allocations", json={"asset_id": x, "allocation_pct": 50}).status_code == 201
+    assert client.delete(f"/goals/{a}").status_code == 204
+
+
+def test_a_target_date_centuries_away_is_refused(client, two_goals):
+    a, _, x, _ = two_goals
+    assert client.put(f"/goals/{a}", json={"target_date": "9999-12-31"}).status_code == 422
+    assert client.get("/goals").status_code == 200

@@ -3,7 +3,7 @@ import { Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { useTaxPerson } from '@/hooks/useTaxPerson'
 import { SaveTaxView } from '@/components/domain/tax/SaveTaxView'
-import { TaxHeader } from '@/components/domain/tax/TaxHeader'
+import { NoPerson, TaxHeader } from '@/components/domain/tax/TaxHeader'
 import { YearView } from '@/components/domain/tax/YearView'
 import { RowsSkeleton } from '@/components/ui/Skeleton'
 
@@ -13,7 +13,7 @@ function TaxContent() {
   return (
     <>
       <TaxHeader tab={saving ? 'save' : 'year'} members={members} person={person} onPerson={setPerson} />
-      {!person ? <RowsSkeleton /> : saving ? <SaveTaxView key={person.id} memberId={person.id} /> : <YearView key={person.id} memberId={person.id} />}
+      {!person ? <NoPerson /> : saving ? <SaveTaxView key={person.id} memberId={person.id} /> : <YearView key={person.id} memberId={person.id} />}
     </>
   )
 }

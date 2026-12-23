@@ -11,9 +11,7 @@ from app.engine.capital_gains import (
     bucket_for,
     compute_tax,
 )
-from app.engine.income_tax import (
-    IncomeTaxConfig,
-)
+from app.engine.income_tax import IncomeTaxConfig, basic_exemption, compute_capital_gains_tax, compute_slab_tax
 from app.engine.lot_engine import _STCG_DAYS, EQUITY_STCG_DAYS, compute_lot_unrealised
 from app.engine.lot_helper import LotHelper
 from app.engine.tax_engine import (
@@ -80,7 +78,8 @@ class TaxService:
                 raise NotFoundError(f"Member {body.member_id} not found")
             data = body.model_dump(exclude={"fy"})
             data["amount_inr"] = round(data["amount_inr"] * 100)
-            return self._payment(uow.tax_payments.create(fy_label=body.fy, **data))
+            start = parse_fy(body.fy)[0].year       # "2025-2026" is kept as "2025-26", the name everything else uses
+            return self._payment(uow.tax_payments.create(fy_label=f"{start}-{(start + 1) % 100:02d}", **data))
 
     def delete_payment(self, payment_id: int) -> None:
         with self._uow_factory() as uow:
@@ -186,6 +185,8 @@ class TaxService:
 
         with self._uow_factory() as uow:
             total_income, income_source_fy = self._get_member_total_income(uow, member_id, fy_label)
+            member = uow.members.get_by_id(member_id) if member_id is not None else None
+            is_huf = member is not None and str(member.pan)[3:4].upper() == "H"
             carryforwards = self._get_carryforwards(uow, member_id, fy_label)
             # Set-off below consumes these in place; the ITR applies them itself.
             carryforward_opening = {
@@ -258,18 +259,14 @@ class TaxService:
 
         # ── Compute tax on net gains ────────────────────────────────────────────
 
-        # Interest income taxed at slab
-        interest_tax = 0.0
-        if total_interest > 0:
-            interest_tax = self._compute_slab_tax_on_amount(
-                total_interest, total_income, income_tax_config
-            )
-
-        # Dividends come on top of the interest, at slab too
+        # The income entered includes interest and dividends: they are its top part, dividends last
         total_dividends = sum(d["amount_inr"] for d in dividends)
-        dividend_tax = self._compute_slab_tax_on_amount(
-            total_dividends, total_income + max(0.0, total_interest), income_tax_config)
-        dividend_tax_total = self._compute_slab_tax_with_cess(dividend_tax, total_income, income_tax_config)[2]
+        interest = max(0.0, total_interest)
+        top = max(total_income, interest + total_dividends)
+        interest_tax = self._slab_tax_between(top - total_dividends - interest, top - total_dividends, income_tax_config)
+        dividend_tax = self._slab_tax_between(top - total_dividends, top, income_tax_config)
+        # Surcharge on dividends stops at 15%, as on gains with a rate of their own
+        dividend_tax_total = compute_capital_gains_tax(dividend_tax, total_income, income_tax_config)[2]
 
         # Losses, the 112A exemption, surcharge and cess: same rules as harvesting and the ITR
         gains, losses, deemed_st = self._buckets(cg_results)
@@ -277,6 +274,7 @@ class TaxService:
             gains, losses, total_income, income_tax_config,
             cf_stcl=sum(r["remaining_inr"] for r in carryforward_opening.get("stcl", [])),
             cf_ltcl=sum(r["remaining_inr"] for r in carryforward_opening.get("ltcl", [])),
+            basic_exemption=basic_exemption(income_tax_config),
         )
         exemption_used = cg.exemption_used
         # Debt-fund gains held long are listed under LTCG here but taxed at slab.
@@ -290,12 +288,14 @@ class TaxService:
             interest_tax, total_income, income_tax_config
         )
 
-        # ── 87A rebate (applies to total tax including capital gains) ──────────
+        # ── 87A rebate: individuals only, and only on what is taxed at slab ─────
+        # Up to the threshold that tax is nil; just above it, no more than the income over it (marginal relief).
         total_tax_before_rebate = cg_tax_total + slab_tax_total + dividend_tax_total
         rebate = 0.0
-        if income_tax_config.rebate_87a is not None:
-            if total_income <= income_tax_config.rebate_87a.income_threshold_inr:
-                rebate = min(total_tax_before_rebate, income_tax_config.rebate_87a.max_rebate_inr)
+        if income_tax_config.rebate_87a is not None and not is_huf:
+            over = max(0.0, total_income - income_tax_config.rebate_87a.income_threshold_inr)
+            at_slab = interest_tax + dividend_tax + cg.tax["stcg_slab"]
+            rebate = max(0.0, at_slab - over) * (1 + income_tax_config.cess_pct / 100)
 
         total_tax = total_tax_before_rebate - rebate
 
@@ -471,18 +471,13 @@ class TaxService:
             remaining -= take
         return absorbed, remaining
 
-    def _compute_slab_tax_on_amount(
-        self, amount: float, total_income: float, config: IncomeTaxConfig
-    ) -> float:
-        """Compute incremental slab tax on an additional amount of income."""
-        from app.engine.income_tax import compute_slab_tax
-        tax_before, _ = compute_slab_tax(total_income, config)
-        tax_after, _ = compute_slab_tax(total_income + amount, config)
-        return tax_after - tax_before
+    @staticmethod
+    def _slab_tax_between(low: float, high: float, config: IncomeTaxConfig) -> float:
+        """Slab tax on the part of the income from ``low`` to ``high``."""
+        return compute_slab_tax(high, config)[0] - compute_slab_tax(low, config)[0]
 
     def _get_marginal_slab_rate(self, total_income: float, config: IncomeTaxConfig) -> float:
         """Get the marginal slab rate for a given total income."""
-        from app.engine.income_tax import compute_slab_tax
         _, rate = compute_slab_tax(total_income, config)
         return rate
 
@@ -561,7 +556,7 @@ class TaxService:
         return [{
             "key": b, "rate_pct": rates[b], "is_slab": b == "stcg_slab",
             "amount_inr": gains[b] - losses[b],
-            "taxable_inr": cg.net[b] - (cg.exemption_used if b == "ltcg_112a" else 0.0),
+            "taxable_inr": cg.taxable[b],
             "tax_inr": cg.tax_with_levies[b],
             "holdings": sorted(behind[b].values(), key=lambda h: -h["amount_inr"]),
         } for b in BUCKETS if behind[b]]

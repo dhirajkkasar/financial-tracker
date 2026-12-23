@@ -9,8 +9,8 @@ export function useHoldings(types?: AssetType[]) {
   return useMemberQuery<HoldingsResponse | null>((memberIds) => api.returns.holdings(types, memberIds), null, types?.join(',') ?? '')
 }
 
-/** Open holdings of the whole household, whoever is selected: goals count them all. */
+/** Holdings of the whole household, open and closed, whoever is selected: goals count them all. */
 export function useHouseholdHoldings() {
   const { data, loading, error, reload } = useQuery<HoldingsResponse | null>(() => api.returns.holdings(), null)
-  return { holdings: (data?.holdings ?? []).filter((h) => h.is_active), loading, error, reload }
+  return { holdings: data?.holdings ?? [], loading, error, reload }
 }

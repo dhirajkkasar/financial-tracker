@@ -455,6 +455,8 @@ AssetReturnsStrategy (ABC, template method)
   surcharge/cess), shared by the tax summary, harvesting and the ITR assembler. Never tax gains per asset
 - **Estimate** (`estimate` in `GET /api/tax/summary`): one row per kind of income with its tax, dividends included and salary left out, less `tax_payments`
   (`POST/DELETE /api/tax/payments`). TDS on salary does not belong there
+  - The income entered **includes** the year's interest, dividends and gains: interest and dividends are its top slice. The 87A rebate covers slab-rate
+    tax only, never a HUF's; an unused basic exemption comes off gains with their own rate, as in the ITR
 - **Harvesting** (`engine/tax_harvest.py`, `GET /api/tax/harvest-opportunities`): `profit` = long-term equity gains that
   fit in the unused ₹1.25L; `opportunities` = losses with the tax each would save this year. Indian holdings are sold
   FIFO (a loss behind older gains is not offered); US lots can be picked; NPS is never offered
@@ -490,6 +492,7 @@ handoff point.
   validated against the real schema in tests.
 - **Bundled schemas** (`config/itr_schemas/AY{YYYY-YY}/`) are AY-keyed; only AY 2026-27 is
   bundled (ITR-1 V1.1 + ITR-2 V1.2). A missing schema is a 422, never a guessed document.
+- **A generated file goes stale:** any saved input, or a draft that changed, sets `status` back to `draft`, so an old file is never offered
 - **Form selection** is `form_selector.py`: ITR-1 for salary/other-income-only returns,
   ITR-2 once there are capital gains, foreign assets/income, surcharge, FTC or
   carry-forward losses. The ITR-1 builder re-checks this and refuses facts it has no cell

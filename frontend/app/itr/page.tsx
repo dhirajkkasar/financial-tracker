@@ -1,30 +1,28 @@
 'use client'
 import { Suspense, useState } from 'react'
 import { api, apiUrl } from '@/lib/api'
-import { useItrReturns, useItrYears } from '@/hooks/useItrReturn'
-import { useQuery } from '@/hooks/useQuery'
+import { useItrReturns, useItrYears, useStoredReturn } from '@/hooks/useItrReturn'
 import { useTaxPerson } from '@/hooks/useTaxPerson'
 import { lastCompletedFy } from '@/lib/fy'
 import { FileButton } from '@/components/domain/itr/fields'
 import { ReturnSteps } from '@/components/domain/itr/ReturnSteps'
-import { TaxHeader } from '@/components/domain/tax/TaxHeader'
+import { NoPerson, TaxHeader } from '@/components/domain/tax/TaxHeader'
 import { ErrorBanner } from '@/components/ui/ErrorBanner'
 import { RowsSkeleton } from '@/components/ui/Skeleton'
-import { ItrReturnDetail } from '@/types'
 
 const importFiled = async (memberId: number, file: File) => {
   const result = await api.itr.importFiled(memberId, file)
   return [`Read the filed return for assessment year ${result.ay_label}. Its details and losses carry into the next year.`, ...result.warnings]
 }
 
-function OpenReturn({ id, memberId }: { id: number; memberId: number }) {
-  const { data, loading, error, reload } = useQuery<ItrReturnDetail | null>(() => api.itr.get(id), null, String(id))
+function OpenReturn({ id, onFiled, onWorkedOut }: { id: number; onFiled: (file: File) => Promise<string[]>; onWorkedOut: () => void }) {
+  const { data, loading, error, reload } = useStoredReturn(id)
   if (error) return <ErrorBanner message={error} onRetry={reload} />
   if (!data) return loading ? <RowsSkeleton rows={6} /> : null
-  return <ReturnSteps key={id} record={data} onFiled={(file) => importFiled(memberId, file)} />
+  return <ReturnSteps key={id} record={data} onFiled={onFiled} onWorkedOut={onWorkedOut} />
 }
 
-function Returns({ memberId }: { memberId: number }) {
+function Returns({ memberId, isHuf }: { memberId: number; isHuf: boolean }) {
   const { data: years } = useItrYears()
   const { data: returns, loading, error, reload } = useItrReturns(memberId)
   const [chosen, setChosen] = useState<string | null>(null)
@@ -52,6 +50,15 @@ function Returns({ memberId }: { memberId: number }) {
     }
   }
 
+  /** From inside an open return: when it is this very year, the return is filed now and the steps close. */
+  async function addFiled(file: File) {
+    const read = await importFiled(memberId, file)
+    setNotes(read)
+    reload()
+    return read
+  }
+  const filedButton = (text: string) => <FileButton text={text} accept="application/json,.json" disabled={busy} onFiles={(files) => act(async () => { await addFiled(files[0]) })} />
+
   return (
     <>
       <div className="mb-7 flex flex-wrap items-center justify-between gap-4">
@@ -66,20 +73,20 @@ function Returns({ memberId }: { memberId: number }) {
       {error ? <ErrorBanner message={error} onRetry={reload} /> : loading && returns.length === 0 ? <RowsSkeleton /> : record?.status === 'filed' ? (
         <div className="max-w-[680px] rounded-xl border border-border bg-card p-6">
           <p className="mb-4">This return is filed. Its losses and details carry into the next year.</p>
-          <a className="ctl" href={apiUrl(`/itr/returns/${record.id}/json`)}>Download the filed return</a>
+          <div className="flex flex-wrap gap-3"><a className="ctl" href={apiUrl(`/itr/returns/${record.id}/json`)}>Download the filed return</a>{filedButton('Add a revised one')}</div>
         </div>
-      ) : record ? <OpenReturn key={record.id} id={record.id} memberId={memberId} /> : (
+      ) : record ? <OpenReturn key={record.id} id={record.id} onFiled={addFiled} onWorkedOut={reload} /> : (
         <div className="max-w-[680px] rounded-xl border border-border bg-card p-6">
-          <h3>Start with the Form 16</h3>
+          <h3>{isHuf ? 'Nothing started yet' : 'Start with the Form 16'}</h3>
           <p className="mb-5 mt-1.5">Gains, interest and dividends come from the tracker. You only add what it does not know.</p>
           <div className="flex flex-wrap gap-3">
             <button className="ctl ctl-main" disabled={busy} onClick={() => act(async () => { await api.itr.prepare(memberId, fy) })}>Start return</button>
-            <FileButton text="Add a return already filed" accept="application/json,.json" disabled={busy} onFiles={(files) => act(async () => setNotes(await importFiled(memberId, files[0])))} />
+            {filedButton('Add a return already filed')}
           </div>
         </div>
       )}
       {problem && <p role="alert" className="mt-4 text-loss">{problem}</p>}
-      {notes.length > 0 && <ul role="status" className="mt-4 space-y-1">{notes.map((n) => <li key={n}>{n}</li>)}</ul>}
+      {notes.length > 0 && (!record || record.status === 'filed') && <ul role="status" className="mt-4 space-y-1">{notes.map((n) => <li key={n}>{n}</li>)}</ul>}
     </>
   )
 }
@@ -89,7 +96,7 @@ function ItrContent() {
   return (
     <>
       <TaxHeader tab="return" members={members} person={person} onPerson={setPerson} />
-      {person ? <Returns key={person.id} memberId={person.id} /> : <RowsSkeleton />}
+      {person ? <Returns key={person.id} memberId={person.id} isHuf={person.pan?.[3]?.toUpperCase() === 'H'} /> : <NoPerson />}
     </>
   )
 }

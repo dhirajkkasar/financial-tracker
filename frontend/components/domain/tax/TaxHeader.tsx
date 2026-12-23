@@ -2,12 +2,20 @@
 import { Member } from '@/constants'
 import { Segmented } from '@/components/ui/Segmented'
 import { SubTabs } from '@/components/ui/SubTabs'
+import { RowsSkeleton } from '@/components/ui/Skeleton'
+import { useMembers } from '@/context/MemberContext'
 
 interface Props {
   tab: 'year' | 'save' | 'return'
   members: Member[]
   person: Member | null
   onPerson: (id: number) => void
+}
+
+/** Nobody to show tax for: still loading, or nobody was added. A failed load has its own message at the top. */
+export function NoPerson() {
+  const { loading, error } = useMembers()
+  return loading ? <RowsSkeleton /> : error ? null : <p>Nobody is added yet. Tax is worked out per person.</p>
 }
 
 /** Heading, person and tabs of the three tax pages. Tax is per person, so there is no "everyone". */

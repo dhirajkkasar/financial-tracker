@@ -141,3 +141,82 @@ def test_goal_target_amount_roundtrip(client):
     resp = client.post("/goals", json=make_goal(target_amount_inr=1234567.89))
     assert resp.status_code == 201
     assert resp.json()["target_amount_inr"] == 1234567.89
+
+
+# ── Monthly amount, growth and projection ────────────────────────────────────
+
+def test_goal_keeps_its_monthly_amount_and_growth(client):
+    goal = client.post("/goals", json=make_goal(monthly_contribution_inr=25000.5, assumed_return_pct=9)).json()
+    assert (goal["monthly_contribution_inr"], goal["assumed_return_pct"]) == (25000.5, 9)
+    goal = client.put(f"/goals/{goal['id']}", json={"monthly_contribution_inr": 0, "assumed_return_pct": 0}).json()
+    assert (goal["monthly_contribution_inr"], goal["assumed_return_pct"]) == (0, 0)
+    assert goal["projection"] == {"projected_inr": 0.0, "status": "BEHIND", "extra_monthly_inr": goal["projection"]["extra_monthly_inr"]}
+    assert goal["projection"]["extra_monthly_inr"] > 0
+
+
+def test_other_numbers_can_be_tried_without_saving(client):
+    goal = client.post("/goals", json=make_goal()).json()
+    tried = client.get(f"/goals/{goal['id']}/projection?monthly=100000&return_pct=10").json()
+    assert tried["projected_inr"] > goal["projection"]["projected_inr"]
+    assert client.get(f"/goals/{goal['id']}").json()["monthly_contribution_inr"] == 0
+
+
+@pytest.mark.parametrize("bad", [{"monthly_contribution_inr": -1}, {"assumed_return_pct": 31}, {"target_amount_inr": 0}, {"name": "  "}])
+def test_goal_figures_that_make_no_sense_are_refused(client, bad):
+    assert client.post("/goals", json=make_goal(**bad)).status_code == 422
+    goal = client.post("/goals", json=make_goal()).json()
+    assert client.put(f"/goals/{goal['id']}", json=bad).status_code == 422
+
+
+# ── Sharing holdings out in one go ───────────────────────────────────────────
+
+@pytest.fixture
+def two_goals(client):
+    a, b = (client.post("/goals", json=make_goal(name=n)).json()["id"] for n in ("A", "B"))
+    x, y = (client.post("/assets", json=make_asset(name=n, identifier=n)).json()["id"] for n in ("X", "Y"))
+    return a, b, x, y
+
+
+def _shares(client):
+    return {(al["asset_id"], g["name"]): al["allocation_pct"] for g in client.get("/goals").json() for al in g["allocations"]}
+
+
+def _share_out(client, *holdings):
+    return client.put("/goals/allocations", json={"holdings": [{"asset_id": i, "shares": s} for i, s in holdings]})
+
+
+def test_share_out_several_holdings_at_once(client, two_goals):
+    a, b, x, y = two_goals
+    assert _share_out(client, (x, {a: 40, b: 60}), (y, {a: 100})).status_code == 200
+    assert _shares(client) == {(x, "A"): 40, (x, "B"): 60, (y, "A"): 100}
+    # only what is sent changes; an empty share takes the holding out of every goal
+    assert _share_out(client, (x, {b: 100})).status_code == 200
+    assert _shares(client) == {(x, "B"): 100, (y, "A"): 100}
+    assert _share_out(client, (y, {})).status_code == 200
+    assert _shares(client) == {(x, "B"): 100}
+
+
+@pytest.mark.parametrize("shares", [{"A": 50}, {"A": 60, "B": 60}, {"A": 55, "B": 45}, {"A": 110, "B": -10}])
+def test_one_wrong_holding_changes_none(client, two_goals, shares):
+    a, b, x, y = two_goals
+    ids = {"A": a, "B": b}
+    resp = _share_out(client, (y, {a: 100}), (x, {ids[k]: v for k, v in shares.items()}))
+    assert resp.status_code == 422
+    assert "X" in resp.json()["error"]["message"]
+    assert _shares(client) == {}
+
+
+def test_share_out_needs_holdings_and_goals_that_exist(client, two_goals):
+    a, _, x, _ = two_goals
+    assert _share_out(client, (999, {a: 100})).status_code == 404
+    assert _share_out(client, (x, {999: 100})).status_code == 404
+
+
+def test_a_goal_that_shares_a_holding_is_not_deleted_until_the_holding_is_reassigned(client, two_goals):
+    a, b, x, _ = two_goals
+    _share_out(client, (x, {a: 40, b: 60}))
+    resp = client.delete(f"/goals/{a}")
+    assert resp.status_code == 422 and "X" in resp.json()["error"]["message"]
+    _share_out(client, (x, {a: 100}))
+    assert client.delete(f"/goals/{a}").status_code == 204
+    assert _shares(client) == {}

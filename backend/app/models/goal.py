@@ -12,6 +12,7 @@ class Goal(Base):
     target_amount_inr: Mapped[int] = mapped_column(BigInteger, nullable=False)  # paise
     target_date: Mapped[date] = mapped_column(Date, nullable=False)
     assumed_return_pct: Mapped[float] = mapped_column(Float, default=12.0, nullable=False)
+    monthly_contribution_inr: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0", nullable=False)  # paise
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(default=datetime.utcnow, nullable=False)
 

@@ -31,13 +31,13 @@ function Breakdown({ summary }: { summary: TaxSummaryResponse }) {
                 <td>
                   <button className="flex items-baseline gap-2 text-left font-semibold" aria-expanded={shown}
                     onClick={() => setOpen(shown ? open.filter((k) => k !== r.key) : [...open, r.key])}><span className="chev" aria-hidden />{TAX_ROW_LABELS[r.key]}</button>
-                  <small className="pl-[18px]">{rate(r)}. {r.holdings.length} {r.holdings.length === 1 ? 'holding' : 'holdings'}<span className="only-phone">{formatINR(r.amount_inr)}, of which {formatINR(r.taxable_inr)} taxable</span></small>
+                  <small className="pl-[18px]">{rate(r)}. {r.holdings.length} {r.holdings.length === 1 ? 'holding' : 'holdings'}<span className="only-phone block">{formatINR(r.amount_inr)}, of which {formatINR(r.taxable_inr)} taxable</span></small>
                 </td>
                 <td className="only-wide">{formatINR(r.amount_inr)}</td><td className="only-wide">{formatINR(r.taxable_inr)}</td><td>{formatINR(r.tax_inr)}</td>
               </tr>
               {shown && r.holdings.map((h) => (
                 <tr key={h.asset_id} className="text-secondary">
-                  <td className="pl-9!"><Link href={assetHref(h.asset_id)} className="hover:text-accent">{h.asset_name}</Link><span className="only-phone">{formatINR(h.amount_inr)}</span></td>
+                  <td className="pl-9!"><Link href={assetHref(h.asset_id)} className="hover:text-accent">{h.asset_name}</Link><span className="only-phone block">{formatINR(h.amount_inr)}</span></td>
                   <td className="only-wide">{formatINR(h.amount_inr)}</td><td className="only-wide" /><td />
                 </tr>
               ))}

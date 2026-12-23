@@ -11,6 +11,7 @@ import { RowsSkeleton } from '@/components/ui/Skeleton'
 import { FamilyInfoCard } from '@/components/domain/FamilyInfoCard'
 import { CardDraft, FamilyInfoForm } from '@/components/domain/FamilyInfoForm'
 
+const GAPS_SHOWN = 4
 const anchor = (title: string) => title.toLowerCase().replace(/\W+/g, '-')
 
 export default function FamilyInfoPage() {
@@ -20,6 +21,7 @@ export default function FamilyInfoPage() {
   const [search, setSearch] = useState('')
   const [open, setOpen] = useState<number[]>([])
   const [printing, setPrinting] = useState(false)
+  const [allGaps, setAllGaps] = useState(false)
   const [draft, setDraft] = useState<CardDraft | null>(null)
 
   const query = search.trim()
@@ -56,12 +58,13 @@ export default function FamilyInfoPage() {
             {missing.length > 0 && (
               <section className="att mb-9 print:hidden">
                 <h3 className="mb-2">No card mentions these yet</h3>
-                {missing.map((g) => (
+                {(allGaps ? missing : missing.slice(0, GAPS_SHOWN)).map((g) => (
                   <div className="att-row flex items-baseline justify-between gap-4" key={`${g.member_id}-${g.category}-${g.holding}`}>
                     <span><b className="font-medium">{g.holding}</b> <span className="ml-1 text-sm text-secondary">{[CARD_KINDS[g.category].label, members.length > 1 && ownerOf(g.member_id)].filter(Boolean).join(', ')}</span></span>
                     <button className="lnk shrink-0" aria-label={`Add card for ${g.holding}`} onClick={() => setDraft(startCard(g))}>Add card</button>
                   </div>
                 ))}
+                {missing.length > GAPS_SHOWN && <button className="lnk mt-2" aria-expanded={allGaps} onClick={() => setAllGaps(!allGaps)}>{allGaps ? 'Show fewer' : `Show all ${missing.length}`}</button>}
               </section>
             )}
             {sections.length === 0 && <p>{query ? 'Nothing matches. Hidden numbers are not searched.' : 'Nothing here yet. Choose Add a card to begin.'}</p>}

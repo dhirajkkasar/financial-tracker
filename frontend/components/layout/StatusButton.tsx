@@ -21,7 +21,7 @@ export function StatusButton() {
       <button className="ctl" aria-expanded={open} onClick={() => setOpen(!open)}
         aria-label={`${label}${waiting.length ? `, ${waiting.length} waiting` : ''}`}>
         <span className="hidden sm:inline">{label}</span>
-        <span aria-hidden className="sm:hidden">↻</span>
+        <svg aria-hidden className="sm:hidden" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
         {waiting.length > 0 && <span className="grid size-5 place-items-center rounded-full bg-gold text-xs font-bold text-card">{waiting.length}</span>}
       </button>
       {open && (

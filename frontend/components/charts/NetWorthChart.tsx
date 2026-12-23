@@ -41,7 +41,7 @@ export function NetWorthChart({ data }: { data: PortfolioSnapshot[] }) {
 
   return (
     <div className="h-[260px]" role="img" aria-label={`Net worth from ${formatDate(data[0].date)} to ${formatDate(data[data.length - 1].date)}`}>
-      <ResponsiveContainer width="100%" height="100%">
+      <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 800, height: 260 }}>
         <ComposedChart data={points} margin={{ top: 8, right: 24, left: 0, bottom: 0 }}>
           <XAxis {...axis} dataKey="time" type="number" scale="time" domain={['dataMin', 'dataMax']} ticks={ticks} tickFormatter={(t) => shortDate(t, days)} />
           <YAxis {...axis} width={78} tickCount={4} domain={['auto', 'auto']} tickFormatter={short} />

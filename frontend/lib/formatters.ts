@@ -3,7 +3,7 @@ export const formatINR = (amount: number): string =>
     style: 'currency',
     currency: 'INR',
     maximumFractionDigits: 0,
-  }).format(amount)
+  }).format(Math.round(amount) || 0)       // no "-₹0"
 
 export const formatINR2 = (amount: number): string =>
   new Intl.NumberFormat('en-IN', {

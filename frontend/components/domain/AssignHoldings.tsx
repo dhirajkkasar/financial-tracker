@@ -55,7 +55,7 @@ export function AssignHoldings({ goals, holdings, onSaved }: { goals: Goal[]; ho
             <span><b className="font-medium">{h.name}</b> <span className="text-sm text-secondary">{h.current_value == null ? '' : short(h.current_value)}</span></span>
             {goals.map((g) => (
               <label key={g.id}>
-                <span className="only-phone mb-1 truncate text-xs text-secondary">{g.name}</span>
+                <span className="only-phone mb-1 block truncate text-xs text-secondary">{g.name}</span>
                 <select className="ctl w-full px-2!" aria-label={`${h.name}, share for ${g.name}`} value={mine[g.id] ?? 0}
                   onChange={(e) => choose(h.asset_id, g.id, Number(e.target.value))}>
                   {STEPS.map((p) => <option key={p} value={p}>{p ? `${p}%` : '–'}</option>)}

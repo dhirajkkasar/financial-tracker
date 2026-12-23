@@ -82,7 +82,7 @@ function AssetDetailContent() {
   return (
     <>
       <Link href={holdingsHref(asset.asset_type)} className="lnk">← {type.label}</Link>
-      <h1 className="mt-4">{asset.name}</h1>
+      <h1 className="mt-4 max-w-[30ch] text-[26px]! min-[821px]:text-[34px]!">{asset.name}</h1>
       <p className="mt-2 text-secondary">
         {ASSET_TYPE_LABELS[asset.asset_type]}{owner && `, owned by ${owner}`}
         {asset.scheme_category && `, ${formatMFCategory(asset.scheme_category)}`}

@@ -16,7 +16,7 @@ export function NeedsAttention({ holdings, plan }: { holdings: HoldingRow[]; pla
   const { status } = useStatus()
   const { data: allowances } = useUnusedAllowance()
   const { members, selectedMemberIds } = useMembers()
-  const { short } = usePrivateMoney()
+  const { formatINR, short } = usePrivateMoney()
   const name = (id: number | null) => members.find((m) => m.id === id)?.name ?? ''
 
   const deposits: Item[] = holdings.filter(maturesSoon).sort((a, b) => a.days_to_maturity! - b.days_to_maturity!).map((h) => ({
@@ -35,7 +35,7 @@ export function NeedsAttention({ holdings, plan }: { holdings: HoldingRow[]; pla
     detail: [name(f.member_id), f.reasons[0]].filter(Boolean).join(': '), when: 'Waiting',
   }))
   const gains: Item[] = allowances.map((a) => ({
-    key: `tax${a.memberId}`, href: `/tax?tab=save&member=${a.memberId}`, title: `${short(a.amount)} of gains can still be booked tax-free`,
+    key: `tax${a.memberId}`, href: `/tax?tab=save&member=${a.memberId}`, title: `${formatINR(a.amount)} of gains can still be booked tax-free`,
     detail: `${name(a.memberId)}: unused allowance for this financial year`, when: 'By 31 Mar',
   }))
   const property: Item[] = holdings.flatMap((h) => {

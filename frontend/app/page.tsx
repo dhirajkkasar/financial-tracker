@@ -42,7 +42,7 @@ export default function OverviewPage() {
           : <div className="mt-12">{allocation.error ? <ErrorBanner message={allocation.error} onRetry={allocation.reload} /> : <RowsSkeleton rows={3} />}</div>}
 
         <section className="mt-12">
-          <div className="mb-4 flex items-baseline justify-between gap-4"><h2>What each type returned</h2><Link href="/holdings" className="lnk">All holdings</Link></div>
+          <div className="mb-4 flex items-baseline justify-between gap-4"><h2>What each type returned</h2><Link href="/holdings" className="lnk whitespace-nowrap">All holdings</Link></div>
           <div className="types only-wide border-0! pb-2! pt-0! text-sm text-secondary"><span>Type</span><span>Share of net worth</span><span /><span>Value</span><span>All-time P&amp;L</span></div>
           {types.map((t) => {
             const pct = total ? (t.current_value / total.current_value) * 100 : 0
@@ -61,7 +61,7 @@ export default function OverviewPage() {
 
         <div className="mt-12 grid gap-12 min-[821px]:grid-cols-2">
           <section>
-            <div className="mb-4 flex items-baseline justify-between gap-4"><h2>Goals</h2><Link href="/goals" className="lnk">All goals</Link></div>
+            <div className="mb-4 flex items-baseline justify-between gap-4"><h2>Goals</h2><Link href="/goals" className="lnk whitespace-nowrap">All goals</Link></div>
             {goals.length ? goals.map((g) => <GoalRow key={g.id} goal={g} />) : <p className="text-secondary">No goals yet.</p>}
           </section>
           <section>

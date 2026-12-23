@@ -182,23 +182,58 @@ class TestEPFStrategy:
             _make_txn("INTEREST", d(2025, 3, 31), 0, 3000000, txn_id=3,
                       notes="Employee Interest"),
         ]
-        r = EPFTaxGainsStrategy().compute(asset, _make_uow(txns), *FY25)
+        r = EPFTaxGainsStrategy().compute(asset, self._uow(txns), *FY25)
         assert r.st_gain == 0.0  # 200k < 250k
 
-    def test_excess_slice_taxable(self):
+    @staticmethod
+    def _uow(txns, rate=8.25):
+        uow = _make_uow(txns)
+        uow.interest_rates.get_applicable.return_value.rate_pct = rate
+        return uow
+
+    @staticmethod
+    def _year(year, monthly, interest, tds=0, employer=True):
+        """Contributions due April to March, and the interest credited on 31 March."""
+        rows = []
+        for i, amount in enumerate(monthly):
+            day = d(year + (i + 3) // 12, (i + 3) % 12 + 1, 28)
+            rows.append(_make_txn("CONTRIBUTION", day, 0, -amount * 100, notes="Employee Share"))
+            if employer:
+                rows.append(_make_txn("CONTRIBUTION", day, 0, -amount * 100, notes="Employer Share"))
+        rows.append(_make_txn("INTEREST", d(year + 1, 3, 31), 0, interest * 100, notes="Employee Interest"))
+        if tds:
+            rows.append(_make_txn("INTEREST", d(year + 1, 3, 31), 0, -tds * 100, notes="TDS Deduction"))
+        return rows
+
+    def _taxable(self, txns, fy, **kw):
         from app.services.tax.strategies.epf import EPFTaxGainsStrategy
-        asset = _make_asset(asset_type="EPF", asset_class="DEBT")
-        txns = [
-            _make_txn("CONTRIBUTION", d(2024, 6, 1), 0, -40000000, txn_id=1,
-                      notes="Employee Share"),
-            _make_txn("CONTRIBUTION", d(2024, 6, 1), 0, -40000000, txn_id=2,
-                      notes="Employer Share"),
-            _make_txn("INTEREST", d(2025, 3, 31), 0, 3000000, txn_id=3,
-                      notes="Employee Interest"),
-        ]
-        r = EPFTaxGainsStrategy().compute(asset, _make_uow(txns), *FY25)
-        # excess 150k/400k of 30k interest = 11250
-        assert r.st_gain == pytest.approx(11250.0)
+        start = int(fy[:4])
+        return EPFTaxGainsStrategy().compute(_make_asset(asset_type="EPF", asset_class="DEBT"), self._uow(txns, **kw),
+                                             fy, d(start, 4, 1), d(start + 1, 3, 31)).st_gain
+
+    def test_only_interest_on_the_excess_is_taxable(self):
+        """Not a share of the interest on the whole balance, most of which is on exempt money."""
+        txns = self._year(2024, [0, 0, 400_000], 100_000)
+        # 150k over the limit, from June: earns July to March
+        assert self._taxable(txns, "2024-25") == pytest.approx(150_000 * 0.0825 * 9 / 12)
+
+    def test_the_excess_of_earlier_years_keeps_earning_taxable_interest(self):
+        txns = self._year(2023, [30_000] * 12, 120_000) + self._year(2024, [30_000] * 12, 150_000, tds=1_000)
+        first = (20_000 * 3 + 30_000 * (2 + 1)) * 0.0825 / 12     # over the limit from the ninth month
+        second = (110_000 + first) * 0.0825 + first
+        assert self._taxable(txns, "2023-24") == pytest.approx(first)
+        assert self._taxable(txns, "2024-25") == pytest.approx(second)
+        third = txns + self._year(2025, [10_000] * 12, 200_000)
+        assert self._taxable(third, "2025-26") == pytest.approx((220_000 + first + second - 1_000) * 0.0825)
+
+    def test_nothing_until_the_interest_is_credited(self):
+        txns = [t for t in self._year(2024, [30_000] * 12, 1) if t.type.value != "INTEREST"]
+        assert self._taxable(txns, "2024-25") == 0.0
+
+    def test_transfers_from_an_old_employer_are_not_new_contributions(self):
+        txns = self._year(2024, [10_000] * 12, 90_000)
+        txns.append(_make_txn("CONTRIBUTION", d(2024, 5, 1), 0, -100000000, notes="Transfer In - Employee Share"))
+        assert self._taxable(txns, "2024-25") == 0.0
 
     def test_no_employer_5L_threshold(self):
         from app.services.tax.strategies.epf import EPFTaxGainsStrategy
@@ -209,7 +244,7 @@ class TestEPFStrategy:
             _make_txn("INTEREST", d(2025, 3, 31), 0, 3000000, txn_id=3,
                       notes="Employee Interest"),
         ]
-        r = EPFTaxGainsStrategy().compute(asset, _make_uow(txns), *FY25)
+        r = EPFTaxGainsStrategy().compute(asset, self._uow(txns), *FY25)
         assert r.st_gain == 0.0  # 400k < 500k
 
 

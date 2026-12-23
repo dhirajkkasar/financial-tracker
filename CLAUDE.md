@@ -241,6 +241,13 @@ HDFC, ICICI and SBI cumulative advices (`fd_advice_importer.py`, sources `hdfc_f
 stored FD on member + bank + principal + start date, so one entered by hand is not doubled. Where they disagree the bank
 wins: the preview warns, and commit corrects the FD, reopening it if only a wrong maturity date had closed it.
 
+### EPF Passbook Import
+`EPFPDFImporter` reads page 1. Since 2026 a contribution wraps over three lines with a YYYYMM due month; `_join_wrapped()` turns it into
+the earlier one-line form, so the IDs stay the same. Never put real passbook figures in code or tests (`tests/epf_passbooks.py` makes them up).
+- Rows are checked against the printed totals and closing balance, then the tracker is (`balance_differences()` in `epf_reconciler.py`): any
+  difference is a warning. Interest stored after an early printing of the same year is not one
+- EPFO does not always list TDS: a shortfall in the employee balance alone, up to 20% of its interest, is recorded as `TDS Deduction` with a note
+
 ### Typing and Uploading by Hand (`services/entry_rules.py`)
 What the mailbox can import comes only by email. Enforced in the API, so no client can skip it; `EntryRules` is the one place for the rule.
 - **Typed entries** (POST/PUT/DELETE on assets, transactions, valuations, fd-detail): 403 for types with a statement (stocks, MF, NPS, EPF, PPF,
@@ -301,8 +308,9 @@ Only with `INBOX_SYNC_ENABLED=1`, which `backend/scripts/login_agent.sh` (a laun
   long numbers. A send that fails does not fail the check
 - **Mac notification** (`services/notifier.py`, `osascript` with the text as arguments): only for a waiting file, a missing statement
   or a failed scheduled run
-- **EPF auto-fill** repeats the last month's contributions; `epf_reconciler.py` lets a passbook row take the place of a stored
-  contribution of the same month and share, and the IDs match when the amounts do
+- **EPF auto-fill** runs at startup, with the daily prices and after a saving check. It repeats the last month's contributions; those rows are
+  estimates (`lot_id` starts with `auto-`) and are made again when a passbook confirms other amounts. `epf_reconciler.py` lets a passbook row
+  take the place of a stored contribution of the same month and share, and the IDs match when the amounts do
 
 ### US Stock Lot Matching (Fidelity)
 Fidelity lot CSVs carry a per-row `acquisition_date`, enabling specific-lot tax accounting
@@ -361,8 +369,10 @@ MARKET_BASED  = STOCK_IN, STOCK_US, MF, RSU, GOLD, SGB, NPS
 FD_BASED      = FD, RD
                 → current_value = formula (compound interest)
 EPF_BASED     = EPF
-                → total_invested = sum of CONTRIBUTION outflows (employee + employer + EPS + transfer-ins)
-                → current_value  = total_invested + sum of INTEREST inflows (employee + employer + EPS − TDS)
+                → total_invested = CONTRIBUTIONs of employee and employer, transfer-ins included
+                → current_value  = total_invested + INTEREST (employee + employer − TDS) − withdrawals
+                → the pension share (EPS, `is_pension()`) is stored and checked against the passbook, but is in no value,
+                  return, goal or snapshot; `pension_contributed` names it on the EPF page
                 → EPF asset always is_active=True (never auto-set inactive)
 VALUATION_BASED = PPF, REAL_ESTATE
                 → current_value = latest Valuation entry (manual passbook)
@@ -451,6 +461,9 @@ AssetReturnsStrategy (ABC, template method)
     `register_tax_strategy_instance` line in `dependencies.py`
   - Only `PPF` is skipped outright (`SKIPPED_ASSET_TYPES` in `tax_service.py`). EPF, NPS, SGB and
     RSU each have a leaf strategy encoding their exemption rules
+
+- **EPF:** only interest on own contributions above ₹2.5L a year (and on earlier years' excess) is taxable, Rule 9D
+  (`engine/epf_interest.py`). It is interest income (`INTEREST_ASSET_TYPES`), and has its own cell in ITR-1 and ITR-2
 
 ### ITR Preparation (`api/itr.py`, `engine/itr/`)
 A local, **offline** ITR builder: it produces the AY-specific JSON that the official

@@ -30,7 +30,7 @@ _API_FIELDS = [
     "maturity_amount", "accrued_value_today", "days_to_maturity",
     "total_units", "avg_price", "current_price",
     "st_unrealised_gain", "lt_unrealised_gain", "st_realised_gain", "lt_realised_gain",
-    "taxable_interest", "potential_tax_30pct",
+    "taxable_interest", "potential_tax_30pct", "pension_contributed",
     "price_is_stale", "price_fetched_at",
 ]
 

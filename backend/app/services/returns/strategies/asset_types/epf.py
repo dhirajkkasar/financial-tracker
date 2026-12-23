@@ -1,12 +1,16 @@
 """
-EPFStrategy — invested = sum of all CONTRIBUTION outflows (employee + employer + EPS).
+EPFStrategy — invested = CONTRIBUTIONs of employee and employer.
               current_value = invested + interest − withdrawals, clamped ≥ 0.
-              Withdrawals = abs sum of WITHDRAWAL/TRANSFER outflows.
+
+The pension share (EPS) is left out of everything: it buys a pension that depends on salary and years of service, it
+earns no interest and is no balance to withdraw. compute() reports its total as pension_contributed, for the EPF page.
 """
 from typing import Optional
 
+from app.engine.ppf_epf_engine import is_pension
 from app.engine.returns import OUTFLOW_TYPES
 from app.repositories.unit_of_work import UnitOfWork
+from app.schemas.responses.returns import AssetReturnsResponse
 from app.services.returns.strategies.base import register_strategy
 from app.services.returns.strategies.valuation_based import ValuationBasedStrategy
 
@@ -14,16 +18,22 @@ from app.services.returns.strategies.valuation_based import ValuationBasedStrate
 @register_strategy("EPF")
 class EPFStrategy(ValuationBasedStrategy):
 
+    def _transactions(self, asset, uow: UnitOfWork) -> list:
+        return [t for t in super()._transactions(asset, uow) if not is_pension(t.notes)]
+
+    def compute(self, asset, uow: UnitOfWork) -> AssetReturnsResponse:
+        pension = sum(abs(t.amount_inr) / 100 for t in uow.transactions.list_by_asset(asset.id)
+                      if t.type.value == "CONTRIBUTION" and is_pension(t.notes))
+        return super().compute(asset, uow).model_copy(update={"pension_contributed": pension or None})
+
     def get_invested_value(self, asset, uow: UnitOfWork) -> Optional[float]:
-        txns = uow.transactions.list_by_asset(asset.id)
-        contributions = [abs(t.amount_inr / 100) for t in txns if t.type.value == "CONTRIBUTION"]
-        return sum(contributions) if contributions else 0.0
+        return sum(abs(t.amount_inr / 100) for t in self._transactions(asset, uow) if t.type.value == "CONTRIBUTION")
 
     def get_current_value(self, asset, uow: UnitOfWork) -> Optional[float]:
         invested = self.get_invested_value(asset, uow)
         if not invested:
             return None  # no contributions — can't compute current value
-        txns = uow.transactions.list_by_asset(asset.id)
+        txns = self._transactions(asset, uow)
         interest = sum(t.amount_inr / 100 for t in txns if t.type.value == "INTEREST")
         withdrawals = sum(
             abs(t.amount_inr / 100)
@@ -40,9 +50,8 @@ class EPFStrategy(ValuationBasedStrategy):
         investor until withdrawal. The terminal inflow (current_value = invested +
         interest) is appended by base.compute() so XIRR is still computed correctly.
         """
-        txns = uow.transactions.list_by_asset(asset.id)
         return [
             (t.date, -(t.amount_inr / 100))
-            for t in txns
+            for t in self._transactions(asset, uow)
             if t.type.value in OUTFLOW_TYPES
         ]

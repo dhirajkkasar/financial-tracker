@@ -435,3 +435,10 @@ def test_a_claim_beyond_the_income_shows_the_claim_and_the_smaller_allowance():
 def test_a_tax_figure_using_more_than_the_limits_allow_is_refused():
     with pytest.raises(ValueError, match="allowable"):
         _build(_via_input(Section80C=150_000.0), _via_draft(300_000.0))
+
+
+def test_taxable_epf_interest_has_its_own_line():
+    doc = _build(draft=_draft(buckets={"other_interest": 30_000.0, "dividends": 0.0}, provident_fund_interest=12_345.0))
+    other = doc["ITR"]["ITR2"]["ScheduleOS"]["IncOthThanOwnRaceHorse"]
+    assert (other["IntrstSec10XIIFirstProviso"], other["IntrstFrmTermDeposit"], other["InterestGross"]) == (12_345, 7_655, 30_000)
+    _assert_schema_valid(doc)

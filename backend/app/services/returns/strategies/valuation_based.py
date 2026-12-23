@@ -20,6 +20,10 @@ class ValuationBasedStrategy(AssetReturnsStrategy):
     If no Valuation exists, current_value is None and xirr is None.
     """
 
+    def _transactions(self, asset, uow: UnitOfWork) -> list:
+        """The rows that count as the investor's money in this holding."""
+        return uow.transactions.list_by_asset(asset.id)
+
     def get_current_value(self, asset, uow: UnitOfWork) -> Optional[float]:
         valuations = uow.valuations.list_by_asset(asset.id)
         if not valuations:
@@ -47,7 +51,7 @@ class ValuationBasedStrategy(AssetReturnsStrategy):
         """
         flows = [
             (t.date, t.amount_inr / 100.0)
-            for t in uow.transactions.list_by_asset(asset.id)
+            for t in self._transactions(asset, uow)
             if t.type.value != "INTEREST" and t.type.value not in EXCLUDED_TYPES
         ]
         if asset.is_active or any(amount > 0 for _, amount in flows):

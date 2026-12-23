@@ -125,6 +125,8 @@ export interface ReturnResult {
   // FD/RD tax fields
   taxable_interest?: number | null
   potential_tax_30pct?: number | null
+  // EPF: paid into the pension scheme (EPS), in none of the figures above
+  pension_contributed?: number | null
   // Price cache metadata
   price_is_stale?: boolean | null
   price_fetched_at?: string | null

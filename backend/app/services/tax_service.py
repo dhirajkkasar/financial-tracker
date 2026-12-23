@@ -27,6 +27,7 @@ from app.services.tax.strategies.base import AssetTaxGainsResult, TaxStrategyReg
 logger = logging.getLogger(__name__)
 
 SKIPPED_ASSET_TYPES = {"PPF"}
+INTEREST_ASSET_TYPES = {"FD", "RD", "EPF"}      # interest income, never capital gains
 LOT_ASSET_TYPES = {"STOCK_IN", "STOCK_US", "MF", "GOLD", "SGB", "RSU", "NPS"}
 ASSET_CLASS_ORDER = ["EQUITY", "DEBT", "GOLD", "REAL_ESTATE"]
 
@@ -168,8 +169,8 @@ class TaxService:
 
             all_results, asset_identifiers = self._gains_per_asset(uow, fy_label, member_ids)
 
-        # Separate FD/RD (interest income) from capital gains assets
-        interest_results = [r for r in all_results if r.asset_type in {"FD", "RD"}]
+        # Separate interest income (FD/RD/EPF) from capital gains assets
+        interest_results = [r for r in all_results if r.asset_type in INTEREST_ASSET_TYPES]
         cg_results = self._capital_gains_only(all_results)
 
         # ── Aggregate raw gains/losses ───────────────────────────────────────────
@@ -322,7 +323,7 @@ class TaxService:
                 "asset_name": r.asset_name,
                 "asset_type": r.asset_type,
                 "interest": r.st_gain,
-                "tax_estimate": interest_tax / len(interest_results) if interest_results else 0.0,
+                "tax_estimate": interest_tax * r.st_gain / total_interest,
             }
             for r in interest_results if r.st_gain > 0
         ]
@@ -469,7 +470,7 @@ class TaxService:
 
     @staticmethod
     def _capital_gains_only(results: list[AssetTaxGainsResult]) -> list[AssetTaxGainsResult]:
-        return [r for r in results if r.asset_type not in {"FD", "RD"}
+        return [r for r in results if r.asset_type not in INTEREST_ASSET_TYPES
                 and (r.st_gain or r.lt_gain or r.st_sale_value or r.lt_sale_value)]
 
     @staticmethod

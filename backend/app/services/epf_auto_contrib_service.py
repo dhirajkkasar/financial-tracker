@@ -1,9 +1,12 @@
 """
 EPF Auto-Contribution Service
 
-On startup, for each active EPF asset, checks whether monthly contribution
+On startup and with the daily price refresh, for each active EPF asset, checks whether monthly contribution
 transactions are missing and auto-fills them using the same amounts as the
 most recent contribution (employee share, employer share, EPS).
+
+A month filled this way is an estimate, marked by its lot_id. When a passbook brings other amounts (a raise, another
+pension share), the estimates after its last month are made again from the latest amounts it confirmed.
 
 Only CONTRIBUTION transactions are auto-filled. INTEREST, TRANSFER, and all
 other transaction types must be added manually.
@@ -22,9 +25,12 @@ from sqlalchemy.orm import Session
 
 from app.models.asset import Asset, AssetType
 from app.models.transaction import Transaction, TransactionType
+from app.repositories.import_batch_repo import ImportBatchRepository
 from app.repositories.transaction_repo import TransactionRepository
 
 logger = logging.getLogger(__name__)
+
+_ESTIMATE = "auto-"         # start of the lot_id of a row filled in here
 
 
 def _epf_txn_id(*parts) -> str:
@@ -45,6 +51,7 @@ class EPFAutoContribService:
     def __init__(self, db: Session):
         self.db = db
         self.txn_repo = TransactionRepository(db)
+        self.batches = ImportBatchRepository(db)
 
     def backfill_missing_contributions(self, today: date | None = None) -> dict:
         """
@@ -77,6 +84,7 @@ class EPFAutoContribService:
         months_inserted = 0
 
         for asset in epf_assets:
+            self._drop_outdated_estimates(asset)
             inserted = self._backfill_asset(asset, fill_up_to)
             if inserted > 0:
                 assets_updated += 1
@@ -88,6 +96,23 @@ class EPFAutoContribService:
             "assets_updated": assets_updated,
             "months_inserted": months_inserted,
         }
+
+    def _drop_outdated_estimates(self, asset: Asset) -> None:
+        """Remove the estimates after the last passbook if they differ from it; the fill then makes them again."""
+        confirmed = self.batches.latest_period_end(asset.id, "epf_pdf")
+        if confirmed is None:
+            return
+        rows = [t for t in self.txn_repo.list_by_asset(asset.id) if t.type == TransactionType.CONTRIBUTION
+                and not (t.notes or "").startswith("Transfer In")]
+        last = max((t.date for t in rows if t.date <= confirmed), default=None)
+        estimates = [t for t in rows if t.date > confirmed and (t.lot_id or "").startswith(_ESTIMATE)]
+        latest = {(t.notes, t.amount_inr) for t in rows if t.date == last}
+        months = {t.date for t in estimates}
+        if any({(t.notes, t.amount_inr) for t in estimates if t.date == month} != latest for month in months):
+            for row in estimates:
+                self.db.delete(row)
+            self.db.flush()
+            logger.info("EPF auto-contrib: %d month(s) estimated again for asset_id=%d", len(months), asset.id)
 
     def _backfill_asset(self, asset: Asset, fill_up_to: tuple[int, int]) -> int:
         """
@@ -220,7 +245,7 @@ class EPFAutoContribService:
             forex_rate=None,
             amount_inr=amount_paise,
             charges_inr=0,
-            lot_id=str(uuid.uuid4()),
+            lot_id=_ESTIMATE + uuid.uuid4().hex[:31],
             notes=notes,
         )
         return 1

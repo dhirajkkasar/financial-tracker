@@ -864,3 +864,23 @@ def test_returns_service_get_asset_lots_returns_paginated():
     assert response.total >= 0
     assert response.page == 1
     assert response.size == 50
+
+
+# ── the pension share (EPS) ────────────────────────────────────────────────
+
+def _epf_with_pension():
+    rows = [_make_txn("CONTRIBUTION", -1_200_000, date(2023, 1, 1)), _make_txn("CONTRIBUTION", -125_000, date(2023, 1, 1)),
+            _make_txn("INTEREST", 240_000, date(2023, 3, 31)), _make_txn("CONTRIBUTION", -50_000, date(2023, 2, 1))]
+    for row, notes in zip(rows, ("Employee Share", "Pension Contribution (EPS)", "Employee Interest", "Transfer In - Pension (EPS)")):
+        row.notes = notes
+    return _make_asset(asset_type="EPF"), _make_uow(transactions=rows)
+
+
+def test_epf_counts_the_pension_share_nowhere_but_reports_it():
+    from app.services.returns.strategies.asset_types.epf import EPFStrategy
+    asset, uow = _epf_with_pension()
+    r = EPFStrategy().compute(asset, uow)
+    assert (r.invested, r.current_value, r.alltime_pnl) == (12_000, 14_400, 2_400)
+    assert r.pension_contributed == 1_750
+    assert EPFStrategy().build_cashflows(asset, uow) == [(date(2023, 1, 1), 12_000)]
+    assert EPFStrategy().get_portfolio_cashflows(asset, uow) == [(date(2023, 1, 1), -12_000)]

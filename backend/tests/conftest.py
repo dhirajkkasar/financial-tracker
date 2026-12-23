@@ -1,6 +1,7 @@
 import os
 
 os.environ["ALLOW_MANUAL_ENTRY"] = "1"      # tests set up holdings through the API; test_entry_rules.py turns the rules on
+os.environ["EPF_AUTOFILL_ON_STARTUP"] = "0"  # whatever backend/.env says
 
 import pytest
 from sqlalchemy import create_engine

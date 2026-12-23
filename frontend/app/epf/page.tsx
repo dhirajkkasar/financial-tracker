@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useAssetsWithReturns } from '@/hooks/useAssetsWithReturns'
 import { useOverview } from '@/hooks/useOverview'
 import { HoldingsTable } from '@/components/domain/HoldingsTable'
+import { PensionNote } from '@/components/domain/PensionNote'
 import { AssetSummaryCards } from '@/components/ui/AssetSummaryCards'
 
 export default function EpfPage() {
@@ -26,6 +27,7 @@ export default function EpfPage() {
         </button>
       </div>
       <AssetSummaryCards data={summary} loading={summaryLoading} />
+      {!loading && <PensionNote amount={assets.reduce((sum, a) => sum + (a.pension_contributed ?? 0), 0)} />}
       <div className="rounded-xl border bg-card p-5 shadow-card">
         <HoldingsTable assets={assets} loading={loading} />
       </div>

@@ -73,7 +73,7 @@ export default function FamilyInfoPage() {
             if (entries.length === 0 && (!editing || query.trim())) return null
             return (
               <section key={title}>
-                <div className="mb-3 flex items-baseline gap-3">
+                <div className="mb-3 flex items-baseline gap-3 break-after-avoid">
                   <h2 className="text-xs font-semibold uppercase tracking-widest text-tertiary">{title}</h2>
                   {editing && (
                     <button onClick={() => setDraft({ category: categories[0], member_id: newOwner })} aria-label={`Add to ${title}`}

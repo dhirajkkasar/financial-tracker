@@ -166,7 +166,7 @@ Hash must be **stable across re-imports** — never include internal DB IDs in t
 - Tax endpoints (`/api/tax/summary`, `/api/tax/unrealised`, `/api/tax/harvest-opportunities`) require `?member_id=<id>` (single, per-PAN)
 - Snapshots are stored per-member; listing returns date-aggregated totals
 - **CLI:** `add-member --pan ABCDE1234F --member-name "Asha"`; all import commands require `--pan <PAN>`; `resolve_or_create_member(pan)` looks up via `GET /api/members` and prompts for a name to create one if not found
-- **Frontend:** one global `MemberSelector` in the top bar (persisted to localStorage), never on a page of its own; hidden where figures do not follow it (`NO_MEMBER_FILTER` in `TabNavClient.tsx`: tax and ITR have their own one-PAN picker). The Net Worth chart follows it too (`GET /api/snapshots?member_ids=`)
+- **Frontend:** one global `MemberSelector` in the top bar (persisted to localStorage), never on a page of its own; hidden where figures do not follow it (`NO_MEMBER_FILTER` in `constants/index.ts`: goals use everyone's holdings, tax and ITR have their own one-PAN picker, kept in `?member=`). The Net Worth chart follows it too (`GET /api/snapshots?member_ids=`)
 
 ### Asset Types
 `STOCK_IN`, `STOCK_US`, `MF`, `FD`, `RD`, `PPF`, `EPF`, `NPS`, `GOLD`, `SGB`, `REAL_ESTATE`, `RSU`
@@ -291,7 +291,8 @@ Reads a Gmail account that holds only statements, over IMAP with an app password
 - `inbox_files` has one row per file. Waiting ones are tried again at each check; an email is finished once none of its files wait
 - A file that waits because of another one (`trial.balances_differ`: a balance, a shrinking Fidelity lot, a Paasa snapshot) is tried
   again in the same check once another file was saved, so the order emails arrive in does not matter
-- **Missing statements** (`expected.py`, `GET /api/inbox/missing`): a monthly source (`MONTHLY`) a member has had before, with nothing for 35 days
+- **Missing statements** (`expected.py`, `GET /api/inbox/missing`): a monthly source (`MONTHLY`) a member has had before, with nothing for 35 days.
+  `POST /api/inbox/missing/later` (`statement_reminders`) puts one off until next month
 - Inbox and schedule times are local; import batch times are UTC and sent with `Z`
 - Tests override `get_secret_store`, `get_mailbox`, `get_backup` and `get_notifier` (`tests/inbox_fakes.py`, `tests/integration/test_inbox_check.py`)
 
@@ -382,7 +383,7 @@ VALUATION_BASED = PPF, REAL_ESTATE
 
 **P&L and XIRR — one rule, one source.** All-time P&L = money out + today's value − money in;
 XIRR uses the same cashflows. Both include closed holdings. `PortfolioReturnsService._compute_holdings()`
-feeds `/returns/overview` (cards on every page) and `/returns/breakdown` (home table), so they cannot
+feeds `/returns/overview`, `/returns/breakdown` and `/returns/holdings` (every row, open and closed, with type groups), so they cannot
 disagree. The frontend shows the API's `current_pnl` / `alltime_pnl` and never recomputes them.
 
 **Strategy hooks behind it:**
@@ -426,6 +427,12 @@ AssetReturnsStrategy (ABC, template method)
 - **Sum of `allocation_pct` across ALL goals for one asset must equal exactly 100%** (or 0 if no allocations exist)
 - Must be a **whole number and a multiple of 10** (10, 20, 30 ... 100)
 
+### Goal Projection and Allocation Targets
+- `engine/goal_projection.py`: where a goal ends up from its value, `monthly_contribution_inr` and `assumed_return_pct`. The goal page tries other
+  numbers through the API without saving them. Shares of many holdings are saved in one call, all or none
+- `allocation_targets`: percentages per asset class and the range that counts as on target, for the whole household. **Real estate is left out of the
+  percentages** (it cannot be rebalanced) and shown as a share of net worth. The part of NPS in scheme E counts as equity
+
 ### Tax Module
 - **Rates are config-driven:** one `config/tax_rates/{FY}.yaml` per FY (2024-25 … 2027-28 bundled).
   Adding an FY = drop a file in; zero code changes. `docs/taxation_rules.md` is the source for its contents.
@@ -446,6 +453,8 @@ AssetReturnsStrategy (ABC, template method)
   than zero
 - **Set-off and gains tax live in `engine/capital_gains.py`** (rate buckets → `apply_setoff` → 112A exemption →
   surcharge/cess), shared by the tax summary, harvesting and the ITR assembler. Never tax gains per asset
+- **Estimate** (`estimate` in `GET /api/tax/summary`): one row per kind of income with its tax, dividends included and salary left out, less `tax_payments`
+  (`POST/DELETE /api/tax/payments`). TDS on salary does not belong there
 - **Harvesting** (`engine/tax_harvest.py`, `GET /api/tax/harvest-opportunities`): `profit` = long-term equity gains that
   fit in the unused ₹1.25L; `opportunities` = losses with the tax each would save this year. Indian holdings are sold
   FIFO (a loss behind older gains is not offered); US lots can be picked; NPS is never offered
@@ -500,8 +509,8 @@ handoff point.
   return in the normal suite and on the private filed JSONs with `-m smoke`.
 - **Explicit non-goals:** 234A/B/C interest and 234F fees stay 0 (the utility recomputes them);
   80G/80E/80DD-style detail schedules are added in the utility after import.
-- **Frontend:** `/itr` page (PAN masked, FY select, Form 16 upload, regime comparison,
-  validate + generate + download).
+- **Frontend:** `/itr`, five steps (Documents, Income, Deductions, Review, Download) in `components/domain/itr/` over `useItrReturn`, which saves the
+  form before anything that reads the stored document (uploads, assemble, generate).
 
 ### Price Fetchers (`services/price_feed.py`)
 Self-registering via `@register_fetcher` decorator. `staleness_threshold` is a `ClassVar` on each fetcher — no per-type hardcoding in the service.
@@ -696,21 +705,22 @@ config/
 
 ### Frontend Architecture
 ```
-components/ui/      → Generic, no domain knowledge (StatCard, DataTable, Skeleton, ProgressBar, Pagination)
+components/ui/      → Generic, no domain knowledge (Figure, Field, Segmented, SubTabs, Skeleton, ErrorBanner, Pagination, usePopover)
+components/layout/  → Header (tabs, member selector, private/dark mode) and StatusButton (prices, mailbox, waiting files → /imports)
 components/charts/  → All Recharts wrappers isolated here ('use client' boundary)
-components/domain/  → Domain-specific components (HoldingsTable, GoalCard, FDDetailCard, TaxLotTable)
-hooks/              → All data fetching — never raw axios in components
-                      Data that follows the member selector goes through useMemberQuery (drops late answers)
+components/domain/  → Domain-specific components (HoldingsView, AllocationSection, GoalRow, FamilyInfoCard, …); tax/ and itr/ subfolders
+hooks/              → All data fetching — never raw axios in components. Built on useQuery (drops late answers);
+                      data that follows the member selector goes through useMemberQuery
 lib/api.ts          → Fully typed API client; all calls go through here
-lib/formatters.ts   → formatINR, formatPct, formatXIRR (handles null → '—'); never format inline in JSX
-constants/index.ts  → Asset type labels, colors, thresholds, NAV_GROUPS (main tabs → pages), ASSET_TYPE_PAGE,
-                      STATEMENT_LABELS — no magic strings in components
+lib/formatters.ts   → formatINR, formatINRShort, formatXIRR (null → '—'); never format inline in JSX.
+                      In components use usePrivateMoney(), which also hides amounts in private mode
+constants/index.ts  → HOLDING_TYPES (labels, addresses), NAV_TABS, NO_MEMBER_FILTER, STATEMENT_LABELS — no magic strings in components
 types/index.ts      → Shared API response types
 context/            → App-wide React contexts: MemberContext (selected members, localStorage),
                       PrivateModeContext (masks amounts), DarkModeContext
-app/                → App Router pages (no src/ dir). Addresses never change; TabNav groups them:
-                      Equity (mutual-funds, stocks, us-stocks), Fixed (deposits, ppf, epf, nps), Tax (itr, tax),
-                      and imports, goals, gold, real-estate, personal-info (shown as "Family Info"). An asset page highlights its type's tab
+app/globals.css     → Colour tokens and the shared classes (.ctl, .input, .tbl, .ln, .att, …); one breakpoint at 820px
+app/                → App Router pages (no src/ dir). Five tabs: Overview, Holdings, Goals, Tax (tax, itr), Family (personal-info).
+                      Addresses never change: each asset type's address (/stocks, /epf, …) shows HoldingsView with that type chosen
 ```
 - No typecheck script — `npm run build` is the type gate (and `npm run lint`)
 ---

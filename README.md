@@ -420,9 +420,9 @@ page shows (Goals use everyone's; Tax picks one PAN of its own).
 
 | Tab | What it shows |
 |---|---|
-| Overview | Net worth, split into money added and growth; what needs attention; asset allocation against your targets; what each type returned |
+| Overview | Net worth, split into money added and growth; progress of all goals together; what needs attention; asset allocation against your targets; what each type returned |
 | Holdings | Every holding in one table, open or closed, grouped by type or asset class, with all-time P&L and XIRR per group. A holding opens its lots and transactions |
-| Goals | Funding and projection: try a monthly amount and growth rate before saving. Share out all holdings on one screen |
+| Goals | Progress of all goals together, then funding and projection of each: try a monthly amount and growth rate before saving. Share out all holdings on one screen |
 | Tax | **This year:** estimated tax, total income, payments. **Save tax:** gains to take tax-free and losses to use. **File a return:** five steps to the ITR file |
 | Family | Accounts, insurance, loans, property, utilities, contacts, documents and links |
 

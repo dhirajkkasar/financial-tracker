@@ -2,14 +2,12 @@
 import Link from 'next/link'
 import { useAllocation } from '@/hooks/useAllocation'
 import { useGainers } from '@/hooks/useGainers'
-import { useGoals } from '@/hooks/useGoals'
 import { useHoldings } from '@/hooks/useHoldings'
 import { usePrivateMoney } from '@/hooks/usePrivateMoney'
 import { useMembers } from '@/context/MemberContext'
 import { assetHref, holdingTypeOf, holdingsHref } from '@/constants'
 import { formatAbsolutePct, formatPoints } from '@/lib/formatters'
 import { AllocationSection } from '@/components/domain/AllocationSection'
-import { GoalRow } from '@/components/domain/GoalRow'
 import { NeedsAttention } from '@/components/domain/NeedsAttention'
 import { NetWorthHero } from '@/components/domain/NetWorthHero'
 import { ErrorBanner } from '@/components/ui/ErrorBanner'
@@ -22,7 +20,6 @@ export default function OverviewPage() {
   const holdings = useHoldings()
   const allocation = useAllocation()
   const gainers = useGainers(3)
-  const { goals, loading: loadingGoals, error: goalsError, reload: reloadGoals } = useGoals()
   const { short, signedShort } = usePrivateMoney()
 
   const total = holdings.data?.total ?? null
@@ -59,22 +56,23 @@ export default function OverviewPage() {
           })}
         </section>
 
-        <div className="mt-12 grid gap-12 min-[821px]:grid-cols-2">
-          <section>
-            <div className="mb-4 flex items-baseline justify-between gap-4"><h2>Goals</h2><Link href="/goals" className="lnk whitespace-nowrap">All goals</Link></div>
-            {goalsError ? <ErrorBanner message={goalsError} onRetry={reloadGoals} /> : goals.length ? goals.map((g) => <GoalRow key={g.id} goal={g} />)
-              : loadingGoals ? <RowsSkeleton rows={3} /> : <p className="text-secondary">No goals yet.</p>}
-          </section>
-          <section>
+        {best.length + worst.length > 0 && (
+          <section className="mt-12">
             <div className="mb-4 flex items-baseline justify-between gap-4"><h2>Best and worst</h2><span className="text-sm text-secondary">Gain on cost</span></div>
-            {[...best, ...worst].map((h) => (
-              <Link href={assetHref(h.asset_id)} className="ln hover:bg-soft/50" key={h.asset_id}>
-                <span><b className="font-medium">{h.name}</b><span className="block text-sm text-secondary">{holdingTypeOf(h.asset_type).label}</span></span>
-                <b className={`whitespace-nowrap ${tone(h.absolute_return_pct)}`}>{formatAbsolutePct(h.absolute_return_pct)}</b>
-              </Link>
-            ))}
+            <div className="grid gap-x-12 min-[821px]:grid-cols-2">
+              {[best, worst].map((list, i) => (
+                <div key={i}>
+                  {list.map((h) => (
+                    <Link href={assetHref(h.asset_id)} className="ln hover:bg-soft/50" key={h.asset_id}>
+                      <span><b className="font-medium">{h.name}</b><span className="block text-sm text-secondary">{holdingTypeOf(h.asset_type).label}</span></span>
+                      <b className={`whitespace-nowrap ${tone(h.absolute_return_pct)}`}>{formatAbsolutePct(h.absolute_return_pct)}</b>
+                    </Link>
+                  ))}
+                </div>
+              ))}
+            </div>
           </section>
-        </div>
+        )}
       </div>
     </>
   )

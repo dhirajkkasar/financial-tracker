@@ -12,6 +12,7 @@ import { sumOf } from '@/lib/holdings'
 import { AssignHoldings } from '@/components/domain/AssignHoldings'
 import { GoalForm } from '@/components/domain/GoalForm'
 import { GoalRow } from '@/components/domain/GoalRow'
+import { GoalsProgress } from '@/components/domain/GoalsProgress'
 import { ErrorBanner } from '@/components/ui/ErrorBanner'
 import { RowsSkeleton } from '@/components/ui/Skeleton'
 import { SubTabs } from '@/components/ui/SubTabs'
@@ -46,6 +47,7 @@ function GoalsContent() {
           : <AssignHoldings goals={goals} holdings={assignable} onSaved={() => { reload(); router.push('/goals') }} />
       ) : (
         <div className="max-w-[860px]">
+          <GoalsProgress goals={goals} className="pb-8" />
           {adding && (
             <GoalForm onCancel={() => setAdding(false)} onSave={async (values) => {
               await api.goals.create({ ...values, monthly_contribution_inr: 0, assumed_return_pct: DEFAULT_GOAL_GROWTH_PCT })

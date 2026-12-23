@@ -4,7 +4,8 @@ import { usePrivateMoney } from '@/hooks/usePrivateMoney'
 import { GOAL_STATUS } from '@/constants'
 import { Goal, GoalProjection } from '@/types'
 
-const share = (part: number, whole: number) => `${Math.min(100, Math.max(0, (part / whole) * 100))}%`
+export const sharePct = (part: number, whole: number) => Math.min(100, Math.max(0, (part / whole) * 100))
+const share = (part: number, whole: number) => `${sharePct(part, whole)}%`
 
 export const goalYear = (goal: Goal) => goal.target_date.slice(0, 4)
 

@@ -1,9 +1,11 @@
 'use client'
 import { useState } from 'react'
+import { useGoals } from '@/hooks/useGoals'
 import { useSnapshots } from '@/hooks/useSnapshots'
 import { usePrivateMoney } from '@/hooks/usePrivateMoney'
 import { formatDate, formatPoints, formatXIRR, isoDate } from '@/lib/formatters'
 import { NetWorthChart } from '@/components/charts/NetWorthChart'
+import { GoalsProgress } from '@/components/domain/GoalsProgress'
 import { ErrorBanner } from '@/components/ui/ErrorBanner'
 import { Figure, tone } from '@/components/ui/Figure'
 import { Segmented } from '@/components/ui/Segmented'
@@ -51,6 +53,7 @@ function Change({ rows, start, words }: { rows: PortfolioSnapshot[]; start: stri
 export function NetWorthHero({ total, owner }: { total: HoldingTotals | null; owner: string }) {
   const { formatINR, short, signedShort } = usePrivateMoney()
   const { data: snapshots, loading, error, reload } = useSnapshots()
+  const { goals, loading: loadingGoals, error: goalsError, reload: reloadGoals } = useGoals()
   const [months, setMonths] = useState(12)
   const start = monthsAgo(months)
   const rows = snapshots.filter((s) => s.date >= start)
@@ -81,6 +84,9 @@ export function NetWorthHero({ total, owner }: { total: HoldingTotals | null; ow
             </div>
           )}
         </div>
+        {goalsError ? <div className="mt-7"><ErrorBanner message={goalsError} onRetry={reloadGoals} /></div>
+          : loadingGoals && goals.length === 0 ? <Skeleton className="mt-7 h-[70px] w-full" />
+            : <GoalsProgress goals={goals} href="/goals" className="mt-7" />}
         <div className="mb-4 mt-7 flex flex-wrap items-center justify-between gap-3">
           {loading ? <Skeleton className="h-6 w-72" /> : <Change rows={rows} start={start} words={PERIODS.find((p) => p.value === months)!.words} />}
           <Segmented label="Period" options={PERIODS} value={months} onChange={setMonths} />

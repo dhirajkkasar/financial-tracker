@@ -1,4 +1,4 @@
-import { AssetClass, AssetType, GoalStatus, PaymentKind, TaxRowKey, TransactionType } from '@/types'
+import { AssetClass, AssetType, GoalStatus, PaymentKind, IncomeLine, TaxRowKey, TransactionType } from '@/types'
 
 export interface Member {
   id: number
@@ -84,6 +84,12 @@ export const TAX_ROW_LABELS: Record<TaxRowKey, string> = {
   stcg_slab: 'Gains taxed at your slab',
   interest: 'Interest',
   dividends: 'Dividends',
+  rent: 'Rent',
+  other: 'Other income',
+}
+
+export const INCOME_KIND_LABELS: Record<IncomeLine['kind'], string> = {
+  SALARY: 'Salary', RENT: 'Rent', OTHER: 'Other income', UNSPLIT: 'Salary and other income',
 }
 
 export const PAYMENT_KIND_LABELS: Record<PaymentKind, string> = {

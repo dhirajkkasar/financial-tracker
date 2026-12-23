@@ -1,13 +1,25 @@
 from datetime import date
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+Amount = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 
 
 class MemberIncomeUpdate(BaseModel):
+    """The year's income from outside the tracker per kind (an empty set clears it), or one total that includes everything."""
+
     member_id: int
     fy: str
-    total_income_inr: float = Field(ge=0, allow_inf_nan=False)
+    other_income: Optional[dict[Literal["SALARY", "RENT", "OTHER"], Amount]] = None
+    total_income_inr: Optional[Amount] = None
+
+    @model_validator(mode="after")
+    def _one_of_them(self):
+        if (self.other_income is None) == (self.total_income_inr is None):
+            raise ValueError("Give either other_income or total_income_inr")
+        return self
 
 
 PaymentKind = Literal["TDS", "TCS", "ADVANCE", "SELF_ASSESSMENT"]

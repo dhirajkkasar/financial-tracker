@@ -15,12 +15,14 @@ class MemberTaxProfileRepository:
             MemberTaxProfile.fy_label == fy_label,
         ).first()
 
-    def latest_up_to(self, member_id: int, fy_label: str) -> Optional[MemberTaxProfile]:
-        """This year's profile, else the most recent earlier year's ("2025-26" sorts by year)."""
-        return self.db.query(MemberTaxProfile).filter(
-            MemberTaxProfile.member_id == member_id,
-            MemberTaxProfile.fy_label <= fy_label,
-        ).order_by(MemberTaxProfile.fy_label.desc()).first()
+    def list_by_member(self, member_id: int) -> list[MemberTaxProfile]:
+        return self.db.query(MemberTaxProfile).filter_by(member_id=member_id).all()
+
+    def delete(self, member_id: int, fy_label: str) -> None:
+        profile = self.get(member_id, fy_label)
+        if profile is not None:
+            self.db.delete(profile)
+            self.db.flush()
 
     def upsert(self, member_id: int, fy_label: str, total_income_inr: float) -> MemberTaxProfile:
         profile = self.get(member_id, fy_label)

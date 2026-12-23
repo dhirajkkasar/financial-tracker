@@ -130,7 +130,8 @@ def _dividend(client, member, amount):
 @pytest.mark.parametrize("income,tax", [
     (1_150_000, 0), (1_200_000, 0),
     (1_210_000, 10_000 * 1.04),                 # marginal relief: no more than the income above 12 lakh
-    (1_600_000, (400_000 * .15 + 100_000 * .10) * 1.04),      # the top five lakh of the income
+    (1_600_000, 120_000 * 1.04),                # all of it: the 11 lakh of salary had none, thanks to the rebate
+    (2_500_000, (400_000 * .25 + 100_000 * .30) * 1.04),      # the top five lakh of the income
 ])
 def test_dividends_are_the_top_part_of_the_income_entered(client, member, income, tax):
     _income(client, member, income)
@@ -143,7 +144,8 @@ def test_dividends_are_the_top_part_of_the_income_entered(client, member, income
 def test_surcharge_on_dividends_stops_at_15_percent(client, member):
     _income(client, member, 25_000_000)
     _dividend(client, member, 500_000)
-    assert _estimate(client, member)[1]["dividends"]["tax_inr"] == pytest.approx(500_000 * .30 * 1.15 * 1.04)
+    assert _estimate(client, member)[1]["dividends"]["tax_inr"] == pytest.approx(
+        500_000 * .30 * 1.15 * 1.04, rel=.01)       # their share of the slab tax is an average, a little under 30%
 
 
 def test_the_rebate_does_not_cover_equity_gains(client, member):

@@ -14,6 +14,7 @@ from app.models.member_tax_profile import MemberTaxProfile
 from app.models.tax_loss_carryforward import TaxLossCarryForward, LossType
 from app.models.statement_reminder import StatementReminder
 from app.models.tax_payment import TaxPayment
+from app.models.income_item import IncomeItem
 from app.models.itr_return import ItrReturn
 from app.models.import_batch import ImportBatch, ImportChange
 from app.models.inbox_message import InboxMessage
@@ -23,7 +24,7 @@ from app.models.member_address import MemberAddress
 __all__ = [
     "JobRun",
     "AllocationPlan",
-    "TaxPayment", "StatementReminder",
+    "TaxPayment", "StatementReminder", "IncomeItem",
     "Member",
     "Asset", "AssetType", "AssetClass",
     "Transaction", "TransactionType",

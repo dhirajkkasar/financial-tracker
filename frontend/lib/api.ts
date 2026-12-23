@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { AllocationTargets, Asset, AssetType, Transaction, Valuation, FDDetail, Goal, GoalInput, GoalProjection, HoldingShares, HoldingsResponse, ReturnResult, OverviewReturns, LotsResponse, PaginatedTransactions, AllocationResponse, GainersResponse, FamilyCard, FamilyCardInput, MissingFamilyCard, TaxPayment, TaxPaymentInput, TaxSummaryResponse, HarvestResponse, PortfolioSnapshot, ItrReturnSummary, ItrReadiness, ItrReturnDetail, ItrDraft, ItrInput, ItrValidation, ItrFiledImport, ItrForm16Upload, CheckResult, ImportBatch, InboxFile, InboxFileStatus, MissingStatement, ScheduleStatus } from '@/types'
+import { AllocationTargets, Asset, AssetType, Transaction, Valuation, FDDetail, Goal, GoalInput, GoalProjection, HoldingShares, IncomeKind, HoldingsResponse, ReturnResult, OverviewReturns, LotsResponse, PaginatedTransactions, AllocationResponse, GainersResponse, FamilyCard, FamilyCardInput, MissingFamilyCard, TaxPayment, TaxPaymentInput, TaxSummaryResponse, HarvestResponse, PortfolioSnapshot, ItrReturnSummary, ItrReadiness, ItrReturnDetail, ItrDraft, ItrInput, ItrValidation, ItrFiledImport, ItrForm16Upload, CheckResult, ImportBatch, InboxFile, InboxFileStatus, MissingStatement, ScheduleStatus } from '@/types'
 import { Member } from '@/constants'
 
 export class ApiError extends Error {
@@ -143,8 +143,9 @@ export const api = {
       client.get<{ fiscal_years: string[] }>('/tax/fiscal-years').then((r) => r.data),
     summary: (fy: string, memberId: number) =>
       client.get<TaxSummaryResponse>('/tax/summary', { params: { fy, member_id: memberId } }).then((r) => r.data),
-    setIncome: (fy: string, memberId: number, totalIncomeInr: number) =>
-      client.put('/tax/income', { fy, member_id: memberId, total_income_inr: totalIncomeInr }).then((r) => r.data),
+    /** Replaces what was typed for the year; an empty object clears it. */
+    setOtherIncome: (fy: string, memberId: number, amounts: Partial<Record<IncomeKind, number>>) =>
+      client.put('/tax/income', { fy, member_id: memberId, other_income: amounts }).then((r) => r.data),
     addPayment: (fy: string, memberId: number, data: TaxPaymentInput) =>
       client.post<TaxPayment>('/tax/payments', { fy, member_id: memberId, ...data }).then((r) => r.data),
     deletePayment: (id: number) => client.delete(`/tax/payments/${id}`).then(() => undefined),

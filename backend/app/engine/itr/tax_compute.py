@@ -112,18 +112,24 @@ def round_to_ten(amount: float) -> float:
 
 def _surcharge_with_relief(
     normal_income: float, normal_tax: float, special_income: float,
-    special_tax: float, config: IncomeTaxConfig,
+    special_tax: float, config: IncomeTaxConfig, dividend_share: float = 0.0,
 ) -> tuple[float, float]:
     """(before, after) marginal relief.
+
+    The cap covers tax on special-rate gains and on dividends; ``dividend_share`` is
+    the part of the slab income that is dividends, and bears that part of its tax.
 
     Crossing a surcharge threshold may not cost more than the income above it, so
     tax + surcharge is limited to what is due at the threshold plus that excess.
     """
     from app.engine.income_tax import compute_slab_tax
 
+    def _surcharge(slab_tax: float, rate: float, cap: float) -> float:
+        return slab_tax * ((1 - dividend_share) * rate + dividend_share * min(rate, cap)) / 100.0
+
     total = normal_income + special_income
     rate, cap = _surcharge_rate_and_cap(total, config)
-    before = normal_tax * rate / 100.0 + special_tax * min(rate, cap) / 100.0
+    before = _surcharge(normal_tax, rate, cap) + special_tax * min(rate, cap) / 100.0
     if not before:
         return 0.0, 0.0
     threshold = max(b.income_above_inr for b in config.surcharge_bands if total > b.income_above_inr)
@@ -136,7 +142,7 @@ def _surcharge_with_relief(
     normal_tax_at, _ = compute_slab_tax(normal_at, config)
     rate_at, cap_at = _surcharge_rate_and_cap(threshold, config)
     due_at_threshold = (
-        normal_tax_at * (1 + rate_at / 100.0)
+        normal_tax_at + _surcharge(normal_tax_at, rate_at, cap_at)
         + special_at * (1 + min(rate_at, cap_at) / 100.0)
     )
     limit = due_at_threshold + excess - normal_tax - special_tax
@@ -174,8 +180,13 @@ def compute_return_tax(
     chapter_via_inr: float = 0.0,
     resident: bool = True,
     individual: bool = True,
+    config: IncomeTaxConfig | None = None,
+    rates: ItrRates | None = None,
+    round_income: bool = True,
 ) -> ItrTaxComputation:
     """Whole-return tax for a financial year under the new or old regime.
+
+    ``config`` and ``rates`` are read from the year's file unless given.
 
     ``chapter_via_inr`` is the Chapter VI-A deduction this regime allows (see
     ``itr.deductions``); it can never exceed the income it is deducted from.
@@ -183,8 +194,8 @@ def compute_return_tax(
     if regime not in ("new", "old"):
         raise ValueError(f"Unknown tax regime {regime!r} — expected 'new' or 'old'")
 
-    config = load_income_tax_config(fy_label, config_dir, regime=regime)
-    rates = load_itr_rates(fy_label, config_dir)
+    config = config or load_income_tax_config(fy_label, config_dir, regime=regime)
+    rates = rates or load_itr_rates(fy_label, config_dir)
 
     gross_normal = (
         buckets.salary + buckets.other_interest + buckets.dividends
@@ -194,7 +205,9 @@ def compute_return_tax(
     special_income = buckets.stcg_111a + buckets.ltcg_112a + buckets.ltcg_other_12_5
     # s.288A rounds *total* income; the adjustment falls on the slab-rate slice.
     unrounded = gross_normal - deductions
-    total_income = round_to_ten(unrounded + special_income)
+    total_income = unrounded + special_income
+    if round_income:
+        total_income = round_to_ten(total_income)
     normal_income = (
         max(0.0, total_income - special_income) if unrounded > 0 else 0.0
     )
@@ -241,7 +254,8 @@ def compute_return_tax(
     special_after_rebate = (normal_tax + special_tax - rebate) - normal_after_rebate
 
     surcharge_before, surcharge = _surcharge_with_relief(
-        normal_income, normal_after_rebate, special_income, special_after_rebate, config
+        normal_income, normal_after_rebate, special_income, special_after_rebate, config,
+        dividend_share=(buckets.dividends + buckets.foreign_dividends) / gross_normal if gross_normal > 0 else 0.0,
     )
 
     tax_before_cess = normal_after_rebate + special_after_rebate + surcharge

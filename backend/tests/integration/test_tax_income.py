@@ -1,7 +1,10 @@
-"""The income a member enters sets their slab rate and surcharge; a year without one uses the last known."""
+"""A total income a member typed sets their slab rate and surcharge; a year without one uses the last known.
+
+The split into salary, rent and other is in test_tax_other_income.py.
+"""
 import pytest
 
-DEFAULT = 25_000_000
+NOTHING = (0, None)
 
 
 @pytest.fixture
@@ -15,11 +18,11 @@ def save(client, member, fy, income):
 
 def income(client, member, fy):
     s = client.get(f"/tax/summary?fy={fy}&member_id={member}").json()
-    return s["total_income_inr"], s["income_source_fy"]
+    return s["total_income_inr"], next((l["fy"] for l in s["other_income"]["lines"]), None)
 
 
 def test_saved_income_is_used_and_can_be_changed(client, member):
-    assert income(client, member, "2026-27") == (DEFAULT, None)
+    assert income(client, member, "2026-27") == NOTHING
     assert save(client, member, "2026-27", 13_000_000).status_code == 200
     assert income(client, member, "2026-27") == (13_000_000, "2026-27")
     save(client, member, "2026-27", 14_000_000)
@@ -36,8 +39,8 @@ def test_a_year_without_income_uses_the_latest_earlier_year(client, member):
 def test_later_years_and_other_members_are_never_borrowed_from(client, member):
     other = client.post("/members", json={"pan": "PQRSX6789K", "name": "Ravi"}).json()["id"]
     save(client, member, "2026-27", 13_000_000)
-    assert income(client, member, "2025-26") == (DEFAULT, None)
-    assert income(client, other, "2026-27") == (DEFAULT, None)
+    assert income(client, member, "2025-26") == NOTHING
+    assert income(client, other, "2026-27") == NOTHING
 
 
 def test_income_lowers_the_surcharge_on_slab_taxed_gains(client, member):
@@ -47,6 +50,7 @@ def test_income_lowers_the_surcharge_on_slab_taxed_gains(client, member):
         client.post(f"/assets/{a}/transactions", json={"type": kind, "date": day, "units": 100,
             "price_per_unit": rate, "amount_inr": 100 * rate})
     tax = lambda: client.get(f"/tax/summary?fy=2025-26&member_id={member}").json()["total_tax"]
+    save(client, member, "2025-26", 25_000_000)
     assert tax() == pytest.approx(39_000)                 # 30% + 25% surcharge + 4% cess
     save(client, member, "2025-26", 13_000_000)
     assert tax() == pytest.approx(35_880)                 # 15% surcharge
@@ -73,6 +77,5 @@ def test_taxable_epf_interest_is_interest_and_not_a_capital_gain(client, member,
                                      ("INTEREST", "2026-03-31", 30_000, "Employee Interest")):
         assert client.post(f"/assets/{a}/transactions", json={"type": kind, "date": day, "amount_inr": amount, "notes": notes}).status_code < 300
     s = client.get(f"/tax/summary?fy=2025-26&member_id={member}").json()
-    assert s["stcg"]["assets"] == [] and s["capital_gains_tax"]["total"] == 0
+    assert s["stcg"]["assets"] == [] and [r["key"] for r in s["estimate"]["rows"]] == ["interest"]
     assert s["interest"]["total_interest"] == pytest.approx(150_000 * 0.0825 * 11 / 12)
-    assert s["interest"]["assets"][0]["tax_estimate"] == pytest.approx(s["interest"]["total_tax"])

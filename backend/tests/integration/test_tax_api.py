@@ -98,8 +98,8 @@ def test_tax_summary_stock_lt_gain(client):
     assert entry["gain"] == pytest.approx(5000.0)
     assert entry["ltcg_exempt_eligible"] is True
 
-    # LTCG exemption: 5000 < 125000 → fully exempt → total_tax = 0
-    assert data["ltcg"]["total_tax"] == pytest.approx(0.0)
+    # LTCG exemption: 5000 < 125000 → fully exempt → no tax
+    assert data["total_tax"] == pytest.approx(0.0)
     assert data["ltcg"]["ltcg_exemption_used"] == pytest.approx(5000.0)
 
     # No ST gain
@@ -127,9 +127,9 @@ def test_tax_summary_stock_st_gain(client):
     entry = next((a for a in stcg_assets if a["asset_id"] == asset_id), None)
     assert entry is not None
     assert entry["gain"] == pytest.approx(2000.0)
-    assert entry["tax_estimate"] == pytest.approx(400.0)   # 2000 × 20%
     assert entry["is_slab"] is False
-    assert entry["tax_rate_pct"] == pytest.approx(20.0)
+    row, = data["estimate"]["rows"]
+    assert (row["key"], row["rate_pct"]) == ("stcg_111a", 20.0)
 
 
 def test_tax_summary_excludes_sells_outside_fy(client):
@@ -154,7 +154,7 @@ def test_tax_summary_excludes_sells_outside_fy(client):
 
 
 def test_tax_summary_us_stock_st_uses_slab(client):
-    """STOCK_US ST gain uses SLAB_RATE (30%) not 20%."""
+    """STOCK_US ST gain is taxed at the slab, not at 20%."""
     asset_resp = client.post("/assets", json=make_asset(
         asset_type="STOCK_US", asset_class="EQUITY", identifier="AAPL"
     ))
@@ -176,8 +176,8 @@ def test_tax_summary_us_stock_st_uses_slab(client):
     entry = next((a for a in stcg_assets if a["asset_id"] == asset_id), None)
     assert entry is not None
     assert entry["gain"] == pytest.approx(100.0)
-    assert entry["tax_estimate"] == pytest.approx(30.0)   # 100 × 30% slab
     assert entry["is_slab"] is True
+    assert data["estimate"]["rows"][0]["key"] == "stcg_slab"
 
 
 def test_tax_summary_asset_id_present(client):

@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import { DM_Sans, DM_Serif_Display, DM_Mono } from 'next/font/google'
 import './globals.css'
-import { TabNav } from './TabNav'
+import { Header } from '@/components/layout/Header'
 import { PrivateModeProvider } from '@/context/PrivateModeContext'
 import { DarkModeProvider } from '@/context/DarkModeContext'
 import { MemberProvider } from '@/context/MemberContext'
@@ -27,7 +27,7 @@ const dmMono = DM_Mono({
 })
 
 export const metadata: Metadata = {
-  title: 'Portfolio Tracker',
+  title: 'Portfolio',
   description: 'Personal investment portfolio tracker',
 }
 
@@ -38,8 +38,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <DarkModeProvider>
           <PrivateModeProvider>
             <MemberProvider>
-              <TabNav />
-              <main className="mx-auto max-w-7xl px-4 py-6">{children}</main>
+              <Header />
+              <main className="pb-24 min-[821px]:pb-16">{children}</main>
             </MemberProvider>
           </PrivateModeProvider>
         </DarkModeProvider>

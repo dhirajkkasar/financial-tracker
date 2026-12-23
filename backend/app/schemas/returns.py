@@ -160,7 +160,7 @@ class HoldingTotals(BaseModel):
 
 
 class HoldingGroup(HoldingTotals):
-    key: str                                 # asset type, asset class or member ID
+    key: str                                 # asset type (RD under FD, RSU under STOCK_US), asset class or member ID
 
 
 class HoldingGroups(BaseModel):
@@ -191,6 +191,7 @@ class HoldingRow(BaseModel):
     closed_on: Optional[date] = None
     opened_on: Optional[date] = None         # deposits
     matures_on: Optional[date] = None
+    maturity_amount: Optional[float] = None
     days_to_maturity: Optional[int] = None
     valued_on: Optional[date] = None         # property and PPF: the day of the last value
 

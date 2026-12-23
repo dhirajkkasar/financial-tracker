@@ -1,63 +1,82 @@
 'use client'
+import { Suspense, useState } from 'react'
+import Link from 'next/link'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { api } from '@/lib/api'
 import { useGoals } from '@/hooks/useGoals'
-import { useOverview } from '@/hooks/useOverview'
-import { GoalCard } from '@/components/domain/GoalCard'
-import { Skeleton } from '@/components/ui/Skeleton'
+import { useHouseholdHoldings } from '@/hooks/useHoldings'
 import { usePrivateMoney } from '@/hooks/usePrivateMoney'
+import { useMembers } from '@/context/MemberContext'
+import { DEFAULT_GOAL_GROWTH_PCT, assetHref, holdingTypeOf } from '@/constants'
+import { sumOf } from '@/lib/holdings'
+import { AssignHoldings } from '@/components/domain/AssignHoldings'
+import { GoalForm } from '@/components/domain/GoalForm'
+import { GoalRow } from '@/components/domain/GoalRow'
+import { ErrorBanner } from '@/components/ui/ErrorBanner'
+import { RowsSkeleton } from '@/components/ui/Skeleton'
+import { SubTabs } from '@/components/ui/SubTabs'
 
-export default function GoalsPage() {
-  const { goals, loading } = useGoals()
-  const { data: overview } = useOverview()
-  const { formatINR } = usePrivateMoney()
+function GoalsContent() {
+  const assigning = useSearchParams().get('tab') === 'assign'
+  const router = useRouter()
+  const { goals, loading, error, reload } = useGoals()
+  const { holdings, loading: loadingHoldings, error: holdingsError, reload: reloadHoldings } = useHouseholdHoldings()
+  const { members } = useMembers()
+  const { short } = usePrivateMoney()
+  const [adding, setAdding] = useState(false)
 
-  const totalTarget = goals.reduce((s, g) => s + g.target_amount_inr, 0)
-  const totalCurrent = goals.reduce((s, g) => s + g.current_value_inr, 0)
-  const overallPct = totalTarget > 0 ? Math.min(100, (totalCurrent / totalTarget) * 100) : 0
-  const totalRemaining = Math.max(0, totalTarget - totalCurrent)
-  const barColor = overallPct >= 80 ? 'bg-green-500' : overallPct >= 50 ? 'bg-amber-400' : 'bg-indigo-500'
-
-  const portfolioTotal = overview?.total_current_value ?? 0
-  const unallocated = portfolioTotal > 0 ? Math.max(0, portfolioTotal - totalCurrent) : 0
+  const used = new Set(goals.flatMap((g) => g.allocations.map((a) => a.asset_id)))
+  const free = holdings.filter((h) => !used.has(h.asset_id)).sort((a, b) => (b.current_value ?? 0) - (a.current_value ?? 0))
+  const ready = !(loading && goals.length === 0) && !(loadingHoldings && holdings.length === 0)
 
   return (
-    <div className="space-y-4">
-      <h1 className="text-xl font-semibold text-primary">Goals</h1>
-
-      {loading ? (
-        <Skeleton className="h-28 w-full" />
-      ) : goals.length > 0 ? (
-        <div className="rounded-xl border border-border bg-card p-5 shadow-card">
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-sm font-medium text-secondary">Overall Progress</span>
-            <span className="text-sm font-semibold text-primary">{overallPct.toFixed(1)}%</span>
-          </div>
-          <div className="h-3 w-full rounded-full bg-border overflow-hidden">
-            <div
-              className={`h-3 rounded-full ${barColor} transition-all duration-700`}
-              style={{ width: `${overallPct}%` }}
-            />
-          </div>
-          <div className="mt-3 flex items-center justify-between text-xs text-secondary">
-            <span>{formatINR(totalCurrent)} toward goals</span>
-            <span className="text-tertiary">{goals.length} goal{goals.length !== 1 ? 's' : ''} · {formatINR(totalRemaining)} remaining</span>
-            <span>{formatINR(totalTarget)} target</span>
-          </div>
-          {unallocated > 0 && (
-            <div className="mt-2 border-t border-border pt-2 text-xs text-tertiary flex items-center justify-between">
-              <span>Portfolio total: {formatINR(portfolioTotal)}</span>
-              <span>{formatINR(unallocated)} not assigned to any goal</span>
-            </div>
+    <>
+      <div className="flex items-center justify-between gap-4">
+        <h1>Goals</h1>
+        {!assigning && <button className="ctl" aria-expanded={adding} onClick={() => setAdding(!adding)}>Add a goal</button>}
+      </div>
+      <p className="mt-1.5 text-secondary">Goals use everyone&apos;s holdings together.</p>
+      <SubTabs tabs={[{ label: 'Progress', href: '/goals', active: !assigning }, { label: 'Assign holdings', href: '/goals?tab=assign', active: assigning }]} />
+      {error && <ErrorBanner message={error} onRetry={reload} />}
+      {holdingsError && <ErrorBanner message={holdingsError} onRetry={reloadHoldings} />}
+      {error || holdingsError ? null : !ready ? <RowsSkeleton /> : assigning ? (
+        goals.length === 0 ? <p>Add a goal first. <Link href="/goals" className="lnk">Go to goals</Link></p>
+          : <AssignHoldings goals={goals} holdings={holdings} onSaved={() => { reload(); router.push('/goals') }} />
+      ) : (
+        <div className="max-w-[860px]">
+          {adding && (
+            <GoalForm onCancel={() => setAdding(false)} onSave={async (values) => {
+              await api.goals.create({ ...values, monthly_contribution_inr: 0, assumed_return_pct: DEFAULT_GOAL_GROWTH_PCT })
+              setAdding(false)
+              reload()
+            }} />
+          )}
+          {goals.length === 0 ? <p>No goals yet. Add one to see how far your holdings go towards it.</p> : (
+            <>
+              {goals.map((g) => <GoalRow key={g.id} goal={g} />)}
+              <p className="border-t border-border pt-4 text-sm text-secondary">
+                The dark part of each bar is what you have. The light part is where it is heading, with the monthly amount and growth set on each goal.
+              </p>
+            </>
+          )}
+          {free.length > 0 && (
+            <section className="mt-12">
+              <div className="flex items-baseline justify-between gap-4"><h2>Not in any goal</h2>{goals.length > 0 && <Link href="/goals?tab=assign" className="lnk">Assign holdings</Link>}</div>
+              <p className="mb-3 mt-1 text-secondary">{short(sumOf(free, 'current_value'))} in {free.length} {free.length === 1 ? 'holding' : 'holdings'}</p>
+              {free.map((h) => (
+                <Link key={h.asset_id} href={assetHref(h.asset_id)} className="ln hover:bg-soft/50">
+                  <span><b className="font-medium">{h.name}</b> <span className="text-sm text-secondary">{[holdingTypeOf(h.asset_type).label, members.find((m) => m.id === h.member_id)?.name].filter(Boolean).join(', ')}</span></span>
+                  <span className="whitespace-nowrap">{h.current_value == null ? '—' : short(h.current_value)}</span>
+                </Link>
+              ))}
+            </section>
           )}
         </div>
-      ) : null}
-
-      {loading ? (
-        <div className="space-y-3">{[1,2,3].map(i => <Skeleton key={i} className="h-24 w-full" />)}</div>
-      ) : goals.length === 0 ? (
-        <p className="text-sm text-tertiary">No goals created yet</p>
-      ) : (
-        <div className="grid gap-4 sm:grid-cols-2">{goals.map(g => <GoalCard key={g.id} goal={g} />)}</div>
       )}
-    </div>
+    </>
   )
+}
+
+export default function GoalsPage() {
+  return <div className="wrap pt-8"><Suspense fallback={<RowsSkeleton />}><GoalsContent /></Suspense></div>
 }

@@ -16,6 +16,7 @@ export interface GoalRef {
 
 export interface Asset {
   id: number
+  member_id: number | null
   name: string
   identifier: string | null
   asset_type: AssetType
@@ -80,6 +81,28 @@ export interface GoalAllocationWithAsset {
   value_toward_goal: number | null
 }
 
+export type GoalStatus = 'REACHED' | 'ON_TRACK' | 'BEHIND'
+
+export interface GoalProjection {
+  projected_inr: number                 // on the target date
+  status: GoalStatus
+  extra_monthly_inr: number | null      // what closes the gap when behind
+}
+
+export interface GoalInput {
+  name: string
+  target_amount_inr: number
+  target_date: string
+  monthly_contribution_inr: number
+  assumed_return_pct: number
+}
+
+/** How much of one holding counts towards each goal: goal ID -> percent, together 100 or nothing. */
+export interface HoldingShares {
+  asset_id: number
+  shares: Record<number, number>
+}
+
 export interface Goal {
   id: number
   name: string
@@ -90,6 +113,9 @@ export interface Goal {
   current_value_inr: number
   remaining_inr: number
   progress_pct: number
+  monthly_contribution_inr: number
+  assumed_return_pct: number
+  projection: GoalProjection
   allocations: GoalAllocationWithAsset[]
 }
 
@@ -135,7 +161,7 @@ export interface ReturnResult {
 export interface PortfolioSnapshot {
   date: string
   total_value_inr: number
-  breakdown: Record<string, number>
+  net_put_in_inr: number | null   // money put in less what came back; null while older holdings were still being entered
 }
 
 export interface BulkReturnResponse {
@@ -220,9 +246,77 @@ export interface AllocationEntry {
   pct_of_total: number
 }
 
+export interface ClassAgainstTarget {
+  asset_class: AssetClass
+  value_inr: number
+  pct: number                     // of everything but real estate
+  target_pct: number | null
+  drift_pts: number | null
+  outside_range: boolean
+  move_inr: number | null         // into (negative: out of) the class to reach its target
+  new_money_inr: number | null    // or added: to the class when below, to the others when above
+}
+
+export interface AllocationPlan {
+  targets_apply: boolean          // false when some members are left out
+  band: number
+  classes: ClassAgainstTarget[]
+  real_estate: { value_inr: number; pct_of_total: number } | null
+}
+
+export type AllocationTargets = Partial<Record<AssetClass, number>>
+
 export interface AllocationResponse {
   total_value: number
   allocations: AllocationEntry[]
+  plan: AllocationPlan
+}
+
+/** Invested, value and current P&L are what is held; all-time P&L and XIRR count closed holdings too. */
+export interface HoldingTotals {
+  invested: number
+  current_value: number
+  current_pnl: number
+  alltime_pnl: number | null
+  xirr: number | null
+  open_count: number
+  closed_count: number
+  closed: { put_in: number; cashed_out: number; alltime_pnl: number | null; xirr: number | null }
+}
+
+export interface HoldingGroup extends HoldingTotals { key: string }
+
+export interface HoldingRow {
+  asset_id: number
+  name: string
+  asset_type: AssetType
+  asset_class: AssetClass
+  member_id: number | null
+  is_active: boolean
+  scheme_category: string | null
+  invested: number | null         // these three are null once closed
+  current_value: number | null
+  current_pnl: number | null
+  put_in: number | null           // over the whole life; null when the history cannot support a figure
+  cashed_out: number | null
+  alltime_pnl: number | null
+  xirr: number | null
+  message: string | null
+  price_is_stale: boolean | null
+  closed_on: string | null
+  opened_on: string | null
+  matures_on: string | null
+  maturity_amount: number | null
+  days_to_maturity: number | null
+  valued_on: string | null
+}
+
+export type HoldingGrouping = 'asset_type' | 'asset_class' | 'member'
+
+export interface HoldingsResponse {
+  holdings: HoldingRow[]
+  groups: Record<HoldingGrouping, HoldingGroup[]>
+  total: HoldingTotals
 }
 
 export interface GainerEntry {
@@ -314,7 +408,45 @@ export interface InterestSection {
   assets: InterestAssetEntry[]
 }
 
+export type TaxRowKey = 'stcg_111a' | 'stcg_slab' | 'ltcg_112a' | 'ltcg_other_12_5' | 'interest' | 'dividends'
+
+/** One kind of income; the tax includes surcharge and cess. */
+export interface TaxRow {
+  key: TaxRowKey
+  rate_pct: number
+  is_slab: boolean
+  amount_inr: number
+  taxable_inr: number
+  tax_inr: number
+  holdings: { asset_id: number; asset_name: string; asset_type: AssetType; amount_inr: number }[]
+}
+
+export type PaymentKind = 'TDS' | 'TCS' | 'ADVANCE' | 'SELF_ASSESSMENT'
+
+export interface TaxPayment {
+  id: number
+  kind: PaymentKind
+  description: string | null
+  paid_on: string | null
+  reference: string | null
+  amount_inr: number
+}
+
+export type TaxPaymentInput = Omit<TaxPayment, 'id'>
+
+export interface TaxEstimate {
+  rows: TaxRow[]
+  rebate_inr: number
+  exemption_used_inr: number
+  total_tax_inr: number
+  payments: TaxPayment[]
+  paid_inr: number
+  still_to_pay_inr: number        // negative: more was paid than is due
+  next_advance_tax_date: string | null
+}
+
 export interface TaxSummaryResponse {
+  estimate: TaxEstimate
   total_income_inr: number
   income_source_fy: string | null   // null = nothing entered, top slab assumed
   fy: string

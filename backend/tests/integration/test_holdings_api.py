@@ -119,3 +119,15 @@ def test_a_holding_without_a_price_is_not_among_the_worst(client):
     a = _asset(client, asset_type="STOCK_IN", asset_class="EQUITY", name="No price", identifier="NOPE")
     _txn(client, a, "BUY", days_ago(30), 10, -1000.0)
     assert client.get("/overview/gainers").json()["losers"] == []
+
+
+def test_recurring_deposits_are_listed_with_the_other_deposits(client):
+    for name, kind in (("One", "FD"), ("Two", "RD")):
+        a = _asset(client, asset_type=kind, asset_class="DEBT", name=name, identifier=name)
+        client.post(f"/assets/{a}/fd-detail", json={
+            "bank": "B", "fd_type": kind, "principal_amount": 10000.0, "interest_rate_pct": 7.0,
+            "compounding": "QUARTERLY", "start_date": days_ago(100), "maturity_date": days_ago(-300)})
+        _txn(client, a, "CONTRIBUTION", days_ago(100), None, -10000.0)
+    body = _get(client, "?types=FD,RD")
+    assert [(g["key"], g["open_count"]) for g in body["groups"]["asset_type"]] == [("FD", 2)]
+    assert {h["asset_type"] for h in body["holdings"]} == {"FD", "RD"}

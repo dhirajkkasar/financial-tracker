@@ -1,4 +1,4 @@
-import { AssetType, AssetClass } from '@/types'
+import { AssetClass, AssetType, GoalStatus, PaymentKind, TaxRowKey, TransactionType } from '@/types'
 
 export interface Member {
   id: number
@@ -8,100 +8,106 @@ export interface Member {
   created_at: string
 }
 
-export const ASSET_TYPE_TO_CLASS: Record<AssetType, AssetClass> = {
-  STOCK_IN: 'EQUITY',
-  STOCK_US: 'EQUITY',
-  RSU: 'EQUITY',
-  MF: 'EQUITY',
-  NPS: 'DEBT',
-  FD: 'DEBT',
-  RD: 'DEBT',
-  PPF: 'DEBT',
-  EPF: 'DEBT',
-  GOLD: 'GOLD',
-  SGB: 'GOLD',
-  REAL_ESTATE: 'REAL_ESTATE',
-}
-
 export const ASSET_TYPE_LABELS: Record<AssetType, string> = {
-  STOCK_IN: 'Indian Stocks',
-  STOCK_US: 'US Stocks',
-  MF: 'Mutual Funds',
-  FD: 'Fixed Deposit',
-  RD: 'Recurring Deposit',
+  STOCK_IN: 'Indian stocks',
+  STOCK_US: 'US stocks',
+  MF: 'Mutual funds',
+  FD: 'Fixed deposit',
+  RD: 'Recurring deposit',
   PPF: 'PPF',
   EPF: 'EPF',
   NPS: 'NPS',
   GOLD: 'Gold',
   SGB: 'Gold',   // taxed as a bond, shown as gold everywhere
-  REAL_ESTATE: 'Real Estate',
+  REAL_ESTATE: 'Real estate',
   RSU: 'RSU',
 }
 
-export const ASSET_CLASS_COLORS: Record<AssetClass, string> = {
-  EQUITY: '#6366f1',
-  DEBT: '#22c55e',
-  GOLD: '#f59e0b',
-  REAL_ESTATE: '#ec4899',
-  MIXED: '#8b5cf6',
+export const ASSET_CLASS_LABELS: Record<AssetClass, string> = {
+  EQUITY: 'Equity', DEBT: 'Debt', GOLD: 'Gold', REAL_ESTATE: 'Real estate', MIXED: 'Mixed',
 }
 
-export const ASSET_TYPE_COLORS: Record<AssetType, string> = {
-  STOCK_IN: '#6366f1',
-  STOCK_US: '#818cf8',
-  MF: '#8b5cf6',
-  FD: '#22c55e',
-  RD: '#4ade80',
-  PPF: '#14b8a6',
-  EPF: '#06b6d4',
-  NPS: '#0ea5e9',
-  GOLD: '#f59e0b',
-  SGB: '#fbbf24',
-  REAL_ESTATE: '#ec4899',
-  RSU: '#f97316',
-}
+// The headings of the Holdings page. The API lists the types of one heading under its key.
+export interface HoldingType { key: AssetType; types: AssetType[]; label: string }
 
-export const XIRR_THRESHOLDS = { good: 0.12, average: 0.08 }
-
-export interface NavPage { label: string; href: string }
-export interface NavGroup { label: string; pages: readonly NavPage[] }
-
-// Main tabs; a group with several pages shows them as subtabs and opens the first. Page addresses never change.
-export const NAV_GROUPS: readonly NavGroup[] = [
-  { label: 'Overview', pages: [{ label: 'Overview', href: '/' }] },
-  { label: 'Equity', pages: [
-    { label: 'Mutual Funds', href: '/mutual-funds' },
-    { label: 'Stocks', href: '/stocks' },
-    { label: 'US Stocks', href: '/us-stocks' },
-  ] },
-  { label: 'Fixed', pages: [
-    { label: 'FD', href: '/deposits' },
-    { label: 'PPF', href: '/ppf' },
-    { label: 'EPF', href: '/epf' },
-    { label: 'NPS', href: '/nps' },
-  ] },
-  { label: 'Gold', pages: [{ label: 'Gold', href: '/gold' }] },
-  { label: 'Real Estate', pages: [{ label: 'Real Estate', href: '/real-estate' }] },
-  { label: 'Tax', pages: [
-    { label: 'ITR', href: '/itr' },
-    { label: 'Tax', href: '/tax' },
-  ] },
-  { label: 'Goals', pages: [{ label: 'Goals', href: '/goals' }] },
-  { label: 'Family Info', pages: [{ label: 'Family Info', href: '/personal-info' }] },
-  { label: 'Imports', pages: [{ label: 'Imports', href: '/imports' }] },
+export const HOLDING_TYPES: readonly HoldingType[] = [
+  { key: 'MF', types: ['MF'], label: 'Mutual funds' },
+  { key: 'STOCK_IN', types: ['STOCK_IN'], label: 'Indian stocks' },
+  { key: 'STOCK_US', types: ['STOCK_US', 'RSU'], label: 'US stocks' },
+  { key: 'NPS', types: ['NPS'], label: 'NPS' },
+  { key: 'FD', types: ['FD', 'RD'], label: 'Deposits' },
+  { key: 'EPF', types: ['EPF'], label: 'EPF' },
+  { key: 'PPF', types: ['PPF'], label: 'PPF' },
+  { key: 'GOLD', types: ['GOLD', 'SGB'], label: 'Gold' },
+  { key: 'REAL_ESTATE', types: ['REAL_ESTATE'], label: 'Real estate' },
 ]
 
-// The page an asset detail belongs under, for highlighting the navigation
-export const ASSET_TYPE_PAGE: Record<string, string> = {
-  STOCK_IN: '/stocks', MF: '/mutual-funds', STOCK_US: '/us-stocks', RSU: '/us-stocks',
-  FD: '/deposits', RD: '/deposits', PPF: '/ppf', EPF: '/epf', NPS: '/nps',
-  GOLD: '/gold', SGB: '/gold', REAL_ESTATE: '/real-estate',
+export const holdingTypeOf = (type: AssetType): HoldingType =>
+  HOLDING_TYPES.find((t) => t.types.includes(type)) ?? { key: type, types: [type], label: ASSET_TYPE_LABELS[type] }
+
+export const holdingsHref = (type?: AssetType) => (type ? `/holdings?type=${holdingTypeOf(type).key}` : '/holdings')
+export const assetHref = (id: number) => `/assets/detail?id=${id}`
+
+export interface NavTab { label: string; href: string; pages: readonly string[] }
+
+// Main tabs, and the addresses that belong to each. Addresses never change: the ones of single asset types
+// (/stocks, /deposits, …) open Holdings with that type.
+export const NAV_TABS: readonly NavTab[] = [
+  { label: 'Overview', href: '/', pages: [] },
+  { label: 'Holdings', href: '/holdings', pages: ['/holdings', '/assets', '/mutual-funds', '/stocks', '/us-stocks', '/deposits',
+    '/ppf', '/epf', '/nps', '/gold', '/real-estate'] },
+  { label: 'Goals', href: '/goals', pages: ['/goals'] },
+  { label: 'Tax', href: '/tax', pages: ['/tax', '/itr'] },
+  { label: 'Family', href: '/personal-info', pages: ['/personal-info'] },
+]
+
+// Pages whose figures do not follow the member selection: their own one-PAN picker, or not per member
+export const NO_MEMBER_FILTER = ['/tax', '/itr', '/goals', '/imports', '/assets']
+
+// When something is worth mentioning under "Needs attention"
+export const MATURING_WITHIN_DAYS = 30
+export const VALUE_IS_OLD_AFTER_MONTHS = 6
+
+// Growth a year assumed for a new goal, as the backend does
+export const DEFAULT_GOAL_GROWTH_PCT = 12
+
+export const GOAL_STATUS: Record<GoalStatus, { label: string; tone: string }> = {
+  REACHED: { label: 'Reached', tone: 'text-gain' },
+  ON_TRACK: { label: 'On track', tone: 'text-gain' },
+  BEHIND: { label: 'Behind', tone: 'text-warn' },
+}
+
+export const TAX_ROW_LABELS: Record<TaxRowKey, string> = {
+  ltcg_112a: 'Long-term gains, Indian shares and funds',
+  ltcg_other_12_5: 'Long-term gains, other holdings',
+  stcg_111a: 'Short-term gains, Indian shares and funds',
+  stcg_slab: 'Gains taxed at your slab',
+  interest: 'Interest',
+  dividends: 'Dividends',
+}
+
+export const PAYMENT_KIND_LABELS: Record<PaymentKind, string> = {
+  TDS: 'Tax deducted (TDS)', TCS: 'Tax collected (TCS)', ADVANCE: 'Advance tax', SELF_ASSESSMENT: 'Self-assessment tax',
+}
+
+export const TRANSACTION_LABELS: Record<TransactionType, string> = {
+  BUY: 'Bought', SELL: 'Sold', SIP: 'SIP', REDEMPTION: 'Redeemed', DIVIDEND: 'Dividend', INTEREST: 'Interest',
+  CONTRIBUTION: 'Paid in', WITHDRAWAL: 'Withdrawn', SWITCH_IN: 'Switched in', SWITCH_OUT: 'Switched out', BONUS: 'Bonus units',
+  SPLIT: 'Split', VEST: 'Vested', TRANSFER: 'Transferred out', BILLING: 'Fee',
 }
 
 // What each kind of statement or import is called on the Imports page
 export const STATEMENT_LABELS: Record<string, string> = {
   cas: 'CAMS statement', cdsl: 'CDSL eCAS', mfcentral: 'MF Central CAS', mfu: 'MFU statement',
-  nps: 'NPS statement', epf: 'EPF passbook', ppf: 'PPF statement', zerodha: 'Zerodha tradebook',
+  nps: 'NPS statement', epf: 'EPF passbook', epf_pdf: 'EPF passbook', ppf: 'PPF statement', zerodha: 'Zerodha tradebook',
   ibkr: 'IBKR trades', fidelity_open: 'Fidelity open lots', fidelity_closed: 'Fidelity closed lots',
   hdfc_fd: 'HDFC FD advice', icici_fd: 'ICICI FD advice', sbi_fd: 'SBI FD advice', paasa: 'Paasa weekly snapshot', paasa_order: 'Paasa order',
+}
+
+export const statementLabel = (kind: string | null): string => (kind ? STATEMENT_LABELS[kind] ?? kind : 'Unrecognised file')
+
+// The addresses of single asset types, each opening Holdings with that type
+export const TYPE_OF_PAGE: Record<string, AssetType> = {
+  '/mutual-funds': 'MF', '/stocks': 'STOCK_IN', '/us-stocks': 'STOCK_US', '/deposits': 'FD', '/ppf': 'PPF', '/epf': 'EPF',
+  '/nps': 'NPS', '/gold': 'GOLD', '/real-estate': 'REAL_ESTATE',
 }

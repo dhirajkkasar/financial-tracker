@@ -49,6 +49,9 @@ def _transform_strategy_response_to_api(response: dict) -> dict:
 # (12-month term, taxable interest, exempt redemption), but to the investor it is gold.
 _REPORTED_AS = {"SGB": "GOLD"}
 
+# One heading on the Holdings page for types that are the same thing to the investor
+_LISTED_UNDER = {"RD": "FD", "RSU": "STOCK_US"}
+
 
 def _reported_type(asset_type: str) -> str:
     return _REPORTED_AS.get(asset_type, asset_type)
@@ -209,7 +212,7 @@ class PortfolioReturnsService:
     def get_holdings(self, asset_types: Optional[list[str]] = None, member_ids: Optional[list[int]] = None) -> dict:
         """Every holding, open and closed, and the totals by type, class and owner."""
         by: dict[str, Callable] = {
-            "asset_type": lambda h: h.asset_type,
+            "asset_type": lambda h: _LISTED_UNDER.get(h.asset_type, h.asset_type),
             "asset_class": lambda h: _reported_class(h.asset),
             "member": lambda h: str(h.asset.member_id),
         }
@@ -243,7 +246,7 @@ class PortfolioReturnsService:
         if not h.is_active:
             row["closed_on"] = self._closed_on(h, uow)
         if asset.asset_type.value in {"FD", "RD"} and (fd := uow.fd.get_by_asset_id(asset.id)):
-            row.update(opened_on=fd.start_date, matures_on=fd.maturity_date)
+            row.update(opened_on=fd.start_date, matures_on=fd.maturity_date, maturity_amount=r.maturity_amount)
             if h.is_active:
                 row["days_to_maturity"] = r.days_to_maturity
         if asset.asset_type.value in {"REAL_ESTATE", "PPF"}:

@@ -1,19 +1,10 @@
 'use client'
-import { useState, useEffect } from 'react'
 import { api } from '@/lib/api'
 import { Goal } from '@/types'
+import { useQuery } from '@/hooks/useQuery'
 
+/** Goals count everyone's holdings, whoever is selected. */
 export function useGoals() {
-  const [goals, setGoals] = useState<Goal[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    api.goals.list()
-      .then(setGoals)
-      .catch((e: Error) => setError(e.message))
-      .finally(() => setLoading(false))
-  }, [])
-
-  return { goals, loading, error }
+  const { data, loading, error, reload } = useQuery<Goal[]>(api.goals.list, [])
+  return { goals: data, loading, error, reload }
 }

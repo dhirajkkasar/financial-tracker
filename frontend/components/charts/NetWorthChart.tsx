@@ -1,113 +1,57 @@
 'use client'
-import {
-  AreaChart,
-  Area,
-  XAxis,
-  YAxis,
-  Tooltip,
-  ResponsiveContainer,
-  CartesianGrid,
-} from 'recharts'
+import { Area, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { usePrivateMoney } from '@/hooks/usePrivateMoney'
+import { formatDate, parseDay } from '@/lib/formatters'
 import { PortfolioSnapshot } from '@/types'
-import { usePrivateMode } from '@/context/PrivateModeContext'
-import { useDarkMode } from '@/context/DarkModeContext'
-import { formatINRCompact } from '@/lib/formatters'
 
-function formatDate(value: string | number) {
-  const d = new Date(value)
-  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })
-}
+interface Point { time: number; date: string; before: number | null; value: number | null; putIn: number | null }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function NetWorthTooltip({ active, payload, label }: any) {
-  const { isPrivate } = usePrivateMode()
-  if (!active || !payload?.length) return null
-  const value = payload[0].value
+const shortDate = (time: number, days: number) =>
+  new Date(time).toLocaleDateString('en-IN', days > 120 ? { month: 'short', year: '2-digit' } : { day: 'numeric', month: 'short' })
+
+function Details({ active, payload }: { active?: boolean; payload?: readonly { payload: Point }[] }) {
+  const { formatINR } = usePrivateMoney()
+  const p = active ? payload?.[0]?.payload : null
+  if (!p) return null
   return (
-    <div style={{
-      background: '#1a1a18',
-      border: '1px solid rgba(255,255,255,0.08)',
-      borderRadius: 8,
-      padding: '8px 12px',
-      boxShadow: '0 4px 16px rgba(0,0,0,0.25)',
-    }}>
-      <p style={{ color: '#a0a09c', fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: 4 }}>
-        {label ? formatDate(label) : ''}
-      </p>
-      <p style={{ color: '#fff', fontSize: 13, fontFamily: 'var(--font-dm-mono, monospace)', fontWeight: 500 }}>
-        {isPrivate ? '*****' : formatINRCompact(value)}
-      </p>
+    <div className="rounded-lg border border-border bg-card px-3 py-2 text-sm shadow-lg">
+      <p className="text-secondary">{formatDate(p.date)}</p>
+      <p><b>{formatINR(p.value ?? p.before ?? 0)}</b> net worth</p>
+      {p.putIn !== null && <p><b>{formatINR(p.putIn)}</b> put in</p>}
     </div>
   )
 }
 
-interface NetWorthChartProps {
-  data: PortfolioSnapshot[]
-  loading?: boolean
-}
-
-export function NetWorthChart({ data, loading }: NetWorthChartProps) {
-  const { isPrivate } = usePrivateMode()
-  const { isDark } = useDarkMode()
-  const tickColor = isDark ? '#9a9a96' : '#6b6b67'
-  if (loading) {
-    return <div className="h-48 animate-pulse rounded bg-border" />
-  }
-  if (!data || data.length === 0) {
-    return (
-      <div className="flex h-48 items-center justify-center text-sm text-tertiary">
-        No snapshot data yet — data appears after the first daily refresh.
-      </div>
-    )
-  }
-
-  const chartData = data.map((s) => ({
-    date: s.date,
-    value: s.total_value_inr,
-  }))
-
-  const values = chartData.map((d) => d.value)
-  const minVal = Math.min(...values)
-  const maxVal = Math.max(...values)
-  const padding = (maxVal - minVal) * 0.1 || maxVal * 0.05
+/** Net worth on a real time axis, with the money put in. Snapshots from before all holdings were entered are drawn grey. */
+export function NetWorthChart({ data }: { data: PortfolioSnapshot[] }) {
+  const { short } = usePrivateMoney()
+  const firstFull = data.findIndex((s) => s.net_put_in_inr !== null)
+  const points: Point[] = data.map((s, i) => {
+    const full = s.net_put_in_inr !== null
+    return {
+      time: parseDay(s.date).getTime(), date: s.date, putIn: s.net_put_in_inr,
+      value: full ? s.total_value_inr : null,
+      before: !full || i === firstFull ? s.total_value_inr : null,      // meets the full line without a gap
+    }
+  })
+  const first = points[0].time, last = points[points.length - 1].time
+  const days = (last - first) / 86_400_000
+  const ticks = days < 1 ? [first] : [0, 1, 2, 3].map((i) => first + ((last - first) * i) / 3)
+  const axis = { tick: { fill: 'var(--color-secondary)', fontSize: 13 }, tickLine: false, axisLine: false } as const
 
   return (
-    <ResponsiveContainer width="100%" height={200}>
-      <AreaChart data={chartData} margin={{ top: 4, right: 4, left: 0, bottom: 0 }}>
-        <defs>
-          <linearGradient id="netWorthGradient" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="5%" stopColor="#c9a96e" stopOpacity={0.3} />
-            <stop offset="95%" stopColor="#c9a96e" stopOpacity={0} />
-          </linearGradient>
-        </defs>
-        <CartesianGrid strokeDasharray="3 3" stroke={isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)'} vertical={false} />
-        <XAxis
-          dataKey="date"
-          tickFormatter={formatDate}
-          interval="preserveStartEnd"
-          tick={{ fill: tickColor, fontSize: 10 }}
-          tickLine={false}
-          axisLine={false}
-        />
-        <YAxis
-          tickFormatter={(v) => isPrivate ? '*****' : formatINRCompact(v)}
-          tick={{ fill: tickColor, fontSize: 10 }}
-          tickLine={false}
-          axisLine={false}
-          domain={[Math.max(0, minVal - padding), maxVal + padding]}
-          width={52}
-        />
-        <Tooltip content={<NetWorthTooltip />} />
-        <Area
-          type="monotone"
-          dataKey="value"
-          stroke="#c9a96e"
-          strokeWidth={2}
-          fill="url(#netWorthGradient)"
-          dot={false}
-          activeDot={{ r: 4, fill: '#c9a96e', strokeWidth: 0 }}
-        />
-      </AreaChart>
-    </ResponsiveContainer>
+    <div className="h-[260px]" role="img" aria-label={`Net worth from ${formatDate(data[0].date)} to ${formatDate(data[data.length - 1].date)}`}>
+      <ResponsiveContainer width="100%" height="100%">
+        <ComposedChart data={points} margin={{ top: 8, right: 24, left: 0, bottom: 0 }}>
+          <XAxis {...axis} dataKey="time" type="number" scale="time" domain={['dataMin', 'dataMax']} ticks={ticks} tickFormatter={(t) => shortDate(t, days)} />
+          <YAxis {...axis} width={78} tickCount={4} domain={['auto', 'auto']} tickFormatter={short} />
+          <Tooltip content={<Details />} cursor={{ stroke: 'var(--color-secondary)' }} />
+          {firstFull > 0 && <ReferenceLine x={points[firstFull].time} stroke="var(--color-border)" />}
+          <Area dataKey="before" stroke="var(--color-secondary)" strokeOpacity={0.6} strokeWidth={2} fill="var(--color-soft)" dot={false} isAnimationActive={false} />
+          <Area dataKey="value" stroke="var(--color-gold)" strokeWidth={3} fill="var(--color-gold-subtle)" dot={points.length < 3} isAnimationActive={false} />
+          <Line dataKey="putIn" stroke="var(--color-secondary)" strokeWidth={1.5} strokeDasharray="5 4" dot={false} isAnimationActive={false} />
+        </ComposedChart>
+      </ResponsiveContainer>
+    </div>
   )
 }

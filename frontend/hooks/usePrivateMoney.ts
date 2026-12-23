@@ -1,12 +1,20 @@
 import { usePrivateMode } from '@/context/PrivateModeContext'
-import { formatINR as _formatINR, formatINR2 as _formatINR2 } from '@/lib/formatters'
+import { formatINR, formatINR2, formatINRShort, withSign } from '@/lib/formatters'
 
-const MASK = '*****'
+const MASK = '•••••'
+const masked = () => MASK
 
+/** Rupee formatters that show dots while amounts are hidden. */
 export function usePrivateMoney() {
   const { isPrivate } = usePrivateMode()
+  if (isPrivate) return { formatINR: masked, formatINR2: masked, short: masked, signed: masked, signedShort: masked }
   return {
-    formatINR: isPrivate ? () => MASK : _formatINR,
-    formatINR2: isPrivate ? () => MASK : _formatINR2,
+    formatINR,
+    formatINR2,
+    short: formatINRShort,
+    signed: (n: number) => withSign(n, formatINR),
+    signedShort: (n: number) => withSign(n, formatINRShort),
   }
 }
+
+export type Money = ReturnType<typeof usePrivateMoney>

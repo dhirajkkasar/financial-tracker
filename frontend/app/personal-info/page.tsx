@@ -1,99 +1,84 @@
 'use client'
 import { useState } from 'react'
+import { flushSync } from 'react-dom'
 import { useFamilyInfo } from '@/hooks/useFamilyInfo'
 import { useMembers } from '@/context/MemberContext'
 import { usePrivateMode } from '@/context/PrivateModeContext'
 import { matchesSearch, startCard } from '@/lib/familyInfo'
 import { CARD_KINDS, FAMILY_SECTIONS } from '@/constants/familyInfo'
 import { ErrorBanner } from '@/components/ui/ErrorBanner'
-import { Skeleton } from '@/components/ui/Skeleton'
+import { RowsSkeleton } from '@/components/ui/Skeleton'
 import { FamilyInfoCard } from '@/components/domain/FamilyInfoCard'
 import { CardDraft, FamilyInfoForm } from '@/components/domain/FamilyInfoForm'
 
-const buttonClass = 'rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-border'
+const anchor = (title: string) => title.toLowerCase().replace(/\W+/g, '-')
 
 export default function FamilyInfoPage() {
   const { cards, gaps, loading, error, reload, save, remove } = useFamilyInfo()
   const { members, selectedMemberIds } = useMembers()
   const { isPrivate } = usePrivateMode()
-  const [query, setQuery] = useState('')
-  const [editing, setEditing] = useState(false)
+  const [search, setSearch] = useState('')
+  const [open, setOpen] = useState<number[]>([])
+  const [printing, setPrinting] = useState(false)
   const [draft, setDraft] = useState<CardDraft | null>(null)
 
-  const ownerOf = (memberId: number | null) =>
-    memberId === null ? 'Shared' : members.find((m) => m.id === memberId)?.name ?? ''
-  const isShown = (memberId: number | null) => memberId === null || selectedMemberIds.includes(memberId)
+  const query = search.trim()
+  const ownerOf = (id: number | null) => (id === null ? 'Shared' : members.find((m) => m.id === id)?.name ?? '')
+  const isShown = (id: number | null) => id === null || selectedMemberIds.includes(id)
+  const shown = cards.filter((c) => isShown(c.member_id) && (!query || matchesSearch(c, ownerOf(c.member_id), query)))
+  const missing = query ? [] : gaps.filter((g) => isShown(g.member_id))
+  const sections = FAMILY_SECTIONS.map((s) => ({ title: s.title, cards: s.categories.flatMap((category) => shown.filter((c) => c.category === category)) })).filter((s) => s.cards.length)
+  const newOwner = selectedMemberIds.length === 1 ? selectedMemberIds[0] : null      // a new card starts with the one person looked at
 
-  const shown = cards.filter((c) => isShown(c.member_id) && matchesSearch(c, ownerOf(c.member_id), query.trim()))
-  const missing = editing ? gaps.filter((g) => isShown(g.member_id)) : []
-  // a new card starts with the one person being looked at, if there is one
-  const newOwner = selectedMemberIds.length === 1 ? selectedMemberIds[0] : null
+  function print() {
+    flushSync(() => setPrinting(true))       // paper cannot be clicked open
+    window.print()
+    setPrinting(false)
+  }
 
   return (
-    <div className="space-y-8">
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="mr-auto text-xl font-semibold text-primary">Family Info</h1>
-        <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search" aria-label="Search family info"
-               className="w-48 rounded-lg border border-border bg-card px-3 py-1.5 text-sm text-primary focus:outline-none focus:ring-2 focus:ring-accent print:hidden" />
-        <button onClick={() => window.print()} className={`${buttonClass} print:hidden`}
-                title={isPrivate ? 'Private mode is on, so numbers are hidden in the PDF too' : 'Choose "Save as PDF" in the print window'}>
-          Print / PDF
-        </button>
-        <button onClick={() => setEditing(!editing)} aria-pressed={editing} className={`${buttonClass} print:hidden`}>
-          {editing ? 'Done' : 'Edit'}
-        </button>
+    <div className="wrap pt-8">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div><h1>Family info</h1><p className="mt-1.5 text-secondary">What exists and where it is kept. No passwords.</p></div>
+        <div className="flex gap-3 print:hidden">
+          <button className="ctl" onClick={print} title={isPrivate ? 'Amounts are hidden, so numbers are hidden on paper too' : 'Choose "Save as PDF" in the print window for a file'}>Print</button>
+          <button className="ctl ctl-main" onClick={() => setDraft({ category: 'BANK', member_id: newOwner })}>Add a card</button>
+        </div>
       </div>
-
+      <input type="search" className="input my-6 max-w-sm print:hidden" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search names and details" aria-label="Search family info" />
       {error && <ErrorBanner message={error} onRetry={reload} />}
-
-      {missing.length > 0 && (
-        <div className="rounded-xl border border-border bg-card p-4 text-xs print:hidden">
-          <p className="mb-2 text-secondary">In the tracker, but not on any card here. Click one to add it.</p>
-          <div className="flex flex-wrap gap-2">
-            {missing.map((g) => (
-              <button key={`${g.member_id}-${g.category}-${g.holding}`} className={buttonClass}
-                      onClick={() => setDraft(startCard(g))}>
-                {g.holding}
-                <span className="text-tertiary"> · {CARD_KINDS[g.category].label}{members.length > 1 && ` · ${ownerOf(g.member_id)}`}</span>
-              </button>
+      {loading ? <RowsSkeleton /> : error ? null : (
+        <div className="grid gap-10 min-[821px]:grid-cols-[190px_minmax(0,1fr)] print:block">
+          <nav aria-label="Sections" className="flex gap-1 self-start overflow-x-auto min-[821px]:sticky min-[821px]:top-24 min-[821px]:flex-col print:hidden">
+            {sections.map((s) => <a key={s.title} href={`#${anchor(s.title)}`} className="whitespace-nowrap rounded-lg px-3 py-2 text-secondary hover:bg-soft hover:text-primary">{s.title}</a>)}
+          </nav>
+          <div className="min-w-0">
+            {missing.length > 0 && (
+              <section className="att mb-9 print:hidden">
+                <h3 className="mb-2">No card mentions these yet</h3>
+                {missing.map((g) => (
+                  <div className="att-row flex items-baseline justify-between gap-4" key={`${g.member_id}-${g.category}-${g.holding}`}>
+                    <span><b className="font-medium">{g.holding}</b> <span className="ml-1 text-sm text-secondary">{[CARD_KINDS[g.category].label, members.length > 1 && ownerOf(g.member_id)].filter(Boolean).join(', ')}</span></span>
+                    <button className="lnk shrink-0" aria-label={`Add card for ${g.holding}`} onClick={() => setDraft(startCard(g))}>Add card</button>
+                  </div>
+                ))}
+              </section>
+            )}
+            {sections.length === 0 && <p>{query ? 'Nothing matches. Hidden numbers are not searched.' : 'Nothing here yet. Choose Add a card to begin.'}</p>}
+            {sections.map((s) => (
+              <section key={s.title} id={anchor(s.title)} className="mb-9 scroll-mt-24">
+                <h2 className="mb-2.5 break-after-avoid">{s.title}</h2>
+                {s.cards.map((card) => (
+                  <FamilyInfoCard key={card.id} card={card} owner={members.length > 1 ? ownerOf(card.member_id) : null}
+                    open={printing || query !== '' || open.includes(card.id)}
+                    onToggle={() => setOpen(open.includes(card.id) ? open.filter((id) => id !== card.id) : [...open, card.id])}
+                    onEdit={() => setDraft({ card, category: card.category, member_id: card.member_id })} />
+                ))}
+              </section>
             ))}
           </div>
         </div>
       )}
-
-      {loading ? (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{[1, 2, 3].map((i) => <Skeleton key={i} className="h-36 w-full" />)}</div>
-      ) : (
-        <>
-          {!editing && !error && shown.length === 0 && (
-            <p className="text-sm text-tertiary">{query.trim() ? `Nothing matches "${query.trim()}"` : 'Nothing here yet. Click Edit to add the first card.'}</p>
-          )}
-          {FAMILY_SECTIONS.map(({ title, categories }) => {
-            const entries = categories.flatMap((category) => shown.filter((c) => c.category === category))
-            if (entries.length === 0 && (!editing || query.trim())) return null
-            return (
-              <section key={title}>
-                <div className="mb-3 flex items-baseline gap-3 break-after-avoid">
-                  <h2 className="text-xs font-semibold uppercase tracking-widest text-tertiary">{title}</h2>
-                  {editing && (
-                    <button onClick={() => setDraft({ category: categories[0], member_id: newOwner })} aria-label={`Add to ${title}`}
-                            className="text-xs font-medium text-accent hover:underline print:hidden">
-                      Add
-                    </button>
-                  )}
-                </div>
-                <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {entries.map((card) => (
-                    <FamilyInfoCard key={card.id} card={card} owner={members.length > 1 ? ownerOf(card.member_id) : null} editing={editing}
-                                    onEdit={() => setDraft({ card, category: card.category, member_id: card.member_id })} />
-                  ))}
-                </div>
-              </section>
-            )
-          })}
-        </>
-      )}
-
       {draft && <FamilyInfoForm draft={draft} members={members} onSave={save} onDelete={remove} onClose={() => setDraft(null)} />}
     </div>
   )

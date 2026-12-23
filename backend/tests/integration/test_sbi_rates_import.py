@@ -67,11 +67,11 @@ def test_rate_is_the_last_one_published_in_the_month_before(client, rates, db):
     for day in (date(2026, 4, 30), date(2026, 4, 29)):
         del rates[day]
     rates[date(2026, 4, 28)] = 93.21
-    body = upload(client, "ibkr", _csv(ROW_BUY)).json()            # 22 May 2026
+    body = upload(client, "ibkr", _csv(ROW_BUY)).json()            # 15 May 2026
     assert "28 Apr 2026: 93.21" in " ".join(body["notes"])
     client.post(f"/import/commit-file/{body['preview_id']}?accept_risks=true")
     [t] = rows(db)
-    assert t.forex_rate == 93.21 and t.amount_inr == -round((1550 + 0.34477225) * 93.21 * 100)
+    assert t.forex_rate == 93.21 and t.amount_inr == -round((1500 + 0.35) * 93.21 * 100)
 
 
 def test_typed_rate_wins(client, rates, db):

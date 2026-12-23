@@ -20,6 +20,11 @@ def get_applicable_rate(instrument: str, on_date: date, rates: list) -> float:
     return max(applicable, key=lambda r: r.effective_from).rate_pct
 
 
+def is_pension(notes: Optional[str]) -> bool:
+    """Whether an EPF row is of the pension share (EPS), told by its notes."""
+    return "EPS" in (notes or "")
+
+
 def get_latest_valuation(valuations: list) -> Optional[object]:
     if not valuations:
         return None

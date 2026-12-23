@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Optional
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models.import_batch import ImportBatch, ImportChange
@@ -42,6 +43,15 @@ class ImportBatchRepository:
             .distinct()
         )
         return sorted({batch_id for batch_id, asset_id in rows if asset_id in assets})
+
+    def latest_period_end(self, asset_id: int, source: str) -> Optional[date]:
+        """The last day this source has confirmed for a holding, by imports that were not undone."""
+        return (
+            self.db.query(func.max(ImportBatch.period_end))
+            .filter(ImportBatch.source == source, ImportBatch.undone_at.is_(None),
+                    ImportBatch.change_rows.any(ImportChange.asset_id == asset_id))
+            .scalar()
+        )
 
     def changed_since(self, batch: ImportBatch) -> bool:
         return conflicts(self.db, batch.change_rows)

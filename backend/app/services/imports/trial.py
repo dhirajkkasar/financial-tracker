@@ -9,6 +9,7 @@ from app.importers.base import ImportResult
 from app.models.asset import AssetType
 from app.repositories.workspace import IWorkspace
 from app.services.imports.cas_reconciler import MAX_DAYS_APART, SECONDARY
+from app.services.imports.epf_reconciler import balance_differences
 from app.services.imports.nps_reconciler import scheme_key
 from app.importers.paasa_importer import PAASA_ID_PREFIX
 from app.services.inbox.checks import (
@@ -32,6 +33,7 @@ def assess(copy: IWorkspace, result: ImportResult, done, member_id: Optional[int
             differ = balance_problems(_balances(result, uow, member_id))
             if differ and result.source in SECONDARY:
                 differ.append(_statement_needed(result, uow, member_id))
+            differ += balance_differences(result, uow, member_id)
             notes = _demat_notes(result, uow, member_id)
             if result.account:          # a missing order email: wait, and try again once other files are saved
                 differ, notes = notes, []

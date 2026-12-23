@@ -55,6 +55,8 @@ class ReturnDraft:
     foreign_holdings: list = field(default_factory=list)
     # Dividends by the form's advance-tax periods; empty when the dates are not known.
     dividend_periods: dict = field(default_factory=dict)
+    # Taxable EPF interest; part of buckets["other_interest"], but the forms have their own cell for it.
+    provident_fund_interest: float = 0.0
     # Holdings at cost on 31 March, to pre-fill Schedule AL; and whether it is owed.
     portfolio_assets: dict = field(default_factory=dict)
     needs_assets_liabilities: bool = False
@@ -89,18 +91,22 @@ def _salary_warnings(inp: ReturnInput) -> list[str]:
 
 
 def other_interest_total(inp: ReturnInput, summary: dict) -> tuple[float, dict]:
-    """Declared savings/other interest + FD/RD interest from the portfolio."""
+    """Declared savings/other interest + FD/RD interest and taxable EPF interest from the portfolio."""
     oi = inp.other_income
-    fd_interest = 0.0
+    fd_interest = epf_interest = 0.0
     for a in summary.get("interest", {}).get("assets", []):
-        fd_interest += a.get("interest", 0.0)
+        if a.get("asset_type") == "EPF":
+            epf_interest += a.get("interest", 0.0)
+        else:
+            fd_interest += a.get("interest", 0.0)
+    epf_interest = whole_rupees(epf_interest)
     term_deposit = (
         oi.term_deposit_interest_override
         if oi.term_deposit_interest_override is not None
         else fd_interest
     )
-    total = oi.savings_interest + oi.other_interest + oi.interest_on_it_refund + term_deposit
-    return total, {"fd_interest": fd_interest, "term_deposit_used": term_deposit}
+    total = oi.savings_interest + oi.other_interest + oi.interest_on_it_refund + term_deposit + epf_interest
+    return total, {"fd_interest": fd_interest, "term_deposit_used": term_deposit, "epf_interest": epf_interest}
 
 
 def _bucket_gains(summary: dict, warnings: list[str]) -> tuple[dict, dict, dict]:
@@ -465,6 +471,11 @@ def assemble_draft(
             f"Your portfolio shows Rs {interest_detail['fd_interest']:,.0f} of deposit interest but the return uses "
             f"Rs {interest_detail['term_deposit_used']:,.0f}: check whether a bank left some out of the AIS"
         )
+    if interest_detail["epf_interest"] and inp.other_income.other_interest:
+        warnings.append(
+            f"The return includes Rs {interest_detail['epf_interest']:,.0f} of taxable provident fund interest from your portfolio: "
+            "take it out of \"other interest\" if you entered it there too"
+        )
     needs_al = assets_liabilities.required(inp.fy_label, tax.total_income)
     if needs_al:
         blockers.extend(assets_liabilities.problems(inp))
@@ -511,6 +522,7 @@ def assemble_draft(
         regime_comparison=regime_comparison,
         foreign_holdings=holdings,
         dividend_periods=dividend_periods,
+        provident_fund_interest=interest_detail["epf_interest"],
         portfolio_assets=portfolio.get("assets") or {},
         needs_assets_liabilities=needs_al,
         warnings=warnings,

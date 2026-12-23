@@ -90,6 +90,16 @@ class ClosingUnits:
 
 
 @dataclass(frozen=True)
+class EPFClosing:
+    """Balances printed on an EPF passbook, which cover its rows up to `day`."""
+    account: str
+    day: date
+    epf_inr: float              # employee and employer together
+    pension_inr: float
+    with_interest: bool = True  # False: printed before the interest of its year was credited
+
+
+@dataclass(frozen=True)
 class DematHolding:
     """Units of one security in a demat account, as printed."""
     isin: str
@@ -121,6 +131,8 @@ class ImportResult:
     recognised: list[ParsedTransaction] = field(default_factory=list)
     # NPS only.
     closing_units: list[ClosingUnits] = field(default_factory=list)
+    # EPF only.
+    epf_closing: Optional[EPFClosing] = None
     # CDSL only: compared with the tracker, never imported.
     demat: list[DematHolding] = field(default_factory=list)
     # Paasa weekly snapshot: the account's holdings (isin is the ticker), compared with the Paasa trades stored.

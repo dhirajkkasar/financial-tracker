@@ -59,3 +59,20 @@ def test_income_lowers_the_surcharge_on_slab_taxed_gains(client, member):
 ])
 def test_bad_input_is_refused(client, member, body, status):
     assert client.put("/tax/income", json={"member_id": member, **body}).status_code == status
+
+
+def test_taxable_epf_interest_is_interest_and_not_a_capital_gain(client, member, db):
+    from datetime import date
+    from app.models.interest_rate import InstrumentType, InterestRate
+    db.add(InterestRate(instrument=InstrumentType.EPF, rate_pct=8.25, effective_from=date(2021, 4, 1), fy_label="x"))
+    db.commit()
+    a = client.post("/assets", json={"name": "EPF", "identifier": "E1", "asset_type": "EPF",
+        "asset_class": "DEBT", "currency": "INR", "member_id": member}).json()["id"]
+    for kind, day, amount, notes in (("CONTRIBUTION", "2025-04-30", 400_000, "Employee Share"),
+                                     ("CONTRIBUTION", "2025-04-30", 390_000, "Employer Share"),
+                                     ("INTEREST", "2026-03-31", 30_000, "Employee Interest")):
+        assert client.post(f"/assets/{a}/transactions", json={"type": kind, "date": day, "amount_inr": amount, "notes": notes}).status_code < 300
+    s = client.get(f"/tax/summary?fy=2025-26&member_id={member}").json()
+    assert s["stcg"]["assets"] == [] and s["capital_gains_tax"]["total"] == 0
+    assert s["interest"]["total_interest"] == pytest.approx(150_000 * 0.0825 * 11 / 12)
+    assert s["interest"]["assets"][0]["tax_estimate"] == pytest.approx(s["interest"]["total_tax"])

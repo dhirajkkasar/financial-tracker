@@ -410,3 +410,28 @@ def test_no_warning_when_the_new_regime_still_wins():
     )
     assert d.regime_comparison["better"] == "new"
     assert not any("Chapter VI-A" in w for w in d.warnings)
+
+
+# ── provident fund interest ───────────────────────────────────────────────────
+
+def _with_epf(epf=12_345.0):
+    return _summary(interest={"assets": [{"asset_type": "FD", "interest": 40_000.0},
+                                         {"asset_type": "EPF", "interest": epf}]})
+
+
+def test_epf_interest_is_other_income_kept_apart_from_deposits():
+    d = assemble_draft(_input(), _with_epf())
+    assert d.buckets["other_interest"] == 62_345.0
+    assert d.provident_fund_interest == 12_345
+    assert d.buckets["stcg_slab"] == 0.0
+
+
+def test_epf_interest_survives_a_typed_deposit_interest():
+    d = assemble_draft(_input(other_income={"term_deposit_interest_override": 50_000.0}), _with_epf())
+    assert d.buckets["other_interest"] == 62_345.0
+
+
+def test_epf_interest_that_may_be_declared_twice_is_pointed_out():
+    d = assemble_draft(_input(other_income={"other_interest": 12_345.0}), _with_epf())
+    assert any("provident fund" in w.lower() for w in d.warnings)
+    assert not any("provident fund" in w.lower() for w in assemble_draft(_input(), _with_epf()).warnings)

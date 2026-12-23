@@ -10,6 +10,7 @@ import { Skeleton } from '@/components/ui/Skeleton'
 import { Pagination } from '@/components/ui/Pagination'
 import { TaxLotTable } from '@/components/domain/TaxLotTable'
 import { FDDetailCard } from '@/components/domain/FDDetailCard'
+import { PensionNote } from '@/components/domain/PensionNote'
 import { useLots } from '@/hooks/useLots'
 import { formatXIRR, formatDate, formatPct } from '@/lib/formatters'
 import { usePrivateMoney } from '@/hooks/usePrivateMoney'
@@ -219,6 +220,8 @@ function AssetDetailContent() {
           <p className="text-sm text-secondary">{returns.message}</p>
         </div>
       )}
+
+      <PensionNote amount={returns?.pension_contributed} />
 
       {/* FD Detail Card */}
       {showFD && (

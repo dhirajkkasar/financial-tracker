@@ -16,6 +16,9 @@ Transaction types produced (all on the single EPF asset, identified by member_id
   - INTEREST     (notes="TDS Deduction")           → TDS deducted from employee interest
   - TRANSFER     (notes="Claim: Against PARA 57(1)") → EPF withdrawal
 
+Rows are checked against the printed totals and closing balance (_check_against_totals): what they do not explain
+is a warning, except a small shortfall on the employee side, which is TDS that EPFO deducted without listing it.
+
 Interest rows: produced only when "Int. Updated upto DD/MM/YYYY" is present on page 1.
   If EPS interest is 0, it is still recorded (for data completeness).
   If the interest row is absent (shows "Interest details N/A"), no interest txns are created.
@@ -37,13 +40,14 @@ import hashlib
 import io
 import logging
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Optional
 
 import pdfplumber
 
-from app.importers.base import ImportResult, ParsedTransaction, BaseImporter
+from app.engine.ppf_epf_engine import is_pension
+from app.importers.base import EPFClosing, ImportResult, ParsedTransaction, BaseImporter
 from app.importers.registry import register_importer
 
 logger = logging.getLogger(__name__)
@@ -60,7 +64,7 @@ def _sha256_id(prefix: str, *parts) -> str:
 
 
 def _parse_amount(s: str) -> Optional[float]:
-    """Parse '2,114' or '-660' or '0' → float. Returns None on failure."""
+    """Parse '1,234' or '-500' or '0' → float. Returns None on failure."""
     if s is None:
         return None
     cleaned = str(s).replace(",", "").strip()
@@ -96,6 +100,53 @@ def _parse_mmyyyy(mmyyyy: str) -> Optional[date]:
         except (ValueError, IndexError):
             pass
     return None
+
+
+# Since 2026 the description of a contribution wraps around its row, and its due month is YYYYMM:
+#   Cont. for the Due-Month / Mar-2025 01-04-2025 CR 1,00,000 15,000 ... / 202504
+_WRAPPED_START = re.compile(r"Cont\.\s+For\s+(?:the\s+)?Due-Month$", re.IGNORECASE)
+_CREDIT_ROW = re.compile(r"([A-Za-z]{3}-\d{4}\s+\d{2}-\d{2}-\d{4}\s+CR)\s+([\d,\s]+)$")
+
+
+def _join_wrapped(lines: list[str]) -> list[str]:
+    """Each contribution on one line, with the due month as MMYYYY, as in the earlier layout."""
+    lines = [line.strip() for line in lines]
+    joined, i = [], 0
+    while i < len(lines):
+        row = _CREDIT_ROW.match(lines[i + 1]) if i + 2 < len(lines) and _WRAPPED_START.match(lines[i]) else None
+        due = re.fullmatch(r"(\d{4})(\d{2})", lines[i + 2]) if row else None
+        if due:
+            joined.append(f"{row[1]} Cont. For Due-Month {due[2]}{due[1]} {row[2]}")
+            i += 3
+        else:
+            joined.append(lines[i])
+            i += 1
+    return joined
+
+
+_THREE_AMOUNTS = r".*?\s([\d,]+)\s+([\d,]+)\s+([\d,]+)$"
+_PRINTED = {
+    "opening": re.compile(r"OB\s+Int\.\s+Updated upto\b" + _THREE_AMOUNTS),
+    "contributions": re.compile(r"Total\s+Contributions\b" + _THREE_AMOUNTS, re.IGNORECASE),
+    "transfers": re.compile(r"Total\s+Transfer-Ins\b" + _THREE_AMOUNTS, re.IGNORECASE),
+    "withdrawals": re.compile(r"Total\s+Withdrawals\b" + _THREE_AMOUNTS, re.IGNORECASE),
+    "closing": re.compile(r"Closing Balance\b" + _THREE_AMOUNTS, re.IGNORECASE),
+}
+_COLUMNS = ("employee", "employer", "pension")
+_TDS_MAX_RATE = 0.20            # s.206AA, without a valid PAN; otherwise 10%
+
+
+def _printed_totals(lines: list[str]) -> dict[str, tuple[float, ...]]:
+    found = {}
+    for line in lines:
+        for key, pattern in _PRINTED.items():
+            if m := pattern.match(line):
+                found[key] = tuple(_parse_amount(x) or 0.0 for x in m.groups())
+    return found
+
+
+def _column(notes: str) -> int:
+    return 2 if is_pension(notes) else 1 if "Employer" in notes else 0
 
 
 def _parse_ddmmyyyy(s: str) -> Optional[date]:
@@ -144,7 +195,7 @@ class EPFPDFImporter(BaseImporter):
                 # Only parse page 1 — page 2 contains taxable-breakdown data with
                 # different interest splits that would create duplicate transactions.
                 page1_text = pdf.pages[0].extract_text() or ""
-                all_lines = page1_text.splitlines()
+                all_lines = _join_wrapped(page1_text.splitlines())
 
             # Extract metadata (also present on page 1)
             member_id = self._extract_member_id(all_lines)
@@ -167,6 +218,7 @@ class EPFPDFImporter(BaseImporter):
             result.transactions = transactions
             result.grand_total_emp_deposit = grand_total_emp
             result.grand_total_er_deposit = grand_total_er
+            self._check_against_totals(result, all_lines)
             result.net_balance_inr = 0.0  # EPF returns are computed from transactions
 
         except Exception as e:
@@ -174,6 +226,49 @@ class EPFPDFImporter(BaseImporter):
             result.errors.append(f"Parse error: {e}")
 
         return result
+
+    def _check_against_totals(self, result: EPFImportResult, lines: list[str]) -> None:
+        """The rows read must explain the printed closing balance; what they do not is TDS or a warning."""
+        printed = _printed_totals(lines)
+        if "opening" not in printed or "closing" not in printed:
+            result.warnings.append("The passbook shows no opening and closing balance to check its rows against.")
+            return
+        none = (0.0, 0.0, 0.0)
+        sums = {"CONTRIBUTION": [0.0] * 3, "TRANSFER_IN": [0.0] * 3, "INTEREST": [0.0] * 3}
+        for t in result.transactions:
+            if t.txn_type in ("CONTRIBUTION", "INTEREST"):
+                kind = "TRANSFER_IN" if t.notes.startswith("Transfer In") else t.txn_type
+                sums[kind][_column(t.notes)] += -t.amount_inr if t.txn_type == "CONTRIBUTION" else t.amount_inr
+        problems = [
+            f"EPF {what}, {_COLUMNS[i]}: the rows add up to {sums[kind][i]:,.0f}, the passbook says {printed[key][i]:,.0f}."
+            for kind, key, what in (("CONTRIBUTION", "contributions", "contributions"), ("TRANSFER_IN", "transfers", "transfers in"))
+            if key in printed for i in range(3) if abs(sums[kind][i] - printed[key][i]) > 1
+        ]
+        withdrawn = printed.get("withdrawals", none)
+        short = [printed["opening"][i] + sum(s[i] for s in sums.values()) - withdrawn[i] - printed["closing"][i] for i in range(3)]
+        interest = [t for t in result.transactions if t.notes == "Employee Interest"]
+        if not problems and any(abs(x) > 1 for x in short):
+            if (len(interest) == 1 and abs(short[1]) <= 1 and abs(short[2]) <= 1 and not any(withdrawn)
+                    and 1 < short[0] <= interest[0].amount_inr * _TDS_MAX_RATE
+                    and not any(t.notes == "TDS Deduction" for t in result.transactions)):
+                result.transactions.append(self._unlisted_tds(result.member_id, interest[0], short[0]))
+                result.notes.append(
+                    f"The employee balance is Rs {short[0]:,.0f} less than its rows add up to. Recorded as TDS on interest: "
+                    "check it against Form 26AS.")
+            else:
+                problems = [f"EPF closing balance, {_COLUMNS[i]}: the rows lead to {printed['closing'][i] + short[i]:,.0f}, "
+                            f"the passbook says {printed['closing'][i]:,.0f}." for i in range(3) if abs(short[i]) > 1]
+        result.warnings.extend(problems)
+        if result.transactions:
+            result.epf_closing = EPFClosing(result.member_id, max(t.date for t in result.transactions),
+                                            printed["closing"][0] + printed["closing"][1], printed["closing"][2],
+                                            with_interest=bool(interest))
+
+    @staticmethod
+    def _unlisted_tds(member_id: str, interest: ParsedTransaction, amount: float) -> ParsedTransaction:
+        # Same ID as a printed TDS row, should a later passbook list it.
+        return replace(interest, amount_inr=-amount, notes="TDS Deduction",
+                       txn_id=_sha256_id("epf", member_id, "TDS_EMP", interest.date.isoformat(), round(amount * 100), ""))
 
     def _extract_member_id(self, lines: list[str]) -> Optional[str]:
         """Extract member ID from 'Member ID/Name PYKRPXXX / NAME' line."""
@@ -396,7 +491,7 @@ class EPFPDFImporter(BaseImporter):
                 continue
 
             # --- TDS deduction row ---
-            # Format: "Deduction of TDS on int on EE Cont Amt above 2.5 L -660 0 0"
+            # Format: "Deduction of TDS on int on EE Cont Amt above 2.5 L -500 0 0"
             # Only on page 1; appears after the interest row for that year.
             tds_m = re.match(r"Deduction of TDS\b.*?([-\d,]+)\s+([-\d,]+)\s+([-\d,]+)\s*$", line)
             if tds_m:
@@ -480,7 +575,7 @@ class EPFPDFImporter(BaseImporter):
             # These are CR rows that do NOT contain "Cont. For".
             # We extract the last 5 number tokens as [emp_wages, er_wages, emp_epf, er_epf, eps].
             cr_m = re.match(r"[A-Za-z]{3}-\d{4}\s+(\d{2}-\d{2}-\d{4})\s+CR\b", line)
-            if cr_m and "Cont. For" not in line:
+            if cr_m and "cont. for" not in line.lower():
                 txn_date = _parse_ddmmyyyy(cr_m.group(1))
                 if txn_date is None:
                     continue

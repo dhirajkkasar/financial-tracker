@@ -7,6 +7,7 @@ Routes import factory functions from this module and use them with Depends().
 Rule: No route file should contain `db: Session = Depends(get_db)` directly
 after migration. All data access goes through a service factory from this file.
 """
+import logging
 import os
 from datetime import datetime
 from typing import Optional
@@ -55,6 +56,7 @@ def get_uow_factory(db: Session = Depends(get_db)) -> IUnitOfWorkFactory:
 # Import orchestrator singletons (TTL-based store, stateless bus)
 # ---------------------------------------------------------------------------
 
+logger = logging.getLogger(__name__)
 _preview_store = PreviewStore(ttl_minutes=15)
 _event_bus = SyncEventBus()
 
@@ -109,18 +111,34 @@ def get_notifier() -> INotifier:
     return MacNotifier() if os.getenv("INBOX_SYNC_ENABLED", "0") == "1" else NullNotifier()
 
 
+def fill_epf_months(db: Session) -> None:
+    """The recurring EPF contribution, where it is enabled. A failure must not stop what runs after it."""
+    if os.getenv("EPF_AUTOFILL_ON_STARTUP", "0") != "1":
+        return
+    try:
+        EPFAutoContribService(db).backfill_missing_contributions()
+    except Exception as exc:
+        db.rollback()
+        logger.warning("EPF auto-fill failed: %s", exc)
+
+
 def get_statement_check_service(
     db: Session = Depends(get_db),
     inbox: InboxService = Depends(get_inbox_service),
     backup: IBackup = Depends(get_backup),
     notifier: INotifier = Depends(get_notifier),
 ) -> StatementCheckService:
+    def after_save():
+        fill_epf_months(db)
+        return SnapshotService(db).take_snapshot()
+
     return StatementCheckService(inbox=inbox, workspace=Workspace(db, get_import_orchestrator), backup=backup,
-                                 after_save=SnapshotService(db).take_snapshot, notifier=notifier)
+                                 after_save=after_save, notifier=notifier)
 
 
 def _scheduler(db: Session, statements, notifier: Optional[INotifier] = None) -> Scheduler:
     def prices():
+        fill_epf_months(db)
         PriceService(db).refresh_all()
         return SnapshotService(db).take_snapshot()
 
@@ -174,6 +192,7 @@ from app.services.fd_detail_service import FDDetailService
 from app.services.interest_rate_service import InterestRateService
 from app.services.important_data_service import ImportantDataService
 from app.services.price_service import PriceService
+from app.services.epf_auto_contrib_service import EPFAutoContribService
 from app.services.snapshot_service import SnapshotService
 from app.services.tax_service import TaxService
 from app.services.corp_actions_service import CorpActionsService

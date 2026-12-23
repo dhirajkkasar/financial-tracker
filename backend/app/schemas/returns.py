@@ -41,6 +41,8 @@ class ReturnResponse(BaseModel):
     # FD/RD tax fields
     taxable_interest: Optional[float] = None
     potential_tax_30pct: Optional[float] = None
+    # EPF: paid into the pension scheme (EPS), in none of the figures above
+    pension_contributed: Optional[float] = None
     # Price cache metadata
     price_is_stale: Optional[bool] = None
     price_fetched_at: Optional[str] = None  # ISO datetime string

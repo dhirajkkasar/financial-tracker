@@ -285,3 +285,13 @@ def test_a_112a_gain_above_the_limit_is_refused():
     draft.gross = {**draft.gross, "ltcg_112a": 200_000.0}
     with pytest.raises(ValueError, match="1.25L"):
         _build(draft, inp)
+
+
+def test_taxable_epf_interest_has_its_own_line():
+    inp = _input()
+    summary = {**EMPTY_SUMMARY, "interest": {"assets": [{"asset_type": "FD", "interest": 5_000.0},
+                                                       {"asset_type": "EPF", "interest": 12_345.4}]}}
+    doc = _build(assemble_draft(inp, summary), inp)
+    rows = _body(doc)["ITR1_IncomeDeductions"]["OthersInc"]["OthersIncDtlsOthSrc"]
+    assert {r["OthSrcNatureDesc"]: r["OthSrcOthAmount"] for r in rows} == {"SAV": 10_000, "IFD": 5_000, "10(12)(iP)": 12_345}
+    _assert_valid(doc)

@@ -1,72 +1,44 @@
 'use client'
-
-import { useRef, useState, useEffect } from 'react'
 import { useMembers } from '@/context/MemberContext'
-import { Skeleton } from '@/components/ui/Skeleton'
+import { usePopover } from '@/components/ui/usePopover'
 
-function maskPan(pan: string): string {
-  return pan.length >= 6 ? `XXXX${pan.slice(4, 8)}${pan.slice(-1)}` : pan
-}
-
+/** Whose holdings the page shows. */
 export default function MemberSelector() {
   const { members, selectedMemberIds, setSelectedMemberIds, loading } = useMembers()
-  const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
+  const { open, setOpen, ref } = usePopover()
+  if (loading || members.length < 2) return null
 
-  useEffect(() => {
-    function handleClick(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
-    }
-    document.addEventListener('mousedown', handleClick)
-    return () => document.removeEventListener('mousedown', handleClick)
-  }, [])
-
-  if (loading) return <Skeleton className="h-8 w-28" />
-  if (members.length === 0) return null
-
-  const allSelected = selectedMemberIds.length === members.length
-  const label = allSelected
-    ? 'All'
-    : selectedMemberIds.length === 1
-      ? (members.find((m) => m.id === selectedMemberIds[0])?.name ?? 'Select')
-      : `${selectedMemberIds.length} Members`
+  const everyone = selectedMemberIds.length === members.length
+  const label = everyone ? 'Everyone'
+    : selectedMemberIds.length === 1 ? members.find((m) => m.id === selectedMemberIds[0])?.name ?? 'Choose'
+    : `${selectedMemberIds.length} people`
+  const all = () => setSelectedMemberIds(members.map((m) => m.id))
 
   function toggle(id: number) {
-    const next = selectedMemberIds.includes(id)
-      ? selectedMemberIds.filter((x) => x !== id)
-      : [...selectedMemberIds, id]
-    setSelectedMemberIds(next.length === 0 ? members.map((m) => m.id) : next)
+    const next = selectedMemberIds.includes(id) ? selectedMemberIds.filter((x) => x !== id) : [...selectedMemberIds, id]
+    if (next.length === 0) all()
+    else setSelectedMemberIds(next)
   }
-
-  if (members.length === 1) return null
 
   return (
     <div ref={ref} className="relative">
-      <button
-        onClick={() => setOpen(!open)}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        title="Whose holdings to show"
-        className="whitespace-nowrap px-3 py-1.5 text-sm rounded-md border border-border bg-card text-primary hover:bg-border transition-colors"
-      >
-        {label} ▾
+      <button onClick={() => setOpen(!open)} aria-expanded={open} aria-label={`Whose holdings: ${label}`} className="ctl max-w-40">
+        <span className="truncate">{label}</span><span className="chev chev-down" aria-hidden />
       </button>
       {open && (
-        <div className="absolute right-0 mt-1 w-56 rounded-md border border-border bg-card shadow-lg z-50">
+        <div className="absolute right-0 z-50 mt-2 w-72 rounded-xl border border-border bg-card p-2 shadow-lg">
+          <button onClick={() => { all(); setOpen(false) }} className="flex w-full items-center rounded-lg px-3 py-2.5 text-left font-medium hover:bg-soft">
+            Everyone
+          </button>
           {members.map((m) => (
-            <label
-              key={m.id}
-              className="flex items-center gap-2 px-3 py-2 text-sm hover:bg-border cursor-pointer"
-            >
-              <input
-                type="checkbox"
-                checked={selectedMemberIds.includes(m.id)}
-                onChange={() => toggle(m.id)}
-                className="rounded"
-              />
-              <span className="text-primary">{m.name}</span>
-              <span className="text-secondary text-xs ml-auto">{maskPan(m.pan)}</span>
-            </label>
+            <div key={m.id} className="flex items-center rounded-lg hover:bg-soft">
+              <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 px-3 py-2.5">
+                <input type="checkbox" className="size-4 accent-gold" checked={selectedMemberIds.includes(m.id)} onChange={() => toggle(m.id)} />
+                <span className="truncate">{m.name}</span>
+              </label>
+              <button className="lnk px-3 py-2 text-sm" aria-label={`Only ${m.name}`}
+                onClick={() => { setSelectedMemberIds([m.id]); setOpen(false) }}>Only</button>
+            </div>
           ))}
         </div>
       )}

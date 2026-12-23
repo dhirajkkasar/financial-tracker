@@ -59,7 +59,7 @@ export function MemberProvider({ children }: { children: ReactNode }) {
   return (
     <MemberContext.Provider value={{ members, selectedMemberIds, setSelectedMemberIds, loading, error }}>
       {error && !loading && (
-        <div className="mx-auto max-w-7xl px-4 pt-4">
+        <div className="wrap pt-4">
           <div className="flex items-center justify-between gap-3 rounded-xl border border-loss/30 bg-loss-subtle/40 px-4 py-3 text-sm">
             <p className="text-loss">Couldn&apos;t load members: {error}</p>
             <button

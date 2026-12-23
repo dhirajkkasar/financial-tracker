@@ -229,3 +229,10 @@ class TaxRuleResolver:
             if buy_date is None or buy_date < cutoff:
                 return False
         return True
+
+
+def next_advance_tax_date(today: date) -> Optional[date]:
+    """The next instalment date in the financial year of ``today``; None once 15 March has passed."""
+    start = today.year if today.month >= 4 else today.year - 1
+    dates = (date(start, 6, 15), date(start, 9, 15), date(start, 12, 15), date(start + 1, 3, 15))
+    return next((d for d in dates if d >= today), None)

@@ -46,3 +46,21 @@ def test_database_in_use_gains_import_batches_and_keeps_its_rows(tmp_path):
         for model in (ImportBatch, ImportChange, InboxFile, InboxMessage, MemberAddress):
             columns = {r[1] for r in conn.execute(f"pragma table_info({model.__tablename__})")}
             assert columns == {c.name for c in model.__table__.columns}
+
+
+def test_household_data_survives_the_goal_and_target_migrations(tmp_path):
+    """Goals keep their rows and gain a monthly amount; the new tables match their models."""
+    from app.models import AllocationPlan, Goal, StatementReminder, TaxPayment
+
+    db = tmp_path / "used.db"
+    _upgrade(db, "a7c2e9d4b6f1")
+    with sqlite3.connect(db) as conn:
+        conn.execute("insert into goals (name, target_amount_inr, target_date, assumed_return_pct, created_at) "
+                     "values ('Retirement', 100, '2040-01-01', 9.5, '2026-01-01 00:00:00')")
+    _upgrade(db)
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("select name, assumed_return_pct, monthly_contribution_inr from goals").fetchall() == [
+            ("Retirement", 9.5, 0)]
+        for model in (AllocationPlan, Goal, StatementReminder, TaxPayment):
+            columns = {r[1] for r in conn.execute(f"pragma table_info({model.__tablename__})")}
+            assert columns == {c.name for c in model.__table__.columns}

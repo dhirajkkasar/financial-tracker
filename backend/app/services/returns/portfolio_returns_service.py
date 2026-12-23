@@ -3,17 +3,19 @@ PortfolioReturnsService — Orchestrates portfolio-level aggregations using stra
 """
 import logging
 from dataclasses import dataclass
-from datetime import date
-from typing import Optional
+from datetime import date, timedelta
+from typing import Callable, Optional
 
 from sqlalchemy.orm import Session
 
-from app.engine.allocation import compute_allocation, find_top_gainers
+from app.engine.allocation import check_targets, compare_with_targets, compute_allocation, find_top_gainers
 from app.engine.lot_helper import LotHelper
+from app.engine.net_worth_history import TrackedHolding
 from app.engine.returns import compute_xirr, compute_absolute_return
-from app.middleware.error_handler import NotFoundError
+from app.middleware.error_handler import NotFoundError, ValidationError
 from app.repositories.unit_of_work import UnitOfWork, IUnitOfWorkFactory
 from app.schemas.responses.returns import AssetReturnsResponse
+from app.services.imports.nps_reconciler import scheme_key
 from app.services.returns.strategies.registry import IReturnsStrategyRegistry
 
 logger = logging.getLogger(__name__)
@@ -47,13 +49,30 @@ def _transform_strategy_response_to_api(response: dict) -> dict:
 # (12-month term, taxable interest, exempt redemption), but to the investor it is gold.
 _REPORTED_AS = {"SGB": "GOLD"}
 
+# One heading on the Holdings page for types that are the same thing to the investor
+_LISTED_UNDER = {"RD": "FD", "RSU": "STOCK_US"}
+
 
 def _reported_type(asset_type: str) -> str:
     return _REPORTED_AS.get(asset_type, asset_type)
 
 
+def _reported_class(asset) -> str:
+    """What the holding is invested in. An NPS equity scheme (E) holds shares; every NPS scheme is stored as
+    DEBT, which its tax strategy is keyed by."""
+    if asset.asset_type.value == "NPS":
+        key = scheme_key(asset.name, asset.identifier)
+        if key and key[1] == "E":
+            return "EQUITY"
+    return asset.asset_class.value
+
+
+_IST_AHEAD = timedelta(hours=5, minutes=30)      # created_at is UTC, every other date is local
+
+
 @dataclass
 class _Holding:
+    asset: object
     asset_type: str
     is_active: bool
     response: AssetReturnsResponse
@@ -83,6 +102,30 @@ def _totals(holdings: list[_Holding]) -> _Totals:
         alltime_pnl=round(sum(alltime), 2) if alltime else None,
         xirr=compute_xirr(flows) if len(flows) >= 2 else None,
     )
+
+
+def _money_in_and_out(holding: _Holding) -> tuple[Optional[float], Optional[float]]:
+    """(put in, cashed out) over the holding's life; None when the history cannot support a figure."""
+    if not holding.cashflows:
+        return None, None
+    return (round(-sum(a for _, a in holding.cashflows if a < 0), 2),
+            round(sum(a for _, a in holding.cashflows if a > 0), 2))
+
+
+def _group_totals(holdings: list[_Holding]) -> dict:
+    """The figures of a heading or total row, and those of its closed holdings alone."""
+    t, closed = _totals(holdings), [h for h in holdings if not h.is_active]
+    c, moved = _totals(closed), [_money_in_and_out(h) for h in closed]
+    return {
+        "invested": t.invested, "current_value": t.current_value, "current_pnl": t.current_pnl,
+        "alltime_pnl": t.alltime_pnl, "xirr": t.xirr,
+        "open_count": len(holdings) - len(closed), "closed_count": len(closed),
+        "closed": {
+            "put_in": round(sum(p or 0.0 for p, _ in moved), 2),
+            "cashed_out": round(sum(o or 0.0 for _, o in moved), 2),
+            "alltime_pnl": c.alltime_pnl, "xirr": c.xirr,
+        },
+    }
 
 
 class PortfolioReturnsService:
@@ -163,8 +206,67 @@ class PortfolioReturnsService:
             except Exception as e:
                 logger.warning("Error computing returns for asset %d: %s", asset.id, str(e))
                 continue
-            holdings.append(_Holding(_reported_type(asset_type), asset.is_active, response, cashflows))
+            holdings.append(_Holding(asset, _reported_type(asset_type), asset.is_active, response, cashflows))
         return holdings
+
+    def get_holdings(self, asset_types: Optional[list[str]] = None, member_ids: Optional[list[int]] = None) -> dict:
+        """Every holding, open and closed, and the totals by type, class and owner."""
+        by: dict[str, Callable] = {
+            "asset_type": lambda h: _LISTED_UNDER.get(h.asset_type, h.asset_type),
+            "asset_class": lambda h: _reported_class(h.asset),
+            "member": lambda h: str(h.asset.member_id),
+        }
+        with self._uow_factory() as uow:
+            holdings = self._compute_holdings(uow, member_ids, asset_types)
+            groups = {}
+            for name, key_of in by.items():
+                grouped: dict[str, list[_Holding]] = {}
+                for h in holdings:
+                    grouped.setdefault(key_of(h), []).append(h)
+                groups[name] = [{"key": key, **_group_totals(rows)} for key, rows in grouped.items()]
+            return {
+                "holdings": [self._holding_row(h, uow) for h in holdings],
+                "groups": groups,
+                "total": _group_totals(holdings),
+            }
+
+    def _holding_row(self, h: _Holding, uow) -> dict:
+        r, asset = h.response, h.asset
+        put_in, cashed_out = _money_in_and_out(h)
+        row = {
+            "asset_id": asset.id, "name": asset.name, "asset_type": h.asset_type,
+            "asset_class": _reported_class(asset), "member_id": asset.member_id, "is_active": h.is_active,
+            "scheme_category": asset.scheme_category,
+            "invested": r.invested if h.is_active else None,
+            "current_value": r.current_value if h.is_active else None,
+            "current_pnl": r.current_pnl if h.is_active else None,
+            "put_in": put_in, "cashed_out": cashed_out, "alltime_pnl": r.alltime_pnl, "xirr": r.xirr,
+            "message": r.message, "price_is_stale": r.price_is_stale if h.is_active else None,
+        }
+        if not h.is_active:
+            row["closed_on"] = self._closed_on(h, uow)
+        if asset.asset_type.value in {"FD", "RD"} and (fd := uow.fd.get_by_asset_id(asset.id)):
+            row.update(opened_on=fd.start_date, matures_on=fd.maturity_date, maturity_amount=r.maturity_amount)
+            if h.is_active:
+                row["days_to_maturity"] = r.days_to_maturity
+        if asset.asset_type.value in {"REAL_ESTATE", "PPF"}:
+            row["valued_on"] = max((v.date for v in uow.valuations.list_by_asset(asset.id)), default=None)
+        return row
+
+    @staticmethod
+    def _closed_on(h: _Holding, uow) -> Optional[date]:
+        if h.cashflows:
+            return max(h.cashflows)[0]
+        return max((t.date for t in uow.transactions.list_by_asset(h.asset.id)), default=None)
+
+    def tracked_holdings(self, member_ids: Optional[list[int]] = None) -> list[TrackedHolding]:
+        """Each holding's cashflows and the day it was entered, for the history of the money put in."""
+        with self._uow_factory() as uow:
+            return [
+                TrackedHolding((h.asset.created_at + _IST_AHEAD).date(), h.cashflows,
+                               None if h.is_active else self._closed_on(h, uow))
+                for h in self._compute_holdings(uow, member_ids)
+            ]
 
     def get_breakdown(self, member_ids: Optional[list[int]] = None) -> dict:
         """One row per asset type: invested/current/current P&L from open holdings;
@@ -191,9 +293,10 @@ class PortfolioReturnsService:
         return {"breakdown": breakdown}
 
     def get_allocation(self, member_ids: Optional[list[int]] = None) -> dict:
-        """Portfolio allocation by asset class with percentages.
+        """Portfolio allocation by asset class with percentages, and the household's targets.
 
-        Only contains the 4 canonical classes: EQUITY, DEBT, GOLD, REAL_ESTATE.
+        ``plan`` leaves real estate out of the shares. Targets are for everyone's holdings together, so they
+        are compared only when nobody is left out.
         """
         with self._uow_factory() as uow:
             assets = uow.assets.list(active=True, member_ids=member_ids)
@@ -207,7 +310,7 @@ class PortfolioReturnsService:
 
                     current_value = response.current_value
                     if current_value and current_value > 0:
-                        asset_class = asset.asset_class.value
+                        asset_class = _reported_class(asset)
                         entries.append({
                             "asset_class": asset_class,
                             "current_value": current_value,
@@ -215,7 +318,26 @@ class PortfolioReturnsService:
                 except Exception as e:
                     logger.warning("Error computing allocation for asset %d: %s", asset.id, str(e))
 
-            return compute_allocation(entries)
+            targets, band = uow.allocation_plan.get()
+            everyone = member_ids is None or {m.id for m in uow.members.list_all()} <= set(member_ids)
+
+        allocation = compute_allocation(entries)
+        rows = {a["asset_class"]: a for a in allocation["allocations"]}
+        property_ = rows.pop("REAL_ESTATE", None)
+        allocation["plan"] = {
+            "targets_apply": everyone,
+            "band": band,
+            "classes": compare_with_targets({c: a["value_inr"] for c, a in rows.items()}, targets if everyone else {}, band),
+            "real_estate": property_ and {"value_inr": property_["value_inr"], "pct_of_total": property_["pct_of_total"]},
+        }
+        return allocation
+
+    def save_targets(self, targets: dict[str, int], band: int) -> None:
+        problem = check_targets(targets, band)
+        if problem:
+            raise ValidationError(problem)
+        with self._uow_factory() as uow:
+            uow.allocation_plan.save(targets, band)
 
     def get_gainers(self, n: int = 5, member_ids: Optional[list[int]] = None) -> dict:
         """Return top N gainers and top N losers by absolute return %."""
@@ -230,8 +352,9 @@ class PortfolioReturnsService:
                     response = strategy.compute(asset, uow)
 
                     invested = response.invested or 0.0
-                    current = response.current_value or 0.0
-                    abs_pct = ((current - invested) / invested * 100) if invested > 0 else None
+                    current = response.current_value
+                    # without a price there is no return to rank, rather than a loss of everything
+                    abs_pct = ((current - invested) / invested * 100) if invested > 0 and current is not None else None
 
                     entries.append({
                         "asset_id": asset.id,

@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { Asset, AssetType, Transaction, Valuation, FDDetail, Goal, GoalAllocation, ReturnResult, OverviewReturns, BreakdownResponse, LotsResponse, PaginatedTransactions, AllocationResponse, GainersResponse, FamilyCard, FamilyCardInput, MissingFamilyCard, BulkReturnResponse, TaxSummaryResponse, UnrealisedResponse, HarvestResponse, PortfolioSnapshot, ItrReturnSummary, ItrReadiness, ItrReturnDetail, ItrDraft, ItrInput, ItrValidation, ItrFiledImport, ItrForm16Upload, CheckResult, ImportBatch, InboxFile, InboxFileStatus, MissingStatement, ScheduleStatus } from '@/types'
+import { AllocationTargets, Asset, AssetType, Transaction, Valuation, FDDetail, Goal, GoalInput, GoalProjection, HoldingShares, HoldingsResponse, ReturnResult, OverviewReturns, LotsResponse, PaginatedTransactions, AllocationResponse, GainersResponse, FamilyCard, FamilyCardInput, MissingFamilyCard, TaxPayment, TaxPaymentInput, TaxSummaryResponse, HarvestResponse, PortfolioSnapshot, ItrReturnSummary, ItrReadiness, ItrReturnDetail, ItrDraft, ItrInput, ItrValidation, ItrFiledImport, ItrForm16Upload, CheckResult, ImportBatch, InboxFile, InboxFileStatus, MissingStatement, ScheduleStatus } from '@/types'
 import { Member } from '@/constants'
 
 export class ApiError extends Error {
@@ -47,6 +47,8 @@ client.interceptors.response.use(
   }
 )
 
+const membersParam = (memberIds?: number[]) => (memberIds?.length ? { member_ids: memberIds.join(',') } : {})
+
 export const api = {
   members: {
     list: (): Promise<Member[]> => client.get('/members').then((r) => r.data),
@@ -82,6 +84,9 @@ export const api = {
   valuations: {
     list: (assetId: number) =>
       client.get<Valuation[]>(`/assets/${assetId}/valuations`).then((r) => r.data),
+    /** Typed values carry a risk: without `confirm` the answer is a CONFIRMATION_NEEDED error that explains it. */
+    create: (assetId: number, data: { date: string; value_inr: number }, confirm: boolean) =>
+      client.post<Valuation>(`/assets/${assetId}/valuations`, data, { params: confirm ? { confirm: true } : {} }).then((r) => r.data),
   },
   fdDetail: {
     get: (assetId: number) =>
@@ -96,20 +101,20 @@ export const api = {
       if (memberIds?.length) params.member_ids = memberIds.join(',')
       return client.get<OverviewReturns>('/returns/overview', { params }).then((r) => r.data)
     },
-    breakdown: (memberIds?: number[]) =>
-      client.get<BreakdownResponse>('/returns/breakdown', {
-        params: memberIds?.length ? { member_ids: memberIds.join(',') } : {},
+    holdings: (types?: AssetType[], memberIds?: number[]) =>
+      client.get<HoldingsResponse>('/returns/holdings', {
+        params: { ...(types?.length ? { types: types.join(',') } : {}), ...membersParam(memberIds) },
       }).then((r) => r.data),
     lots: (assetId: number, openPage = 1, matchedPage = 1, pageSize = 10) =>
       client.get<LotsResponse>(`/assets/${assetId}/returns/lots`, {
         params: { open_page: openPage, matched_page: matchedPage, page_size: pageSize },
       }).then((r) => r.data),
-    bulk: (assetIds: number[]) =>
-      client.get<BulkReturnResponse>('/returns/bulk', { params: { asset_ids: assetIds.join(',') } }).then((r) => r.data),
     allocation: (memberIds?: number[]) =>
       client.get<AllocationResponse>('/overview/allocation', {
         params: memberIds?.length ? { member_ids: memberIds.join(',') } : {},
       }).then((r) => r.data),
+    saveTargets: (targets: AllocationTargets, band: number) =>
+      client.put<AllocationResponse>('/overview/allocation/targets', { targets, band }).then((r) => r.data),
     gainers: (n = 5, memberIds?: number[]) =>
       client.get<GainersResponse>('/overview/gainers', {
         params: memberIds?.length ? { n, member_ids: memberIds.join(',') } : { n },
@@ -118,8 +123,13 @@ export const api = {
   goals: {
     list: () => client.get<Goal[]>('/goals').then((r) => r.data),
     get: (id: number) => client.get<Goal>(`/goals/${id}`).then((r) => r.data),
-    allocations: (goalId: number) =>
-      client.get<GoalAllocation[]>(`/goals/${goalId}/allocations`).then((r) => r.data),
+    create: (data: GoalInput) => client.post<Goal>('/goals', data).then((r) => r.data),
+    update: (id: number, data: Partial<GoalInput>) => client.put<Goal>(`/goals/${id}`, data).then((r) => r.data),
+    delete: (id: number) => client.delete(`/goals/${id}`).then(() => undefined),
+    /** Where the goal ends up with other numbers. Saves nothing. */
+    tryProjection: (id: number, monthly: number, returnPct: number) =>
+      client.get<GoalProjection>(`/goals/${id}/projection`, { params: { monthly, return_pct: returnPct } }).then((r) => r.data),
+    shareOut: (holdings: HoldingShares[]) => client.put<Goal[]>('/goals/allocations', { holdings }).then((r) => r.data),
   },
   importantData: {
     list: () => client.get<FamilyCard[]>('/important-data').then((r) => r.data),
@@ -135,8 +145,9 @@ export const api = {
       client.get<TaxSummaryResponse>('/tax/summary', { params: { fy, member_id: memberId } }).then((r) => r.data),
     setIncome: (fy: string, memberId: number, totalIncomeInr: number) =>
       client.put('/tax/income', { fy, member_id: memberId, total_income_inr: totalIncomeInr }).then((r) => r.data),
-    unrealised: (memberId: number) =>
-      client.get<UnrealisedResponse>('/tax/unrealised', { params: { member_id: memberId } }).then((r) => r.data),
+    addPayment: (fy: string, memberId: number, data: TaxPaymentInput) =>
+      client.post<TaxPayment>('/tax/payments', { fy, member_id: memberId, ...data }).then((r) => r.data),
+    deletePayment: (id: number) => client.delete(`/tax/payments/${id}`).then(() => undefined),
     harvestOpportunities: (memberId: number) =>
       client.get<HarvestResponse>('/tax/harvest-opportunities', { params: { member_id: memberId } }).then((r) => r.data),
   },
@@ -145,7 +156,10 @@ export const api = {
     files: (status?: InboxFileStatus) =>
       client.get<InboxFile[]>('/inbox/files', { params: status ? { status } : {} }).then((r) => r.data),
     missing: () => client.get<MissingStatement[]>('/inbox/missing').then((r) => r.data),
-    check: () => client.post<CheckResult>('/inbox/check').then((r) => r.data),
+    remindLater: (memberId: number, kind: string) =>
+      client.post<{ hidden_until: string }>('/inbox/missing/later', { member_id: memberId, kind }).then((r) => r.data),
+    // opens every waiting email and imports it on a copy first, which takes far longer than other calls
+    check: () => client.post<CheckResult>('/inbox/check', null, { timeout: 300000 }).then((r) => r.data),
     approve: (fileId: number, memberId?: number) =>
       client.post<InboxFile>(`/inbox/files/${fileId}/approve`, null, { params: memberId ? { member_id: memberId } : {} }).then((r) => r.data),
     dismiss: (fileId: number) => client.post<InboxFile>(`/inbox/files/${fileId}/dismiss`).then((r) => r.data),
@@ -192,7 +206,7 @@ export const api = {
       }).then((r) => r.data)
     },
     fillForeignValues: (id: number) =>
-      client.post<ItrForm16Upload>(`/itr/returns/${id}/foreign-values`).then((r) => r.data),
+      client.post<ItrForm16Upload>(`/itr/returns/${id}/foreign-values`, null, { timeout: 180000 }).then((r) => r.data),
     importFiled: (memberId: number, file: File) => {
       const form = new FormData()
       form.append('file', file)

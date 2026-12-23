@@ -1,15 +1,22 @@
 import logging
+from datetime import date
+from typing import Optional
+
+from app.engine.goal_projection import project
 from app.middleware.error_handler import NotFoundError, ValidationError
 from app.models.goal import GoalAllocation
 from app.repositories.unit_of_work import IUnitOfWorkFactory
 from app.schemas.goal import (
     GoalCreate, GoalUpdate, GoalResponse,
     GoalAllocationCreate, GoalAllocationUpdate,
-    GoalAllocationWithAsset,
+    GoalAllocationWithAsset, GoalProjectionResponse, HoldingShares,
 )
 from app.services.returns.portfolio_returns_service import PortfolioReturnsService
 
 logger = logging.getLogger(__name__)
+
+
+_PAISE = ("target_amount_inr", "monthly_contribution_inr")
 
 
 class GoalService:
@@ -70,8 +77,33 @@ class GoalService:
             current_value_inr=round(total_current, 2),
             remaining_inr=round(remaining, 2),
             progress_pct=round(progress_pct, 2),
+            monthly_contribution_inr=goal.monthly_contribution_inr / 100.0,
+            assumed_return_pct=goal.assumed_return_pct,
+            projection=self._projection(goal, total_current),
             allocations=allocs_out,
         )
+
+    @staticmethod
+    def _projection(goal, current: float, monthly: Optional[float] = None,
+                    return_pct: Optional[float] = None) -> GoalProjectionResponse:
+        p = project(
+            current=current,
+            monthly=goal.monthly_contribution_inr / 100.0 if monthly is None else monthly,
+            return_pct=goal.assumed_return_pct if return_pct is None else return_pct,
+            target=goal.target_amount_inr / 100.0, target_date=goal.target_date, today=date.today(),
+        )
+        return GoalProjectionResponse(
+            projected_inr=round(p.projected, 2), status=p.status,
+            extra_monthly_inr=None if p.extra_monthly is None else round(p.extra_monthly, 2),
+        )
+
+    def try_projection(self, goal_id: int, monthly: float, return_pct: float) -> GoalProjectionResponse:
+        """The projection with other numbers. Saves nothing."""
+        with self._uow_factory() as uow:
+            goal = uow.goals.get_by_id(goal_id)
+            if not goal:
+                raise NotFoundError(f"Goal {goal_id} not found")
+            return self._projection(goal, self._build_goal_response(goal, uow).current_value_inr, monthly, return_pct)
 
     def list_goals(self) -> list[GoalResponse]:
         with self._uow_factory() as uow:
@@ -81,7 +113,8 @@ class GoalService:
     def create_goal(self, body: GoalCreate) -> GoalResponse:
         with self._uow_factory() as uow:
             data = body.model_dump()
-            data["target_amount_inr"] = round(data["target_amount_inr"] * 100)
+            for field in _PAISE:
+                data[field] = round(data[field] * 100)
             goal = uow.goals.create(**data)
             return self._build_goal_response(goal, uow)
 
@@ -98,8 +131,9 @@ class GoalService:
             if not goal:
                 raise NotFoundError(f"Goal {goal_id} not found")
             update_data = body.model_dump(exclude_none=True)
-            if "target_amount_inr" in update_data:
-                update_data["target_amount_inr"] = round(update_data["target_amount_inr"] * 100)
+            for field in _PAISE:
+                if field in update_data:
+                    update_data[field] = round(update_data[field] * 100)
             goal = uow.goals.update(goal, **update_data)
             return self._build_goal_response(goal, uow)
 
@@ -108,7 +142,41 @@ class GoalService:
             goal = uow.goals.get_by_id(goal_id)
             if not goal:
                 raise NotFoundError(f"Goal {goal_id} not found")
+            shared = [a.asset.name for a in goal.allocations if self._sum_allocations(uow, a.asset_id, exclude_allocation_id=a.id)]
+            if shared:
+                raise ValidationError(
+                    f"{shared[0]}{f' and {len(shared) - 1} more' if len(shared) > 1 else ''} also counts towards another "
+                    "goal. Assign it in full to the goals that stay (Goals, Assign holdings), then delete this one."
+                )
             uow.goals.delete(goal)
+
+    def share_out(self, holdings: list[HoldingShares]) -> list[GoalResponse]:
+        """Replace the shares of the holdings given, all or none of them. The others keep theirs."""
+        with self._uow_factory() as uow:
+            goals = {g.id for g in uow.goals.list_all()}
+            for h in holdings:
+                asset = uow.assets.get_by_id(h.asset_id)
+                if not asset:
+                    raise NotFoundError(f"Asset {h.asset_id} not found")
+                shares = {goal: pct for goal, pct in h.shares.items() if pct}
+                unknown = set(shares) - goals
+                if unknown:
+                    raise NotFoundError(f"Goal {min(unknown)} not found")
+                if any(pct < 0 or pct > 100 or pct % 10 for pct in shares.values()):
+                    raise ValidationError(f"{asset.name}: shares go in steps of 10, from 0 to 100%.")
+                if shares and sum(shares.values()) != 100:
+                    raise ValidationError(f"{asset.name}: the shares add up to {sum(shares.values())}%. "
+                                          "They need to add up to 100%, or to nothing.")
+                stored = {a.goal_id: a for a in uow.goals.list_allocations_for_asset(h.asset_id)}
+                for goal_id, alloc in stored.items():
+                    if goal_id not in shares:
+                        uow.goals.delete_allocation(alloc)
+                for goal_id, pct in shares.items():
+                    if goal_id in stored:
+                        uow.goals.update_allocation(stored[goal_id], pct)
+                    else:
+                        uow.goals.create_allocation(goal_id=goal_id, asset_id=h.asset_id, allocation_pct=pct)
+        return self.list_goals()
 
     def list_allocations(self, goal_id: int) -> list[GoalAllocation]:
         with self._uow_factory() as uow:

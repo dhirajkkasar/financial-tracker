@@ -26,6 +26,7 @@ import yaml
 
 from app.engine.income_tax import (
     IncomeTaxConfig,
+    basic_exemption,
     compute_rebate_87a,
     load_income_tax_config,
 )
@@ -102,11 +103,6 @@ def _surcharge_rate_and_cap(total_income: float, config: IncomeTaxConfig) -> tup
         else:
             break
     return rate, cap
-
-
-def _basic_exemption(config: IncomeTaxConfig) -> float:
-    first = config.slabs[0] if config.slabs else None
-    return float(first.up_to_inr or 0.0) if first and first.rate_pct == 0 else 0.0
 
 
 def round_to_ten(amount: float) -> float:
@@ -205,7 +201,7 @@ def compute_return_tax(
 
     # A resident's unused basic exemption reduces special-rate gains (provisos to
     # s.111A(1), 112(1) and 112A(2)). Highest rate first, which costs least.
-    spare = max(0.0, _basic_exemption(config) - normal_income) if resident else 0.0
+    spare = max(0.0, basic_exemption(config) - normal_income) if resident else 0.0
 
     def _after_spare(gain: float) -> float:
         nonlocal spare

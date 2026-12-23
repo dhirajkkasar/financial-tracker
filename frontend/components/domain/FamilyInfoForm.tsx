@@ -22,7 +22,6 @@ interface Props {
   onClose: () => void
 }
 
-const inputClass = 'w-full rounded-lg border border-border bg-card px-3 py-1.5 text-sm text-primary focus:outline-none focus:ring-2 focus:ring-accent'
 
 let nextKey = 0
 const row = (name = '', value = ''): Row => ({ key: nextKey++, name, value })
@@ -83,12 +82,12 @@ export function FamilyInfoForm({ draft, members, onSave, onDelete, onClose }: Pr
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 print:hidden"
          onKeyDown={(e) => { if (e.key === 'Escape' && !busy) onClose() }}>
       <form onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="family-form-title"
-            className="my-8 w-full max-w-lg space-y-4 rounded-xl border border-border bg-card p-5 shadow-lg">
-        <h2 id="family-form-title" className="text-base font-semibold text-primary">{card ? `Edit ${card.label}` : 'Add a card'}</h2>
+            className="my-8 w-full max-w-xl space-y-4 rounded-xl border border-border bg-card p-5 shadow-lg">
+        <h2 id="family-form-title">{card ? `Edit ${card.label}` : 'Add a card'}</h2>
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="space-y-1 text-xs text-secondary">
+          <label className="space-y-1 text-sm text-secondary">
             <span>Kind</span>
-            <select value={category} className={inputClass} onChange={(e) => {
+            <select value={category} className="input" onChange={(e) => {
               const next = e.target.value as FamilyCardCategory
               setCategory(next)
               setRows(withUsualFields(rows, next))
@@ -96,54 +95,54 @@ export function FamilyInfoForm({ draft, members, onSave, onDelete, onClose }: Pr
               {Object.entries(CARD_KINDS).map(([id, kind]) => <option key={id} value={id}>{kind.label}</option>)}
             </select>
           </label>
-          <label className="space-y-1 text-xs text-secondary">
+          <label className="space-y-1 text-sm text-secondary">
             <span>Whose</span>
-            <select value={memberId ?? ''} className={inputClass}
+            <select value={memberId ?? ''} className="input"
                     onChange={(e) => setMemberId(e.target.value ? Number(e.target.value) : null)}>
               <option value="">Shared</option>
               {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
             </select>
           </label>
         </div>
-        <label className="block space-y-1 text-xs text-secondary">
+        <label className="block space-y-1 text-sm text-secondary">
           <span>Name</span>
-          <input autoFocus value={label} onChange={(e) => setLabel(e.target.value)} list="family-card-names" maxLength={255} className={inputClass} />
+          <input autoFocus value={label} onChange={(e) => setLabel(e.target.value)} list="family-card-names" maxLength={255} className="input" />
           <datalist id="family-card-names">{CARD_KINDS[category].names.map((n) => <option key={n} value={n} />)}</datalist>
         </label>
         <fieldset className="space-y-2">
-          <legend className="mb-1 text-xs text-secondary">Details. Leave out what you don&apos;t need, and never enter passwords or PINs.</legend>
+          <legend className="mb-1 text-sm text-secondary">Details. Leave out what you don&apos;t need, and never enter passwords or PINs.</legend>
           {rows.map((r) => (
             <div key={r.key} className="flex items-center gap-2">
               <input aria-label="Detail name" value={r.name} onChange={(e) => change(r.key, { name: e.target.value })}
-                     className={`${inputClass} max-w-[38%]`} />
+                     className="input max-w-[38%]" />
               <input aria-label={r.name || 'Detail'} value={r.value} onChange={(e) => change(r.key, { value: e.target.value })}
-                     autoComplete="off" className={inputClass} />
+                     autoComplete="off" className="input" />
               <button type="button" aria-label={`Remove ${r.name || 'detail'}`} onClick={() => setRows(rows.filter((x) => x.key !== r.key))}
-                      className="px-1 text-tertiary hover:text-loss">×</button>
+                      className="px-2 text-xl text-secondary hover:text-loss">×</button>
             </div>
           ))}
-          <button type="button" onClick={() => setRows([...rows, row()])} className="text-xs font-medium text-accent hover:underline">
+          <button type="button" onClick={() => setRows([...rows, row()])} className="lnk">
             Add another detail
           </button>
         </fieldset>
-        <label className="block space-y-1 text-xs text-secondary">
+        <label className="block space-y-1 text-sm text-secondary">
           <span>Notes</span>
-          <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} className={inputClass} />
+          <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} className="input" />
         </label>
-        {error && <p role="alert" className="text-xs text-loss">{error}</p>}
+        {error && <p role="alert" className="text-loss">{error}</p>}
         <div className="flex items-center gap-3">
-          <button type="submit" disabled={busy} className="rounded-lg bg-accent px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50">
+          <button type="submit" disabled={busy} className="ctl ctl-main">
             {busy ? 'Saving…' : 'Save'}
           </button>
-          <button type="button" onClick={onClose} disabled={busy} className="text-sm text-secondary hover:text-primary">Cancel</button>
+          <button type="button" onClick={onClose} disabled={busy} className="ctl">Cancel</button>
           {card && (confirmDelete ? (
-            <span className="ml-auto flex items-center gap-2 text-xs text-secondary">
+            <span className="ml-auto flex items-center gap-2 text-sm text-secondary">
               Delete this card for good?
-              <button type="button" disabled={busy} onClick={() => run(() => onDelete(card.id))} className="font-medium text-loss hover:underline">Delete</button>
-              <button type="button" onClick={() => setConfirmDelete(false)} className="hover:underline">Keep</button>
+              <button type="button" disabled={busy} onClick={() => run(() => onDelete(card.id))} className="lnk text-loss!">Delete</button>
+              <button type="button" onClick={() => setConfirmDelete(false)} className="lnk">Keep</button>
             </span>
           ) : (
-            <button type="button" onClick={() => setConfirmDelete(true)} className="ml-auto text-xs text-loss hover:underline">Delete</button>
+            <button type="button" onClick={() => setConfirmDelete(true)} className="lnk ml-auto text-loss!">Delete</button>
           ))}
         </div>
       </form>

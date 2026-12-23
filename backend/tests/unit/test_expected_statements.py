@@ -34,3 +34,12 @@ def test_import_times_are_sent_as_utc():
     from app.schemas.responses.imports import ImportBatchResponse
     b = ImportBatchResponse(id=1, source="cas", inserted=0, skipped=0, pruned=0, changes=0, created_at=datetime(2026, 12, 22, 5, 24))
     assert b.model_dump_json().count("2026-12-22T05:24:00Z") == 1
+
+
+def test_one_month_after_keeps_the_day_or_takes_the_last_one():
+    from datetime import date
+    from app.services.inbox.expected import one_month_after
+    assert one_month_after(date(2026, 12, 23)) == date(2027, 1, 23)
+    assert one_month_after(date(2027, 1, 31)) == date(2027, 2, 28)
+    assert one_month_after(date(2027, 3, 31)) == date(2027, 4, 30)
+    assert one_month_after(date(2027, 1, 29)) == date(2027, 2, 28)

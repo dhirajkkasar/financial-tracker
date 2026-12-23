@@ -246,3 +246,34 @@ def test_old_regime_chapter_via_reaches_schedule_via(client, db):
     ti = body["PartB-TI"]
     assert ti["DeductionsUnderScheduleVIA"] == 175_000
     assert ti["TotalIncome"] == ti["GrossTotalIncome"] - 175_000
+
+
+def _status(client, return_id: int) -> str:
+    return client.get(f"/itr/returns/{return_id}").json()["status"]
+
+
+def test_a_file_made_before_an_edit_is_no_longer_ready(client, db):
+    r = _assembled(client, db)
+    client.post(f"/itr/returns/{r['id']}/generate")
+    client.post(f"/itr/returns/{r['id']}/assemble")
+    assert _status(client, r["id"]) == "generated"          # nothing changed
+    client.put(f"/itr/returns/{r['id']}/input", json={"other_income": {"savings_interest": 5000}})
+    assert _status(client, r["id"]) == "draft"
+
+
+def test_a_file_made_before_the_holdings_changed_is_no_longer_ready(client, db):
+    r = _assembled(client, db)
+    client.post(f"/itr/returns/{r['id']}/generate")
+    sale = db.query(Transaction).filter(Transaction.txn_id == "sell-st").one()
+    sale.amount_inr = 7_000_000
+    db.flush()
+    client.post(f"/itr/returns/{r['id']}/assemble")
+    assert _status(client, r["id"]) == "draft"
+
+
+def test_an_impossible_amount_is_refused_with_its_name(client, db):
+    m = make_member(db, pan="ABCPE1234F", name="Test Taxpayer")
+    r = _prepared(client, m.id)
+    resp = client.put(f"/itr/returns/{r['id']}/input", json={"tds_credits": [{"tds": -5}]})
+    assert resp.status_code == 422
+    assert "tds" in resp.json()["error"]["message"]

@@ -98,6 +98,8 @@ def apply_setoff(gains: dict, losses: dict, cf_stcl: float, cf_ltcl: float):
 class CapitalGainsTax:
     net: dict[str, float]       # per bucket, after set-off, before the exemption
     tax: dict[str, float]       # per bucket, before surcharge and cess
+    tax_with_levies: dict[str, float]       # per bucket, with its share of both
+    taxable: dict[str, float]   # per bucket, what is charged: after both exemptions
     exemption_used: float
     surcharge: float
     cess: float
@@ -106,22 +108,34 @@ class CapitalGainsTax:
 
 def compute_tax(
     gains: dict, losses: dict, total_income: float, config: IncomeTaxConfig,
-    cf_stcl: float = 0.0, cf_ltcl: float = 0.0,
+    cf_stcl: float = 0.0, cf_ltcl: float = 0.0, basic_exemption: float = 0.0,
 ) -> CapitalGainsTax:
-    """Tax on a year's capital gains after losses. Losses come off before the exemption."""
+    """Tax on a year's capital gains after losses. Losses come off before the exemption.
+
+    ``basic_exemption`` is the tax-free slab. The part that other income (``total_income`` includes the
+    gains) leaves unused comes off the gains with a rate of their own, highest rate first, as in the ITR.
+    """
     stcg, ltcg, *_ = apply_setoff(gains, losses, cf_stcl, cf_ltcl)
     net = {**stcg, **ltcg}
     exemption = min(net["ltcg_112a"], LTCG_112A_EXEMPTION_INR)
     _, slab_pct = compute_slab_tax(total_income, config)
-    tax = {
-        "stcg_111a": net["stcg_111a"] * STCG_111A_PCT / 100,
-        "stcg_slab": net["stcg_slab"] * slab_pct / 100,
-        "ltcg_112a": (net["ltcg_112a"] - exemption) * LTCG_PCT / 100,
-        "ltcg_other_12_5": net["ltcg_other_12_5"] * LTCG_PCT / 100,
-    }
+    spare = max(0.0, basic_exemption - max(0.0, total_income - (sum(net.values()) - net["stcg_slab"])))
+    taxable = {**net, "ltcg_112a": net["ltcg_112a"] - exemption}
+    for b in ("stcg_111a", "ltcg_other_12_5", "ltcg_112a"):
+        used = min(spare, taxable[b])
+        taxable[b] -= used
+        spare -= used
+    rates = {"stcg_111a": STCG_111A_PCT, "stcg_slab": slab_pct, "ltcg_112a": LTCG_PCT, "ltcg_other_12_5": LTCG_PCT}
+    tax = {b: taxable[b] * rates[b] / 100 for b in BUCKETS}
     # The 15% surcharge cap covers gains taxed at special rates, not those taxed at slab.
     special = sum(tax.values()) - tax["stcg_slab"]
-    surcharge = (compute_surcharge(special, total_income, config, is_capital_gains=True)
-                 + compute_surcharge(tax["stcg_slab"], total_income, config))
+    special_surcharge = compute_surcharge(special, total_income, config, is_capital_gains=True)
+    slab_surcharge = compute_surcharge(tax["stcg_slab"], total_income, config)
+    surcharge = special_surcharge + slab_surcharge
+    with_levies = {
+        b: (t + (slab_surcharge if b == "stcg_slab" else special_surcharge * t / special if special else 0.0))
+        * (1 + config.cess_pct / 100)
+        for b, t in tax.items()
+    }
     cess = (sum(tax.values()) + surcharge) * config.cess_pct / 100
-    return CapitalGainsTax(net, tax, exemption, surcharge, cess, sum(tax.values()) + surcharge + cess)
+    return CapitalGainsTax(net, tax, with_levies, taxable, exemption, surcharge, cess, sum(tax.values()) + surcharge + cess)

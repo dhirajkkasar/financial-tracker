@@ -39,13 +39,13 @@ export const CARD_KINDS: Record<FamilyCardCategory, CardKind> = {
 
 export const FAMILY_SECTIONS: readonly { title: string; categories: readonly FamilyCardCategory[] }[] = [
   { title: 'People', categories: ['IDENTITY', 'EMPLOYER'] },
-  { title: 'Bank & Cards', categories: ['BANK', 'CARD'] },
+  { title: 'Bank and cards', categories: ['BANK', 'CARD'] },
   { title: 'Investments', categories: ['ACCOUNT', 'MF_FOLIO'] },
   { title: 'Insurance', categories: ['INSURANCE'] },
   { title: 'Loans', categories: ['LOAN'] },
-  { title: 'Property & Vehicles', categories: ['PROPERTY', 'VEHICLE'] },
-  { title: 'Home & Utilities', categories: ['UTILITY'] },
+  { title: 'Property and vehicles', categories: ['PROPERTY', 'VEHICLE'] },
+  { title: 'Home and utilities', categories: ['UTILITY'] },
   { title: 'Contacts', categories: ['CONTACT'] },
-  { title: 'Documents & Links', categories: ['DOCUMENT', 'LINK'] },
+  { title: 'Documents and links', categories: ['DOCUMENT', 'LINK'] },
   { title: 'Other', categories: ['OTHER'] },
 ]

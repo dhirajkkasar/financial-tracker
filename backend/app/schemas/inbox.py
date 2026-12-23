@@ -134,6 +134,15 @@ class ScheduleStatus(BaseModel):
     statements: StatementJobStatus
 
 
+class ReminderLater(BaseModel):
+    member_id: int
+    kind: str
+
+
+class ReminderHidden(BaseModel):
+    hidden_until: date
+
+
 class MissingStatement(BaseModel):
     member_id: int
     kind: str

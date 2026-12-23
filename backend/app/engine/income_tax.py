@@ -92,6 +92,12 @@ def compute_slab_tax(taxable_income: float, config: IncomeTaxConfig) -> tuple[fl
     return tax, marginal_rate
 
 
+def basic_exemption(config: IncomeTaxConfig) -> float:
+    """The tax-free slab, 0 when there is none."""
+    first = config.slabs[0] if config.slabs else None
+    return float(first.up_to_inr or 0.0) if first and first.rate_pct == 0 else 0.0
+
+
 # ── Surcharge ──────────────────────────────────────────────────────────────────
 
 def compute_surcharge(

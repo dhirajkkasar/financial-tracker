@@ -25,12 +25,15 @@ from app.repositories.valuation_repo import ValuationRepository
 from app.repositories.price_cache_repo import PriceCacheRepository
 from app.repositories.fd_repo import FDRepository
 from app.repositories.cas_snapshot_repo import CasSnapshotRepository
+from app.repositories.allocation_plan_repo import AllocationPlanRepository
 from app.repositories.goal_repo import GoalRepository
 from app.repositories.snapshot_repo import SnapshotRepository
 from app.repositories.important_data_repo import ImportantDataRepository
 from app.repositories.interest_rate_repo import InterestRateRepository
 from app.repositories.member_tax_profile_repo import MemberTaxProfileRepository
 from app.repositories.tax_loss_carryforward_repo import TaxLossCarryForwardRepository
+from app.repositories.tax_payment_repo import TaxPaymentRepository
+from app.repositories.statement_reminder_repo import StatementReminderRepository
 from app.repositories.itr_return_repo import ItrReturnRepository
 from app.repositories.import_batch_repo import ImportBatchRepository
 from app.repositories.inbox_file_repo import InboxFileRepository
@@ -51,12 +54,15 @@ class UnitOfWork:
         self.price_cache = PriceCacheRepository(session)
         self.fd = FDRepository(session)
         self.cas_snapshots = CasSnapshotRepository(session)
+        self.allocation_plan = AllocationPlanRepository(session)
         self.goals = GoalRepository(session)
         self.snapshots = SnapshotRepository(session)
         self.important_data = ImportantDataRepository(session)
         self.interest_rates = InterestRateRepository(session)
         self.member_tax_profiles = MemberTaxProfileRepository(session)
         self.tax_loss_carryforwards = TaxLossCarryForwardRepository(session)
+        self.tax_payments = TaxPaymentRepository(session)
+        self.statement_reminders = StatementReminderRepository(session)
         self.itr_returns = ItrReturnRepository(session)
         self.import_batches = ImportBatchRepository(session)
         self.job_runs = JobRunRepository(session)

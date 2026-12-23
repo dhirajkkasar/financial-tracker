@@ -7,7 +7,7 @@ from app.api.dependencies import get_portfolio_returns_service
 from app.middleware.error_handler import ValidationError
 from app.schemas.returns import (
     ReturnResponse, OverviewReturnsResponse, BreakdownResponse,
-    AllocationResponse, GainersResponse, BulkReturnResponse,
+    AllocationResponse, AllocationTargetsUpdate, GainersResponse, BulkReturnResponse, HoldingsResponse,
 )
 from app.services.returns.portfolio_returns_service import PortfolioReturnsService
 
@@ -88,6 +88,14 @@ def get_overview_allocation(
     return svc.get_allocation(member_ids=_parse_member_ids(member_ids))
 
 
+@router.put("/overview/allocation/targets", response_model=AllocationResponse)
+def save_allocation_targets(
+    body: AllocationTargetsUpdate, svc: PortfolioReturnsService = Depends(get_portfolio_returns_service),
+):
+    svc.save_targets(body.targets, body.band)
+    return svc.get_allocation()
+
+
 @router.get("/overview/gainers", response_model=GainersResponse)
 def get_overview_gainers(
     n: int = Query(5, ge=1, le=20, description="Number of top gainers/losers to return"),
@@ -95,6 +103,16 @@ def get_overview_gainers(
     svc: PortfolioReturnsService = Depends(get_portfolio_returns_service),
 ):
     return svc.get_gainers(n=n, member_ids=_parse_member_ids(member_ids))
+
+
+@router.get("/returns/holdings", response_model=HoldingsResponse)
+def get_holdings(
+    types: Optional[str] = Query(None, description="Comma-separated asset types, e.g. STOCK_IN,MF"),
+    member_ids: Optional[str] = Query(None, description="Comma-separated member IDs"),
+    svc: PortfolioReturnsService = Depends(get_portfolio_returns_service),
+):
+    asset_types = [t.strip() for t in types.split(",")] if types else None
+    return svc.get_holdings(asset_types=asset_types, member_ids=_parse_member_ids(member_ids))
 
 
 @router.get("/returns/overview", response_model=OverviewReturnsResponse)

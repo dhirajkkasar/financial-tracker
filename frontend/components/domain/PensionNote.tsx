@@ -6,8 +6,8 @@ export function PensionNote({ amount }: { amount: number | null | undefined }) {
   const { formatINR } = usePrivateMoney()
   if (!amount) return null
   return (
-    <p className="text-xs text-tertiary">
-      Pension (EPS): <span className="font-mono text-secondary">{formatINR(amount)}</span> paid in, shown in the EPFO passbook but not
+    <p className="mt-6 max-w-[72ch] text-sm text-secondary">
+      Pension (EPS): <b className="text-primary">{formatINR(amount)}</b> paid in, shown in the EPFO passbook but not
       counted here or in net worth, returns and goals. It pays a monthly pension later and is not a balance you can withdraw.
     </p>
   )

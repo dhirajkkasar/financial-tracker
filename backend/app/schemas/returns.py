@@ -106,9 +106,100 @@ class AllocationEntry(BaseModel):
     pct_of_total: float
 
 
+class ClassAgainstTarget(BaseModel):
+    asset_class: str
+    value_inr: float
+    pct: float                               # of everything but real estate
+    target_pct: Optional[int] = None         # None: no target set
+    drift_pts: Optional[float] = None
+    outside_range: bool = False
+    move_inr: Optional[float] = None         # into (or, negative, out of) the class to reach the target
+    new_money_inr: Optional[float] = None    # or added: to the class when below, to the others when above
+
+
+class RealEstateShare(BaseModel):
+    value_inr: float
+    pct_of_total: float
+
+
+class AllocationPlanResponse(BaseModel):
+    targets_apply: bool                      # False when some members are left out
+    band: int
+    classes: List[ClassAgainstTarget]
+    real_estate: Optional[RealEstateShare] = None
+
+
 class AllocationResponse(BaseModel):
     total_value: float
     allocations: List[AllocationEntry]
+    plan: AllocationPlanResponse
+
+
+class AllocationTargetsUpdate(BaseModel):
+    targets: dict[str, int]                  # a class left out has no target
+    band: int = 5
+
+
+class ClosedTotals(BaseModel):
+    put_in: float
+    cashed_out: float
+    alltime_pnl: Optional[float] = None
+    xirr: Optional[float] = None
+
+
+class HoldingTotals(BaseModel):
+    """XIRR and all-time P&L count closed holdings; invested, value and current P&L are what is held."""
+    invested: float
+    current_value: float
+    current_pnl: float
+    alltime_pnl: Optional[float] = None
+    xirr: Optional[float] = None
+    open_count: int
+    closed_count: int
+    closed: ClosedTotals
+
+
+class HoldingGroup(HoldingTotals):
+    key: str                                 # asset type (RD under FD, RSU under STOCK_US), asset class or member ID
+
+
+class HoldingGroups(BaseModel):
+    asset_type: List[HoldingGroup]
+    asset_class: List[HoldingGroup]
+    member: List[HoldingGroup]
+
+
+class HoldingRow(BaseModel):
+    asset_id: int
+    name: str
+    asset_type: str
+    asset_class: str
+    member_id: Optional[int] = None
+    is_active: bool
+    scheme_category: Optional[str] = None
+    # None once closed
+    invested: Optional[float] = None
+    current_value: Optional[float] = None
+    current_pnl: Optional[float] = None
+    # over the whole life; None when the history cannot support a figure (see message)
+    put_in: Optional[float] = None
+    cashed_out: Optional[float] = None
+    alltime_pnl: Optional[float] = None
+    xirr: Optional[float] = None
+    message: Optional[str] = None
+    price_is_stale: Optional[bool] = None
+    closed_on: Optional[date] = None
+    opened_on: Optional[date] = None         # deposits
+    matures_on: Optional[date] = None
+    maturity_amount: Optional[float] = None
+    days_to_maturity: Optional[int] = None
+    valued_on: Optional[date] = None         # property and PPF: the day of the last value
+
+
+class HoldingsResponse(BaseModel):
+    holdings: List[HoldingRow]
+    groups: HoldingGroups
+    total: HoldingTotals
 
 
 class GainerEntry(BaseModel):

@@ -12,6 +12,8 @@ from datetime import date
 from pathlib import Path
 from typing import Optional
 
+import pydantic
+
 from app.engine.itr.ay import ay_to_fy, fy_to_ay
 from app.engine.itr.identity import missing_facts
 from app.engine.itr.schedule_taxes_paid import merge_26as, merge_ais, merge_challan
@@ -526,7 +528,12 @@ class ItrService:
                     "ay_label": record.ay_label,
                 }
             )
-            merged = ReturnInput.model_validate(_deep_merge(current, patch))
+            try:
+                merged = ReturnInput.model_validate(_deep_merge(current, patch))
+            except pydantic.ValidationError as exc:
+                # The field and the rule only: the value may be private
+                first = exc.errors(include_input=False)[0]
+                raise ValidationError(f"{' '.join(str(p) for p in first['loc'])}: {first['msg']}") from None
             _recall_employers(merged)
             uow.itr_returns.save_input(return_id, merged.model_dump_json())
             return merged

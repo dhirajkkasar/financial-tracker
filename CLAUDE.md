@@ -687,6 +687,7 @@ components/ui/      → Generic, no domain knowledge (StatCard, DataTable, Skele
 components/charts/  → All Recharts wrappers isolated here ('use client' boundary)
 components/domain/  → Domain-specific components (HoldingsTable, GoalCard, FDDetailCard, TaxLotTable)
 hooks/              → All data fetching — never raw axios in components
+                      Data that follows the member selector goes through useMemberQuery (drops late answers)
 lib/api.ts          → Fully typed API client; all calls go through here
 lib/formatters.ts   → formatINR, formatPct, formatXIRR (handles null → '—'); never format inline in JSX
 constants/index.ts  → Asset type labels, colors, thresholds, NAV_GROUPS (main tabs → pages), ASSET_TYPE_PAGE,

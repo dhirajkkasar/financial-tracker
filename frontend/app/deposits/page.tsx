@@ -29,6 +29,7 @@ export default function DepositsPage() {
     // Batch N+1: one fd-detail request per asset, fanned out concurrently via
     // Promise.all. Volumes here are small (tens of deposits); if this ever
     // grows, add a backend bulk fd-detail endpoint instead.
+    let current = true
     Promise.all(
       assets.map((a) =>
         api.fdDetail.get(a.id).then((fd) => ({
@@ -39,7 +40,8 @@ export default function DepositsPage() {
           fd_type: fd.fd_type,
         })).catch(() => a)
       )
-    ).then(setEnriched)
+    ).then((list) => { if (current) setEnriched(list) })
+    return () => { current = false }
   }, [assets])
 
   const pageError = error ?? summaryError

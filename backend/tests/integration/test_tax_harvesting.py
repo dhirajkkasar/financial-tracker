@@ -1,6 +1,6 @@
 """Harvesting: what can still be sold this year to save tax, in the order the tax law sells it.
 
-Income is left unset, so slab gains are taxed at 30%. Expected tax is worked out by hand:
+The income is Rs 2.5 crore, so slab gains are taxed at 30%. Expected tax is worked out by hand:
 special rates carry 15% surcharge (capped), slab rates 25%, then 4% cess.
 """
 from datetime import date, datetime, timedelta
@@ -23,6 +23,7 @@ def ago(days):
 @pytest.fixture
 def holding(client, db):
     member = client.post("/members", json={"pan": "ABCDE1234F", "name": "Asha"}).json()["id"]
+    client.put("/tax/income", json={"member_id": member, "fy": FY, "total_income_inr": 25_000_000})
     count = iter(range(100))
 
     def make(type_, buys, price, sells=(), cls="EQUITY", identifier=None):
@@ -115,6 +116,14 @@ def test_us_lots_can_be_picked_individually(holding):
     assert (row["units_to_sell"], row["st_loss"]) == (10, 500.0)
 
 
+def test_a_loss_saves_nothing_for_someone_who_owes_no_tax(holding, client):
+    client.put("/tax/income", json={"member_id": 1, "fy": FY, "other_income": {}})
+    holding("STOCK_US", [(RECENT, 100, 100.0)], price=1100.0, sells=[(1, 100, 1100.0)])   # 1,00,000: under the free slab
+    holding("STOCK_US", [(RECENT, 100, 500.0)], price=100.0)
+    row, = holding.harvest()["opportunities"]
+    assert (row["unrealised_loss"], row["tax_saved"]) == (40000, 0)
+
+
 def test_pension_units_cannot_be_harvested(holding):
     holding("NPS", [(RECENT, 10, 350.0)], price=300.0, cls="DEBT")
     assert holding.harvest()["opportunities"] == []
@@ -145,7 +154,7 @@ def test_long_term_losses_are_set_off_before_the_exemption(holding):
     holding("STOCK_IN", [(OLD, 100, 1000.0)], price=500.0, sells=[(1, 100, 500.0)])       # −50,000
     s = holding.summary()
     assert s["ltcg"]["ltcg_exemption_used"] == 125000
-    assert s["ltcg"]["total_tax"] == pytest.approx(25000 * 0.125)
+    assert s["total_tax"] == pytest.approx(25000 * 0.125 * SPECIAL)
 
 
 # ── Fund type decides the tax ─────────────────────────────────────────────────

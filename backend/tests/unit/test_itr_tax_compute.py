@@ -164,3 +164,12 @@ def test_an_unknown_regime_is_refused():
     # A typo must not silently fall back to one of the two real regimes.
     with pytest.raises(ValueError):
         compute_return_tax(IncomeBuckets(salary=1_000_000), fy_label="2025-26", regime="old-ish")
+
+
+def test_surcharge_on_dividends_is_capped_at_15_percent():
+    """Above Rs 2 crore salary bears 25%, the dividends' share of the slab tax 15%."""
+    tax = compute_return_tax(IncomeBuckets(salary=20_000_000, dividends=10_000_000), fy_label="2025-26")
+    share = tax.normal_tax_inr / 3
+    assert tax.surcharge_inr == pytest.approx(2 * share * .25 + share * .15)
+    same_without = compute_return_tax(IncomeBuckets(salary=30_000_000), fy_label="2025-26")
+    assert same_without.surcharge_inr == pytest.approx(tax.normal_tax_inr * .25)

@@ -1,4 +1,5 @@
 import logging
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 
@@ -8,10 +9,11 @@ from app.engine.capital_gains import (
     LTCG_112A_EXEMPTION_INR,
     LTCG_PCT,
     STCG_111A_PCT,
+    apply_setoff,
     bucket_for,
-    compute_tax,
 )
-from app.engine.income_tax import IncomeTaxConfig, basic_exemption, compute_capital_gains_tax, compute_slab_tax
+from app.engine.income_tax import IncomeTaxConfig
+from app.engine.itr.tax_compute import ItrRates, load_itr_rates
 from app.engine.lot_engine import _STCG_DAYS, EQUITY_STCG_DAYS, compute_lot_unrealised
 from app.engine.lot_helper import LotHelper
 from app.engine.tax_engine import (
@@ -19,11 +21,13 @@ from app.engine.tax_engine import (
     next_advance_tax_date,
     parse_fy,
 )
+from app.engine.tax_estimate import ADVANCE_TAX_FROM_INR, TaxEstimate, YearIncome, estimate_tax
 from app.engine.tax_harvest import loss_opportunities, profit_opportunities
 from app.models.tax_loss_carryforward import LossType
 from app.middleware.error_handler import NotFoundError
 from app.repositories.unit_of_work import IUnitOfWorkFactory
-from app.schemas.tax import TaxPaymentCreate, TaxPaymentResponse
+from app.schemas.tax import MemberIncomeUpdate, TaxPaymentCreate, TaxPaymentResponse
+from app.services.tax.other_income import UNSPLIT, IncomeLine, other_income
 from app.services.tax.strategies.base import AssetTaxGainsResult, TaxStrategyRegistry
 
 logger = logging.getLogger(__name__)
@@ -36,8 +40,41 @@ ASSET_CLASS_ORDER = ["EQUITY", "DEBT", "GOLD", "REAL_ESTATE"]
 LTCG_NEAR_THRESHOLD = 125_000.0
 LTCG_NEAR_PCT = 0.10
 
-# Default total income when no profile exists (conservative: top slab)
-DEFAULT_TOTAL_INCOME_INR = 25_000_000.0
+
+@dataclass(frozen=True)
+class YearFacts:
+    """What the holdings brought in one year."""
+
+    results: list[AssetTaxGainsResult]
+    identifiers: dict[int, str]
+    dividends: list[dict]
+    carryforward_opening: dict[LossType, list[dict]]    # losses of earlier years; the ITR applies them itself
+
+    @property
+    def interest_results(self) -> list[AssetTaxGainsResult]:
+        return [r for r in self.results if r.asset_type in INTEREST_ASSET_TYPES]
+
+    @property
+    def interest(self) -> float:
+        return sum(r.st_gain for r in self.interest_results)
+
+    def income(self, lines: list[IncomeLine]) -> YearIncome:
+        """All of the year's income; a typed total's remainder counts as salary."""
+        given = {line.kind: line.taxable_inr for line in lines}
+        gains, losses = TaxService._buckets(TaxService._capital_gains_only(self.results))
+        forward = {lt: sum(r["remaining_inr"] for r in rows) for lt, rows in self.carryforward_opening.items()}
+        return YearIncome(
+            salary=given.get("SALARY", 0.0) + given.get(UNSPLIT, 0.0),
+            slab={"rent": given.get("RENT", 0.0), "other": given.get("OTHER", 0.0),
+                  "interest": max(0.0, self.interest), "dividends": sum(d["amount_inr"] for d in self.dividends)},
+            gains=gains, losses=losses, cf_stcl=forward[LossType.STCL], cf_ltcl=forward[LossType.LTCL])
+
+    @property
+    def tracked(self) -> float:
+        """Interest, dividends and gains after losses."""
+        y = self.income([])
+        stcg, ltcg, *_ = apply_setoff(y.gains, y.losses, y.cf_stcl, y.cf_ltcl)
+        return sum((*y.slab.values(), *stcg.values(), *ltcg.values()))
 
 
 class TaxService:
@@ -50,25 +87,49 @@ class TaxService:
         self._registry = TaxStrategyRegistry()
         self._resolver = resolver
 
-    # ── Member tax profile ──────────────────────────────────────────────────────
+    # ── Income ──────────────────────────────────────────────────────────────────
 
-    def _get_member_total_income(
-        self, uow, member_id: int | None, fy_label: str
-    ) -> tuple[float, str | None]:
-        """(total income, the FY it was entered for); an earlier year stands in for a missing one."""
-        if member_id is not None:
-            profile = uow.member_tax_profiles.latest_up_to(member_id, fy_label)
-            if profile is not None:
-                return profile.total_income_inr, profile.fy_label
-        # Nothing entered: assume the top slab, so tax is never understated
-        return DEFAULT_TOTAL_INCOME_INR, None
-
-    def set_total_income(self, member_id: int, fy_label: str, total_income_inr: float) -> dict:
+    def set_income(self, body: MemberIncomeUpdate) -> dict:
+        """The two ways to give a year's income replace each other."""
+        fy = self._usual_label(body.fy)
         with self._uow_factory() as uow:
-            if uow.members.get_by_id(member_id) is None:
-                raise NotFoundError(f"Member {member_id} not found")
-            uow.member_tax_profiles.upsert(member_id, fy_label, total_income_inr)
-        return {"member_id": member_id, "fy": fy_label, "total_income_inr": total_income_inr}
+            if uow.members.get_by_id(body.member_id) is None:
+                raise NotFoundError(f"Member {body.member_id} not found")
+            uow.income_items.replace_year(body.member_id, fy, {k: round(v * 100) for k, v in (body.other_income or {}).items()})
+            if body.total_income_inr is None:
+                uow.member_tax_profiles.delete(body.member_id, fy)
+            else:
+                uow.member_tax_profiles.upsert(body.member_id, fy, body.total_income_inr)
+        return {**body.model_dump(exclude_none=True), "fy": fy}
+
+    @staticmethod
+    def _usual_label(fy: str) -> str:
+        """"2025-2026" is kept as "2025-26", the name everything else uses."""
+        start = parse_fy(fy)[0].year
+        return f"{start}-{(start + 1) % 100:02d}"
+
+    def _year_facts(self, uow, member_id: int | None, fy_label: str) -> YearFacts:
+        fy_start, fy_end = parse_fy(fy_label)
+        member_ids = [member_id] if member_id else None
+        results, identifiers = self._gains_per_asset(uow, fy_label, member_ids)
+        return YearFacts(results, identifiers, self._dividends_per_asset(uow, fy_start, fy_end, member_ids),
+                         self._get_carryforwards(uow, member_id, fy_label))
+
+    def _other_income(self, uow, member_id: int | None, fy_label: str, facts: YearFacts) -> list[IncomeLine]:
+        if member_id is None:
+            return []
+        return other_income(uow, member_id, fy_label, tracked=lambda year: (
+            facts if year == fy_label else self._year_facts(uow, member_id, year)).tracked)
+
+    def _estimate(self, income: YearIncome, fy_label: str, individual: bool) -> TaxEstimate:
+        rates = load_itr_rates(fy_label) if self._resolver is not None else ItrRates()
+        return estimate_tax(income, self._get_income_tax_config(fy_label), rates, individual)
+
+    @staticmethod
+    def _is_individual(uow, member_id: int | None) -> bool:
+        """The 87A rebate is for individuals; an HUF gets none."""
+        member = uow.members.get_by_id(member_id) if member_id is not None else None
+        return member is None or str(member.pan)[3:4].upper() != "H"
 
     # ── Tax already paid ────────────────────────────────────────────────────────
 
@@ -78,8 +139,7 @@ class TaxService:
                 raise NotFoundError(f"Member {body.member_id} not found")
             data = body.model_dump(exclude={"fy"})
             data["amount_inr"] = round(data["amount_inr"] * 100)
-            start = parse_fy(body.fy)[0].year       # "2025-2026" is kept as "2025-26", the name everything else uses
-            return self._payment(uow.tax_payments.create(fy_label=f"{start}-{(start + 1) % 100:02d}", **data))
+            return self._payment(uow.tax_payments.create(fy_label=self._usual_label(body.fy), **data))
 
     def delete_payment(self, payment_id: int) -> None:
         with self._uow_factory() as uow:
@@ -178,35 +238,28 @@ class TaxService:
     # ── Realised gains ────────────────────────────────────────────────────────
 
     def get_tax_summary(self, fy_label: str, member_id: int | None = None) -> dict:
-        fy_start, fy_end = parse_fy(fy_label)
-        income_tax_config = self._get_income_tax_config(fy_label)
-
-        member_ids = [member_id] if member_id else None
-
         with self._uow_factory() as uow:
-            total_income, income_source_fy = self._get_member_total_income(uow, member_id, fy_label)
-            member = uow.members.get_by_id(member_id) if member_id is not None else None
-            is_huf = member is not None and str(member.pan)[3:4].upper() == "H"
-            carryforwards = self._get_carryforwards(uow, member_id, fy_label)
-            # Set-off below consumes these in place; the ITR applies them itself.
-            carryforward_opening = {
-                lt.value.lower(): [dict(cf) for cf in rows if cf["remaining_inr"] > 0]
-                for lt, rows in carryforwards.items()
-            }
-
-            all_results, asset_identifiers = self._gains_per_asset(uow, fy_label, member_ids)
-            dividends = self._dividends_per_asset(uow, fy_start, fy_end, member_ids)
+            facts = self._year_facts(uow, member_id, fy_label)
+            lines = self._other_income(uow, member_id, fy_label, facts)
+            individual = self._is_individual(uow, member_id)
+            entered = {} if member_id is None else {
+                i.kind: i.amount_inr / 100 for i in uow.income_items.list_by_member(member_id) if i.fy_label == fy_label}
             payments = [] if member_id is None else [
                 self._payment(p).model_dump() for p in uow.tax_payments.list(member_id, fy_label)]
 
-        # Separate interest income (FD/RD/EPF) from capital gains assets
-        interest_results = [r for r in all_results if r.asset_type in INTEREST_ASSET_TYPES]
-        cg_results = self._capital_gains_only(all_results)
+        carryforward_opening = {
+            lt.value.lower(): [dict(cf) for cf in rows if cf["remaining_inr"] > 0]
+            for lt, rows in facts.carryforward_opening.items()
+        }
+        income, facts_tracked = facts.income(lines), facts.tracked
+        estimate = self._estimate(income, fy_label, individual)
+        carryforwards = facts.carryforward_opening      # the set-off below consumes these in place
+        interest_results, dividends = facts.interest_results, facts.dividends
+        cg_results = self._capital_gains_only(facts.results)
 
         # ── Aggregate raw gains/losses ───────────────────────────────────────────
         total_st_gain = sum(r.st_gain for r in cg_results)
         total_lt_gain = sum(r.lt_gain for r in cg_results)
-        total_interest = sum(r.st_gain for r in interest_results if r.st_gain != 0.0)
 
         # ── Loss set-off ────────────────────────────────────────────────────────
         # STCL offsets STCG first, then LTCG. LTCL offsets LTCG only.
@@ -257,99 +310,34 @@ class TaxService:
                 if ltcl_remaining > 0:
                     self._record_carryforward(uow, member_id, fy_label, LossType.LTCL, ltcl_remaining)
 
-        # ── Compute tax on net gains ────────────────────────────────────────────
-
-        # The income entered includes interest and dividends: they are its top part, dividends last
-        total_dividends = sum(d["amount_inr"] for d in dividends)
-        interest = max(0.0, total_interest)
-        top = max(total_income, interest + total_dividends)
-        interest_tax = self._slab_tax_between(top - total_dividends - interest, top - total_dividends, income_tax_config)
-        dividend_tax = self._slab_tax_between(top - total_dividends, top, income_tax_config)
-        # Surcharge on dividends stops at 15%, as on gains with a rate of their own
-        dividend_tax_total = compute_capital_gains_tax(dividend_tax, total_income, income_tax_config)[2]
-
-        # Losses, the 112A exemption, surcharge and cess: same rules as harvesting and the ITR
-        gains, losses, deemed_st = self._buckets(cg_results)
-        cg = compute_tax(
-            gains, losses, total_income, income_tax_config,
-            cf_stcl=sum(r["remaining_inr"] for r in carryforward_opening.get("stcl", [])),
-            cf_ltcl=sum(r["remaining_inr"] for r in carryforward_opening.get("ltcl", [])),
-            basic_exemption=basic_exemption(income_tax_config),
-        )
-        exemption_used = cg.exemption_used
-        # Debt-fund gains held long are listed under LTCG here but taxed at slab.
-        deemed_tax = cg.tax["stcg_slab"] * (deemed_st / gains["stcg_slab"] if gains["stcg_slab"] else 0.0)
-        stcg_tax = cg.tax["stcg_111a"] + cg.tax["stcg_slab"] - deemed_tax
-        ltcg_tax = cg.tax["ltcg_112a"] + cg.tax["ltcg_other_12_5"] + deemed_tax
-        cg_tax, cg_surcharge, cg_cess, cg_tax_total = stcg_tax + ltcg_tax, cg.surcharge, cg.cess, cg.total
-
-        # ── Surcharge + cess on interest/slab income ────────────────────────────
-        slab_surcharge, slab_cess, slab_tax_total = self._compute_slab_tax_with_cess(
-            interest_tax, total_income, income_tax_config
-        )
-
-        # ── 87A rebate: individuals only, and only on what is taxed at slab ─────
-        # Up to the threshold that tax is nil; just above it, no more than the income over it (marginal relief).
-        total_tax_before_rebate = cg_tax_total + slab_tax_total + dividend_tax_total
-        rebate = 0.0
-        if income_tax_config.rebate_87a is not None and not is_huf:
-            over = max(0.0, total_income - income_tax_config.rebate_87a.income_threshold_inr)
-            at_slab = interest_tax + dividend_tax + cg.tax["stcg_slab"]
-            rebate = max(0.0, at_slab - over) * (1 + income_tax_config.cess_pct / 100)
-
-        total_tax = total_tax_before_rebate - rebate
-
         # ── Build per-asset breakdown ───────────────────────────────────────────
         stcg_assets = []
         for r in cg_results:
             if r.st_gain == 0 and not r.st_sale_value:
                 continue
-            is_slab = r.has_slab
-            if is_slab:
-                rate = self._get_marginal_slab_rate(total_income, income_tax_config)
-            else:
-                rate = 20.0  # Equity STCG fixed rate
-            tax = max(0.0, r.st_gain) * rate / 100.0
             stcg_assets.append({
                 "asset_id": r.asset_id,
                 "asset_name": r.asset_name,
                 "asset_type": r.asset_type,
                 "gain": r.st_gain,
                 "sale_value": r.st_sale_value,
-                "tax_estimate": tax,
-                "is_slab": is_slab,
-                "tax_rate_pct": rate,
+                "is_slab": r.has_slab,
             })
 
-        # LTCG per-asset: pro-rate exemption across exempt-eligible assets
-        exempt_eligible_lt = sum(
-            max(0.0, r.lt_gain) for r in cg_results if r.ltcg_exempt_eligible
-        )
         ltcg_assets = []
         for r in cg_results:
             if r.lt_gain == 0 and not r.lt_sale_value:
                 continue
-            tax = 0.0
-            if r.ltcg_exempt_eligible and exemption_used > 0 and exempt_eligible_lt > 0:
-                share = exemption_used * (max(0.0, r.lt_gain) / exempt_eligible_lt)
-                tax = max(0.0, r.lt_gain - share) * 12.5 / 100.0
-            elif r.ltcg_slab:
-                rate = self._get_marginal_slab_rate(total_income, income_tax_config)
-                tax = max(0.0, r.lt_gain) * rate / 100.0
-            else:
-                tax = max(0.0, r.lt_gain) * 12.5 / 100.0
             ltcg_assets.append({
                 "asset_id": r.asset_id,
                 "asset_name": r.asset_name,
                 "asset_type": r.asset_type,
                 "gain": r.lt_gain,
                 "sale_value": r.lt_sale_value,
-                "tax_estimate": tax,
                 "is_slab": r.ltcg_slab,
-                "tax_rate_pct": None if r.ltcg_slab else (tax / r.lt_gain * 100 if r.lt_gain > 0 else None),
                 "ltcg_exempt_eligible": r.ltcg_exempt_eligible,
                 "ltcg_lots": list(r.ltcg_lots),
-                "isin": asset_identifiers.get(r.asset_id, ""),
+                "isin": facts.identifiers.get(r.asset_id, ""),
             })
 
         interest_assets = [
@@ -358,25 +346,22 @@ class TaxService:
                 "asset_name": r.asset_name,
                 "asset_type": r.asset_type,
                 "interest": r.st_gain,
-                "tax_estimate": interest_tax * r.st_gain / total_interest,
             }
             for r in interest_results if r.st_gain > 0
         ]
 
-        slab_pct = self._get_marginal_slab_rate(total_income, income_tax_config)
-        rows = self._gain_rows(cg_results, gains, losses, cg, slab_pct)
-        if total_interest > 0:
-            rows.append({
-                "key": "interest", "rate_pct": slab_pct, "is_slab": True, "amount_inr": total_interest,
-                "taxable_inr": total_interest, "tax_inr": slab_tax_total,
-                "holdings": [{"asset_id": a["asset_id"], "asset_name": a["asset_name"], "asset_type": a["asset_type"],
-                              "amount_inr": a["interest"]} for a in interest_assets],
-            })
-        if total_dividends > 0:
-            rows.append({"key": "dividends", "rate_pct": slab_pct, "is_slab": True, "amount_inr": total_dividends,
-                         "taxable_inr": total_dividends, "tax_inr": dividend_tax_total, "holdings": dividends})
+        def slab_row(key: str, holdings: list[dict]) -> dict:
+            return {"key": key, "rate_pct": estimate.slab_pct, "is_slab": True, "amount_inr": income.slab[key],
+                    "taxable_inr": estimate.taxable[key], "tax_inr": estimate.tax[key], "holdings": holdings}
+
+        behind = {"interest": [{**{k: a[k] for k in ("asset_id", "asset_name", "asset_type")}, "amount_inr": a["interest"]}
+                               for a in interest_assets], "dividends": dividends}
+        rows = self._gain_rows(cg_results, income, estimate)
+        rows += [slab_row(key, behind.get(key, [])) for key, amount in income.slab.items() if amount > 0]
         paid = round(sum(p["amount_inr"] for p in payments), 2)
+        total_tax = estimate.total
         next_date = next_advance_tax_date(date.today()) if fy_label == self._current_fy_label() else None
+        deducted = sum(p["amount_inr"] for p in payments if p["kind"] in ("TDS", "TCS"))
 
         # Carry-forward summary
         cf_summary = {
@@ -397,50 +382,39 @@ class TaxService:
         return {
             "fy": fy_label,
             "member_id": member_id,
-            "total_income_inr": total_income,
-            "income_source_fy": income_source_fy,
+            "total_income_inr": round(estimate.total_income, 2),
+            "tracked_income_inr": round(facts_tracked, 2),
+            "other_income": {
+                "lines": [vars(line) for line in lines],
+                "entered": entered or None,             # typed for this very year, before any deduction
+            },
             "stcg": {
                 "total_gain": total_st_gain,
                 "net_gain_after_setoff": stcg_final,
-                "total_tax": stcg_tax,
                 "assets": stcg_assets,
             },
             "ltcg": {
                 "total_gain": total_lt_gain,
                 "net_gain_after_setoff": ltcg_final,
-                "total_tax": ltcg_tax,
-                "ltcg_exemption_used": exemption_used,
+                "ltcg_exemption_used": estimate.exemption_used,
                 "assets": ltcg_assets,
             },
             "interest": {
-                "total_interest": total_interest,
-                "total_tax": interest_tax,
+                "total_interest": facts.interest,
                 "assets": interest_assets,
-            },
-            "capital_gains_tax": {
-                "tax_before_surcharge_cess": cg_tax,
-                "surcharge": cg_surcharge,
-                "cess": cg_cess,
-                "total": cg_tax_total,
-            },
-            "slab_income_tax": {
-                "tax_before_surcharge_cess": interest_tax,
-                "surcharge": slab_surcharge,
-                "cess": slab_cess,
-                "total": slab_tax_total,
             },
             # What the tax page shows: tax per kind of income, surcharge and cess included
             "estimate": {
                 "rows": rows,
-                "rebate_inr": rebate,
-                "exemption_used_inr": exemption_used,
+                "rebate_inr": round(estimate.rebate, 2),
+                "exemption_used_inr": estimate.exemption_used,
                 "total_tax_inr": round(total_tax, 2),
                 "payments": payments,
                 "paid_inr": paid,
                 "still_to_pay_inr": round(total_tax - paid, 2),      # negative: more was paid than is due
+                "advance_tax_applies": total_tax - deducted >= ADVANCE_TAX_FROM_INR,
                 "next_advance_tax_date": next_date and next_date.isoformat(),
             },
-            "rebate_87a": rebate,
             "total_tax": total_tax,
             "setoff_summary": {
                 "stcl_applied": stcl_used_on_stcg + stcl_used_on_ltcg,
@@ -471,38 +445,6 @@ class TaxService:
             remaining -= take
         return absorbed, remaining
 
-    @staticmethod
-    def _slab_tax_between(low: float, high: float, config: IncomeTaxConfig) -> float:
-        """Slab tax on the part of the income from ``low`` to ``high``."""
-        return compute_slab_tax(high, config)[0] - compute_slab_tax(low, config)[0]
-
-    def _get_marginal_slab_rate(self, total_income: float, config: IncomeTaxConfig) -> float:
-        """Get the marginal slab rate for a given total income."""
-        _, rate = compute_slab_tax(total_income, config)
-        return rate
-
-    def _compute_slab_tax_with_cess(
-        self, tax: float, total_income: float, config: IncomeTaxConfig
-    ) -> tuple[float, float, float]:
-        """Compute surcharge + cess on slab income tax. Returns (surcharge, cess, total)."""
-        if tax <= 0:
-            return 0.0, 0.0, 0.0
-        surcharge = self._compute_surcharge(tax, total_income, config)
-        cess = (tax + surcharge) * config.cess_pct / 100.0
-        return surcharge, cess, tax + surcharge + cess
-
-    def _compute_surcharge(
-        self, tax: float, total_income: float, config: IncomeTaxConfig
-    ) -> float:
-        """Compute surcharge on tax (non-capital-gains)."""
-        applicable_rate = 0.0
-        for band in config.surcharge_bands:
-            if total_income > band.income_above_inr:
-                applicable_rate = band.rate_pct
-            else:
-                break
-        return tax * applicable_rate / 100.0
-
     def _gains_per_asset(
         self, uow, fy_label: str, member_ids: list[int] | None
     ) -> tuple[list[AssetTaxGainsResult], dict[int, str]]:
@@ -530,19 +472,16 @@ class TaxService:
                 and (r.st_gain or r.lt_gain or r.st_sale_value or r.lt_sale_value)]
 
     @staticmethod
-    def _buckets(results: list[AssetTaxGainsResult]) -> tuple[dict, dict, float]:
-        """(gains, losses, gains held long but taxed at slab) per rate bucket."""
+    def _buckets(results: list[AssetTaxGainsResult]) -> tuple[dict, dict]:
+        """(gains, losses) per rate bucket."""
         gains, losses = dict.fromkeys(BUCKETS, 0.0), dict.fromkeys(BUCKETS, 0.0)
-        deemed_st = 0.0
         for r in results:
             for gain, short, slab in ((r.st_gain, True, r.has_slab), (r.lt_gain, False, r.ltcg_slab)):
                 (gains if gain >= 0 else losses)[bucket_for(short, slab, r.ltcg_exempt_eligible)] += abs(gain)
-                if slab and not short:
-                    deemed_st += max(0.0, gain)
-        return gains, losses, deemed_st
+        return gains, losses
 
     @staticmethod
-    def _gain_rows(results: list[AssetTaxGainsResult], gains: dict, losses: dict, cg, slab_pct: float) -> list[dict]:
+    def _gain_rows(results: list[AssetTaxGainsResult], income: YearIncome, estimate: TaxEstimate) -> list[dict]:
         """One row per rate bucket with any gain or loss, and the holdings behind it."""
         behind: dict[str, dict[int, dict]] = {b: {} for b in BUCKETS}
         for r in results:
@@ -552,12 +491,12 @@ class TaxService:
                 row = behind[bucket_for(short, slab, r.ltcg_exempt_eligible)].setdefault(r.asset_id, {
                     "asset_id": r.asset_id, "asset_name": r.asset_name, "asset_type": r.asset_type, "amount_inr": 0.0})
                 row["amount_inr"] += gain
-        rates = {"stcg_111a": STCG_111A_PCT, "stcg_slab": slab_pct, "ltcg_112a": LTCG_PCT, "ltcg_other_12_5": LTCG_PCT}
+        rates = {"stcg_111a": STCG_111A_PCT, "stcg_slab": estimate.slab_pct, "ltcg_112a": LTCG_PCT, "ltcg_other_12_5": LTCG_PCT}
         return [{
             "key": b, "rate_pct": rates[b], "is_slab": b == "stcg_slab",
-            "amount_inr": gains[b] - losses[b],
-            "taxable_inr": cg.taxable[b],
-            "tax_inr": cg.tax_with_levies[b],
+            "amount_inr": income.gains[b] - income.losses[b],
+            "taxable_inr": estimate.taxable[b],
+            "tax_inr": estimate.tax[b],
             "holdings": sorted(behind[b].values(), key=lambda h: -h["amount_inr"]),
         } for b in BUCKETS if behind[b]]
 
@@ -733,29 +672,27 @@ class TaxService:
         """What can still be sold this tax year to save tax: losses to set off, and
         long-term equity gains that fit in the unused part of the 112A exemption."""
         fy_label = self._current_fy_label()
-        config = self._get_income_tax_config(fy_label)
         with self._uow_factory() as uow:
-            income, _ = self._get_member_total_income(uow, member_id, fy_label)
-            forward = self._get_carryforwards(uow, member_id, fy_label)
-            results, _ = self._gains_per_asset(uow, fy_label, [member_id] if member_id else None)
-        gains, losses, _ = self._buckets(self._capital_gains_only(results))
-        cf_stcl, cf_ltcl = (sum(r["remaining_inr"] for r in forward.get(t, []))
-                            for t in (LossType.STCL, LossType.LTCL))
+            facts = self._year_facts(uow, member_id, fy_label)
+            income = facts.income(self._other_income(uow, member_id, fy_label, facts))
+            individual = self._is_individual(uow, member_id)
 
-        def tax_with(extra: dict[str, float]):
-            g, l = dict(gains), dict(losses)
+        def tax_with(extra: dict[str, float]) -> TaxEstimate:
+            """The year's tax after more losses per bucket; a negative loss is a gain."""
+            gains, losses = dict(income.gains), dict(income.losses)
             for bucket, loss in extra.items():
                 if loss >= 0:
-                    l[bucket] += loss
+                    losses[bucket] += loss
                 else:
-                    g[bucket] -= loss
-            return compute_tax(g, l, income, config, cf_stcl, cf_ltcl)
+                    gains[bucket] -= loss
+            return self._estimate(replace(income, gains=gains, losses=losses), fy_label, individual)
 
         now = tax_with({})
-        taxed_later = compute_tax(     # tax on a 112A gain once the exemption is gone
-            {**dict.fromkeys(BUCKETS, 0.0), "ltcg_112a": LTCG_112A_EXEMPTION_INR + 100.0},
-            dict.fromkeys(BUCKETS, 0.0), income, config).total / 100.0
         left = LTCG_112A_EXEMPTION_INR - now.exemption_used
+
+        def tax_later(gain: float) -> float:
+            """Tax on the gain once the allowance is used."""
+            return tax_with({"ltcg_112a": -left - gain}).total - tax_with({"ltcg_112a": -left}).total
 
         lots = self.get_unrealised_summary(member_id=member_id)["lots"]
         loss_rows = loss_opportunities(lots, lambda extra: now.total - tax_with(extra).total)
@@ -774,6 +711,6 @@ class TaxService:
                 "exemption_limit": LTCG_112A_EXEMPTION_INR,
                 "exemption_used": round(now.exemption_used, 2),
                 "exemption_remaining": round(left, 2),
-                "opportunities": profit_opportunities(lots, left, lambda g: g * taxed_later, date.today()),
+                "opportunities": profit_opportunities(lots, left, tax_later, date.today()),
             },
         }

@@ -37,7 +37,7 @@ def set_income(body: MemberIncomeUpdate, svc: TaxService = Depends(get_tax_servi
         parse_fy(body.fy)
     except ValueError as e:
         raise ValidationError(str(e))
-    return svc.set_total_income(body.member_id, body.fy, body.total_income_inr)
+    return svc.set_income(body)
 
 
 @router.post("/payments", response_model=TaxPaymentResponse, status_code=status.HTTP_201_CREATED)

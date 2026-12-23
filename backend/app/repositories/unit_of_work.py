@@ -33,6 +33,7 @@ from app.repositories.interest_rate_repo import InterestRateRepository
 from app.repositories.member_tax_profile_repo import MemberTaxProfileRepository
 from app.repositories.tax_loss_carryforward_repo import TaxLossCarryForwardRepository
 from app.repositories.tax_payment_repo import TaxPaymentRepository
+from app.repositories.income_item_repo import IncomeItemRepository
 from app.repositories.statement_reminder_repo import StatementReminderRepository
 from app.repositories.itr_return_repo import ItrReturnRepository
 from app.repositories.import_batch_repo import ImportBatchRepository
@@ -62,6 +63,7 @@ class UnitOfWork:
         self.member_tax_profiles = MemberTaxProfileRepository(session)
         self.tax_loss_carryforwards = TaxLossCarryForwardRepository(session)
         self.tax_payments = TaxPaymentRepository(session)
+        self.income_items = IncomeItemRepository(session)
         self.statement_reminders = StatementReminderRepository(session)
         self.itr_returns = ItrReturnRepository(session)
         self.import_batches = ImportBatchRepository(session)

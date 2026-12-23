@@ -356,58 +356,7 @@ export interface MissingFamilyCard {
 
 // ── Tax types ──────────────────────────────────────────────────────────────
 
-export interface StcgAssetEntry {
-  asset_id: number
-  asset_name: string
-  asset_type: AssetType
-  gain: number
-  tax_estimate: number
-  is_slab: boolean
-  tax_rate_pct: number | null
-}
-
-export interface LtcgAssetEntry {
-  asset_id: number
-  asset_name: string
-  asset_type: AssetType
-  gain: number
-  tax_estimate: number
-  is_slab: boolean
-  tax_rate_pct: number | null
-  ltcg_exempt_eligible: boolean
-}
-
-export interface InterestAssetEntry {
-  asset_id: number
-  asset_name: string
-  asset_type: AssetType
-  interest: number
-  tax_estimate: number
-}
-
-export interface StcgSection {
-  total_gain: number
-  total_tax: number
-  has_slab_items: boolean
-  assets: StcgAssetEntry[]
-}
-
-export interface LtcgSection {
-  total_gain: number
-  total_tax: number
-  ltcg_exemption_used: number
-  has_slab_items: boolean
-  assets: LtcgAssetEntry[]
-}
-
-export interface InterestSection {
-  total_interest: number
-  total_tax: number
-  slab_rate_pct: number
-  assets: InterestAssetEntry[]
-}
-
-export type TaxRowKey = 'stcg_111a' | 'stcg_slab' | 'ltcg_112a' | 'ltcg_other_12_5' | 'interest' | 'dividends'
+export type TaxRowKey = 'stcg_111a' | 'stcg_slab' | 'ltcg_112a' | 'ltcg_other_12_5' | 'interest' | 'dividends' | 'rent' | 'other'
 
 /** One kind of income; the tax includes surcharge and cess. */
 export interface TaxRow {
@@ -435,23 +384,37 @@ export type TaxPaymentInput = Omit<TaxPayment, 'id'>
 
 export interface TaxEstimate {
   rows: TaxRow[]
-  rebate_inr: number
+  rebate_inr: number              // negative: this income costs the salary its rebate
   exemption_used_inr: number
   total_tax_inr: number
   payments: TaxPayment[]
   paid_inr: number
   still_to_pay_inr: number        // negative: more was paid than is due
+  advance_tax_applies: boolean    // Rs 10,000 or more is due after TDS
   next_advance_tax_date: string | null
+}
+
+export type IncomeKind = 'SALARY' | 'RENT' | 'OTHER'
+
+export interface IncomeLine {
+  kind: IncomeKind | 'UNSPLIT'    // UNSPLIT: what a typed total holds besides the holdings
+  amount_inr: number
+  taxable_inr: number
+  source: 'TYPED' | 'FORM16'
+  fy: string                      // the year it was given for; an earlier one stands in
+}
+
+export interface OtherIncome {
+  lines: IncomeLine[]
+  entered: Partial<Record<IncomeKind, number>> | null   // typed for this very year
 }
 
 export interface TaxSummaryResponse {
   estimate: TaxEstimate
   total_income_inr: number
-  income_source_fy: string | null   // null = nothing entered, top slab assumed
+  tracked_income_inr: number
+  other_income: OtherIncome
   fy: string
-  stcg: StcgSection
-  ltcg: LtcgSection
-  interest: InterestSection
 }
 
 export interface UnrealisedLot {

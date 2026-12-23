@@ -445,18 +445,18 @@ AssetReturnsStrategy (ABC, template method)
   `TaxRuleResolver` uses it to pick `MF.NON_EQUITY` (overseas, gold, silver), `NON_EQUITY_LISTED` (their ETFs) or `DEBT`
   over the asset's own class. Allocation still reports overseas equity funds as `EQUITY`. Never list ISINs in the YAML
 - **API endpoints:** `GET /api/tax/summary?fy=2024-25`, `GET /api/tax/unrealised`, `GET /api/tax/harvest-opportunities`, `PUT /api/tax/income`
-- **Slab rate is derived, not configured.** `TaxService` reads the member's
-  `member_tax_profile.total_income_inr` for that FY and runs it through the real slab engine
-  (`engine/income_tax.py`) for surcharge, cess and 87A. It is entered on `/tax` (`PUT /api/tax/income`);
-  a year without one uses the latest earlier year. **No profile at all → `DEFAULT_TOTAL_INCOME_INR`
-  (₹2.5 cr, i.e. the top slab)**, so an unprofiled member's tax reads conservatively high rather
-  than zero
-- **Set-off and gains tax live in `engine/capital_gains.py`** (rate buckets → `apply_setoff` → 112A exemption →
-  surcharge/cess), shared by the tax summary, harvesting and the ITR assembler. Never tax gains per asset
+- **Total income = tracked income + other income.** Tracked (interest, dividends, gains after losses) is worked out from the holdings each year.
+  Other income (`services/tax/other_income.py`) comes from `SOURCES` in order, the first that knows a kind wins: the year's Form 16 (salary),
+  then rough figures typed on `/tax` (`income_items`: SALARY, RENT, OTHER; a stored 0 means none). A new source is a class there and a place in the list
+  - Salary and rent of the latest earlier year stand in for a missing one; other income does not repeat. **Nothing known → the tracked income is all
+    there is**, and the page says so. Never assume a slab
+  - `member_tax_profiles` holds a total typed before the split: what it leaves after that year's tracked income counts as salary (`UNSPLIT`)
+- **One tax calculation:** `compute_return_tax()` (`engine/itr/tax_compute.py`), after `apply_setoff` (`engine/capital_gains.py`), for the ITR, the
+  summary and harvesting. `engine/tax_estimate.py` stacks the kinds of income on the salary and charges each what it adds. Never tax gains per asset
 - **Estimate** (`estimate` in `GET /api/tax/summary`): one row per kind of income with its tax, dividends included and salary left out, less `tax_payments`
   (`POST/DELETE /api/tax/payments`). TDS on salary does not belong there
-  - The income entered **includes** the year's interest, dividends and gains: interest and dividends are its top slice. The 87A rebate covers slab-rate
-    tax only, never a HUF's; an unused basic exemption comes off gains with their own rate, as in the ITR
+  - Tax on salary alone is subtracted (the employer deducts it); rent and other income are in the estimate. A negative `rebate_inr` is the 87A rebate the
+    salary loses because of the rest. Surcharge on dividends stops at 15%. Each PAN is separate: clubbing is only a note on the page
 - **Harvesting** (`engine/tax_harvest.py`, `GET /api/tax/harvest-opportunities`): `profit` = long-term equity gains that
   fit in the unused ₹1.25L; `opportunities` = losses with the tax each would save this year. Indian holdings are sold
   FIFO (a loss behind older gains is not offered); US lots can be picked; NPS is never offered
@@ -644,7 +644,8 @@ engine/
     schema_loader.py  → locate + cache the bundled official JSON schemas
     schema_validation.py → structural (jsonschema) + semantic tie-out audit
     builders/         → itr1_ay2026.py, itr2_ay2025.py, itr2_ay2026.py (+ common.py skeleton/overlays)
-  capital_gains.py    → rate buckets, loss set-off, 112A exemption, surcharge/cess (one source for tax, harvesting, ITR)
+  capital_gains.py    → rate buckets and loss set-off (one source for tax, harvesting, ITR)
+  tax_estimate.py     → the year's tax per kind of income, on top of the salary
   tax_harvest.py      → profit_opportunities() / loss_opportunities(): which lots to sell, FIFO-aware
   mf_classifier.py    → ISchemeClassifier + DefaultSchemeClassifier (reporting class); fund_tax_class() (tax class)
   mf_scheme_lookup.py → lazy-loaded ISIN → (scheme_code, category) and scheme-name lookups from config/mf_scheme_codes/mf_schemes.csv

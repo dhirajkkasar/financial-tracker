@@ -13,7 +13,7 @@ function TaxContent() {
   return (
     <>
       <TaxHeader tab={saving ? 'save' : 'year'} members={members} person={person} onPerson={setPerson} />
-      {!person ? <NoPerson /> : saving ? <SaveTaxView key={person.id} memberId={person.id} /> : <YearView key={person.id} memberId={person.id} />}
+      {!person ? <NoPerson /> : saving ? <SaveTaxView key={person.id} memberId={person.id} /> : <YearView key={person.id} memberId={person.id} isHuf={person.pan?.[3]?.toUpperCase() === 'H'} />}
     </>
   )
 }

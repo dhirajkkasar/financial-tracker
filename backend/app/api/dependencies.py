@@ -162,7 +162,8 @@ def build_scheduler(db: Session) -> Scheduler:
     checker = get_statement_check_service(db, inbox, get_backup(db), notifier)
     returns = PortfolioReturnsService(db, DefaultReturnsStrategyRegistry())
     summary = MonthlySummary(lambda: UnitOfWork(db), overview=returns.get_overview, breakdown=returns.get_breakdown,
-                             missing=lambda: checker.missing(datetime.now()), sender=GmailSender(secrets))
+                             missing=lambda: checker.missing(datetime.now()), goals=get_goal_service(db).list_goals,
+                             sender=GmailSender(secrets))
     return _scheduler(db, check_and_report(checker.check, summary, notifier), notifier, drive_backup())
 
 

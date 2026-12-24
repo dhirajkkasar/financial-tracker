@@ -217,7 +217,7 @@ catches up when it is back:
 |---|---|
 | Prices and a net worth snapshot | Once a day |
 | Statement check | Once a month, from the 20th (statements arrive between about the 3rd and the 20th). A missed month is caught up; **Check now** on the Imports page counts as the month's check |
-| Summary email | After the scheduled check, from the statements mailbox to the default member: net worth and its change, returns by type, what came, what waits or is missing, FDs maturing in 45 days. Amounts are in; PANs, account numbers and file names are not |
+| Summary email | After the scheduled check, from the statements mailbox to the default member: net worth and its change, progress of all goals together, invested amount, current value and XIRR by type, what came, what waits or is missing, FDs maturing in 45 days. Amounts are in, but not in the subject; PANs, account numbers and file names are not |
 | Google Drive backup | After each statement check, and after a file saved later, such as one you approve. Needs `fintrack backup` run once by hand, to sign in |
 | Mac notification | Only when a file waits, a monthly statement has not come for 35 days, or a scheduled run failed. A failed run is tried again an hour later, a failed backup a day later |
 

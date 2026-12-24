@@ -1,6 +1,7 @@
 """The monthly email: net worth and its change, returns by type, what was imported, what needs the user, FDs maturing.
 Amounts are in, by the user's choice; account numbers, PANs, folios and file names are not."""
 from datetime import date, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -20,8 +21,8 @@ class FakeSender:
     def __init__(self):
         self.sent = []
 
-    def send(self, to, subject, body):
-        self.sent.append((to, subject, body))
+    def send(self, to, subject, body, html):
+        self.sent.append((to, subject, body, html))
 
 
 @pytest.fixture
@@ -45,12 +46,16 @@ def household(db):
     return me, other
 
 
-def summary(db, sender, missing=()):
+def goal(target, current):
+    return SimpleNamespace(target_amount_inr=target, current_value_inr=current)
+
+
+def summary(db, sender, missing=(), goals=()):
     overview = {"total_current_value": 1_050_000.0}
-    breakdown = {"breakdown": [{"asset_type": "MF", "total_current_value": 600_000.0, "xirr": 0.1234, "alltime_pnl": 80_000.0},
-                               {"asset_type": "FD", "total_current_value": 450_000.0, "xirr": None, "alltime_pnl": None}]}
+    breakdown = {"breakdown": [{"asset_type": "MF", "total_invested": 520_000.0, "total_current_value": 600_000.0, "xirr": 0.1234, "alltime_pnl": 80_000.0},
+                               {"asset_type": "FD", "total_invested": 430_000.0, "total_current_value": 450_000.0, "xirr": None, "alltime_pnl": None}]}
     return MonthlySummary(lambda: UnitOfWork(db), overview=lambda: overview, breakdown=lambda: breakdown,
-                          missing=lambda: list(missing), sender=sender, today=lambda: TODAY)
+                          missing=lambda: list(missing), goals=lambda: list(goals), sender=sender, today=lambda: TODAY)
 
 
 def checked(**kw):
@@ -67,18 +72,56 @@ def test_the_email_goes_to_the_default_member_with_the_month_in_figures(db, hous
     ])
     summary(db, sender, missing=[{"member_id": 2, "kind": "mfcentral", "last_received": datetime(2026, 10, 10)}]).send(result)
 
-    [(to, subject, body)] = sender.sent
+    [(to, subject, body, html)] = sender.sent
     assert to == "asha@home.example"
-    assert subject == "Portfolio for December 2026: ₹10,50,000"
+    assert subject == "Portfolio for December 2026"
     assert "Net worth ₹10,50,000, up ₹50,000 (5.0%) since 21 Nov 2026" in body
-    assert "Mutual Funds" in body and "₹6,00,000" in body and "12.34%" in body
-    assert "HDFC FD advice for Ravi: 2 added" in body
-    assert "CDSL eCAS for Asha is waiting" in body
-    assert "GOLDBEES: 710 in the demat account, 500 in the tracker" in body
-    assert "MF Central CAS for Ravi has not come since 10 Oct 2026" in body
-    assert "HDFC FD of Ravi, ₹5,00,000, matures on 11 Jan 2027: ₹5,36,000" in body
-    for secret in ("ABCDE1234F", "7777", "50300000007777", ".pdf"):
-        assert secret not in body and secret not in subject
+    assert "Mutual Funds: ₹5,20,000 · ₹6,00,000 · 12.34%" in body
+    for part in (body, html):       # the plain text and the HTML say the same
+        for figure in ("Mutual Funds", "₹5,20,000", "₹6,00,000", "12.34%"):
+            assert figure in part
+        assert "₹80,000" not in part and "P&L" not in part and "P&amp;L" not in part
+        assert "HDFC FD advice for Ravi: 2 added" in part
+        assert "CDSL eCAS for Asha is waiting" in part
+        assert "GOLDBEES: 710 in the demat account, 500 in the tracker" in part
+        assert "MF Central CAS for Ravi has not come since 10 Oct 2026" in part
+        assert "HDFC FD of Ravi, ₹5,00,000, matures on 11 Jan 2027: ₹5,36,000" in part
+        for secret in ("ABCDE1234F", "7777", "50300000007777", ".pdf"):
+            assert secret not in part and secret not in subject
+
+
+def test_all_goals_together_as_on_the_overview_page(db, household):
+    sender = FakeSender()
+    summary(db, sender, goals=[goal(3_000_000.0, 900_000.0), goal(1_000_000.0, 100_000.0)]).send(
+        CheckResponse(dry_run=False, ignored=0, files=[]))
+    _, _, body, html = sender.sent[0]
+    for part in (body, html):
+        assert "All goals together" in part and "25.0%" in part
+        assert "₹10.0 L of ₹40.0 L" in part and "₹30.0 L to go" in part
+    assert 'width="25.0%"' in html
+
+
+@pytest.mark.parametrize("goals, said, pct", [([goal(100_000.0, 150_000.0)], "Targets reached", "100.0%"),
+                                              ([goal(100_000.0, 0.0)], "₹1.0 L to go", "0.0%")])
+def test_a_full_and_an_empty_goal_bar(db, household, goals, said, pct):
+    sender = FakeSender()
+    summary(db, sender, goals=goals).send(CheckResponse(dry_run=False, ignored=0, files=[]))
+    html = sender.sent[0][3]
+    assert said in html and pct in html and 'width="0.0%"' not in html
+
+
+def test_no_goals_means_no_goal_bar(db, household):
+    sender = FakeSender()
+    summary(db, sender).send(CheckResponse(dry_run=False, ignored=0, files=[]))
+    assert "All goals" not in sender.sent[0][2] and "All goals" not in sender.sent[0][3]
+
+
+def test_names_are_escaped_in_the_html(db, household):
+    household[1].name = "Ravi <b>&"
+    db.commit()
+    sender = FakeSender()
+    summary(db, sender).send(CheckResponse(dry_run=False, ignored=0, files=[checked(status="saved", added=1)]))
+    assert "Ravi &lt;b&gt;&amp;" in sender.sent[0][3] and "Ravi <b>&" not in sender.sent[0][3]
 
 
 def test_no_earlier_snapshot_means_no_change_line(db, household):
@@ -117,7 +160,8 @@ class FakeSmtp:
         self.calls.append(("login", user, password))
 
     def send_message(self, msg):
-        self.calls.append(("send", msg["From"], msg["To"], msg["Subject"], msg.get_content()))
+        self.calls.append(("send", msg["From"], msg["To"], msg["Subject"],
+                           msg.get_body(("plain",)).get_content(), msg.get_body(("html",)).get_content()))
 
 
 def test_sent_from_the_statements_mailbox_with_its_app_password():
@@ -126,9 +170,9 @@ def test_sent_from_the_statements_mailbox_with_its_app_password():
     from tests.inbox_fakes import FakeSecretStore
     smtp = FakeSmtp()
     secrets = FakeSecretStore(**{ADDRESS: "box@home.example", APP_PASSWORD: "app-pass"})
-    GmailSender(secrets, connect=lambda: smtp).send("asha@home.example", "Portfolio", "Net worth ₹1\n")
+    GmailSender(secrets, connect=lambda: smtp).send("asha@home.example", "Portfolio", "Net worth ₹1\n", "<p>₹1</p>\n")
     assert smtp.calls == [("login", "box@home.example", "app-pass"),
-                          ("send", "box@home.example", "asha@home.example", "Portfolio", "Net worth ₹1\n")]
+                          ("send", "box@home.example", "asha@home.example", "Portfolio", "Net worth ₹1\n", "<p>₹1</p>\n")]
 
 
 def test_no_mailbox_means_nothing_sent():
@@ -136,7 +180,7 @@ def test_no_mailbox_means_nothing_sent():
     from tests.inbox_fakes import FakeSecretStore
     smtp = FakeSmtp()
     with pytest.raises(Exception, match="not set up"):
-        GmailSender(FakeSecretStore(), connect=lambda: smtp).send("a@b.example", "s", "b")
+        GmailSender(FakeSecretStore(), connect=lambda: smtp).send("a@b.example", "s", "b", "<p>b</p>")
     assert smtp.calls == []
 
 

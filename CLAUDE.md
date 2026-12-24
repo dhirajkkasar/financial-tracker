@@ -318,6 +318,8 @@ Only with `INBOX_SYNC_ENABLED=1`, which `backend/scripts/login_agent.sh` (a laun
 - **Monthly email** (`services/inbox/summary.py`): sent only by the scheduled check (`check_and_report`), never Check now, to the
   default member's first address over SMTP with the app password. Names FDs by bank and files by kind; `_safe()` masks PANs and
   long numbers. A send that fails does not fail the check
+  - `summary_view.py` renders one `Report` as plain text and as HTML (tables and inline styles: mail programs drop the rest). No amount in the
+    subject. The goal bar is the Overview page's `GoalsProgress`; change both together
 - **Mac notification** (`services/notifier.py`, `osascript` with the text as arguments): only for a waiting file, a missing statement
   or a failed scheduled run
 - **EPF auto-fill** runs at startup, with the daily prices and after a saving check. It repeats the last month's contributions; those rows are
@@ -603,6 +605,7 @@ services/
     checks.py         → pure rules: balances, demat and Paasa differences, oversold
     expected.py       → monthly statements not received
     summary.py        → MonthlySummary + GmailSender (SMTP) + check_and_report
+    summary_view.py   → the monthly email as plain text and HTML
   scheduler.py              → due() / next_check() (pure) + Scheduler (runs, records in job_runs)
   notifier.py               → INotifier: MacNotifier, NullNotifier
   entry_rules.py            → what may be typed or uploaded by hand

@@ -1,4 +1,4 @@
-"""The monthly email, sent after the scheduled statement check to the default member's own address.
+"""The summary email, sent after each statement check (scheduled or Check now) to the default member's own address.
 
 It holds amounts, by the user's choice, but never a PAN, an account or folio number, or a file name: those can
 sit in asset names, file names and reasons, so FDs are named by bank and member, files by kind and member, and
@@ -202,7 +202,7 @@ class MonthlySummary:
 
 
 def check_and_report(check: Callable[[], CheckResponse], summary: MonthlySummary, notifier) -> Callable[[], CheckResponse]:
-    """The scheduled statement check: check, then the monthly email. An email that cannot go does not undo the check."""
+    """The statement check, then the summary email. An email that cannot go does not undo the check."""
     def run() -> CheckResponse:
         result = check()
         try:

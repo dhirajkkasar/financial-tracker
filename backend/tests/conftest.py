@@ -10,6 +10,7 @@ from sqlalchemy.pool import StaticPool
 from app.database import Base, get_db
 from app.api import dependencies
 from app.main import app
+from tests.inbox_fakes import NoSender
 from app.services.foreign_market_data import ForeignMarketData
 from app.services.sbi_rates import SbiMonthlyRates
 from fastapi.testclient import TestClient
@@ -75,6 +76,7 @@ def db():
 @pytest.fixture(scope="function")
 def client(db):
     app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[dependencies.get_summary_sender] = NoSender       # tests never send an email
     with TestClient(app) as c:
         yield _ApiClient(c)
     app.dependency_overrides.clear()

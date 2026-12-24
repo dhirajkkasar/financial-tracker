@@ -216,3 +216,46 @@ def test_files_of_one_kind_are_one_line(db, household):
     body = sender.sent[0][2]
     assert "MF Central CAS for Ravi: 2 files, already in the tracker" in body
     assert "HDFC FD advice for Ravi: 2 files, 1 added, the rest corrected" in body
+
+
+@pytest.fixture
+def check_now(client, household):
+    """POST /inbox/check with an empty mailbox; `sender` may be made to fail."""
+    from app.api.dependencies import get_backup, get_mailbox, get_secret_store, get_summary_sender
+    from app.main import app
+    from tests.inbox_fakes import FakeMailbox, FakeSecretStore
+
+    def run(sender, box=None, dry_run=False):
+        app.dependency_overrides.update({
+            get_secret_store: lambda: FakeSecretStore(), get_mailbox: lambda: box or FakeMailbox(), get_backup: lambda: None,
+            get_summary_sender: lambda: sender})
+        return client.post(f"/inbox/check?dry_run={str(dry_run).lower()}")
+    return run
+
+
+def test_check_now_sends_the_email_every_time(check_now):
+    sender = FakeSender()
+    assert check_now(sender).status_code == 200
+    assert check_now(sender).status_code == 200
+    assert [to for to, *_ in sender.sent] == ["asha@home.example"] * 2
+    assert sender.sent[0][1] == f"Portfolio for {date.today():%B %Y}"
+
+
+def test_a_dry_run_sends_no_email(check_now):
+    sender = FakeSender()
+    assert check_now(sender, dry_run=True).status_code == 200
+    assert sender.sent == []
+
+
+def test_check_now_succeeds_when_the_email_cannot_go(check_now):
+    class Broken:
+        def send(self, *a):
+            raise OSError("no network")
+    assert check_now(Broken()).status_code == 200
+
+
+def test_a_check_that_fails_sends_no_email(check_now):
+    from tests.inbox_fakes import FakeMailbox
+    sender = FakeSender()
+    assert check_now(sender, box=FakeMailbox(error="Gmail did not answer")).status_code >= 400
+    assert sender.sent == []

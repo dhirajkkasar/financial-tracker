@@ -52,7 +52,7 @@ def check_now(
     scheduler: Scheduler = Depends(get_scheduler),
 ):
     """Import what is waiting. Only files that raise no doubt are saved; the others wait with a reason.
-    A real check counts as this month's scheduled one."""
+    A real check counts as this month's scheduled one, and sends the summary email."""
     return service.check(dry_run=True) if dry_run else scheduler.run("statements")
 
 

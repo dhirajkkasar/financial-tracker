@@ -85,6 +85,7 @@ def _doubts(note: ContractNote) -> list[str]:
     found = []
     for t in note.trades:
         if not t.isin:
+            # TODO: F&O trades. They need holdings with an expiry, and business income in the tax module and the ITR.
             found.append(f"{t.symbol} is not a trade in shares, ETFs or bonds, such as a future or option. It is left out.")
         if t.brokerage:
             found.append(f"{t.symbol}: the note charges brokerage, so the printed rate may differ from the tradebook's price.")
@@ -104,6 +105,8 @@ def _doubts(note: ContractNote) -> list[str]:
             found.append(f"{names.get(key[0], key[0])}: the trades do not add up to the note's own total, so one may be missing.")
     for isin, name in names.items():
         if units[isin, "BUY"] and units[isin, "SELL"]:
+            # TODO: intraday trades. The quantity squared off on the day is speculative business income (ITR-3), the rest is
+            # delivery. Approving the file today stores all of it as delivery, taxed as capital gains.
             found.append(f"{name} was bought and sold on the same day. Intraday trades are business income, not capital gains.")
     return list(dict.fromkeys(found))
 

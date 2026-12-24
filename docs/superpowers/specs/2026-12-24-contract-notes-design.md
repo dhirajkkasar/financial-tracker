@@ -88,6 +88,8 @@ keeping the symbols as a fallback. How silver and other ETFs are reported and ta
 2. Shared core and the Zerodha reader (5.2-5.4). **Built**, for the mailbox only: a note is locked with the PAN, which only the mailbox opens.
 3. Asset type by ISIN (5.5).
 4. Further brokers, one at a time, as samples arrive.
+5. Later, marked `TODO` in `contract_note_importer.py`: intraday trades, then F&O. Both are business income, which needs ITR-3;
+   the tracker prepares ITR-1 and ITR-2. Until then such a note waits.
 
 ## 7. Open questions
 

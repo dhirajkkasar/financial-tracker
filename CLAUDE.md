@@ -148,7 +148,7 @@ Use native IDs from source systems where available; fall back to SHA-256 hash:
 
 | Source | `txn_id` Strategy |
 |---|---|
-| Zerodha tradebook CSV | Native `trade_id` from file |
+| Zerodha tradebook CSV | `zerodha_v2_<trade_id>_<date>_<side>`: exchanges use a number again on other days. Rows stored as `zerodha_<trade_id>` are recognised by `former_txn_id` + date + type |
 | NSDL NPS CSV | Native transaction reference number |
 | CAS PDF (CAMS/KFintech) | `cas_v2_` + `SHA256(folio + date + amount_paise + units + kind + occurrence)` — **no description, name or ISIN**; fund houses reword those (see CAS Import) |
 | IBKR Flex Trades CSV | Native `ibkr_<TradeID>`; `SHA256(row)[:16]` only when TradeID is absent |

@@ -7,7 +7,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Protocol
 
-from app.importers.base import ImportResult
+from app.importers.base import ImportResult, ParsedTransaction
 
 
 class IDeduplicator(Protocol):
@@ -65,6 +65,11 @@ class DBDeduplicator:
         existing_ids = {
             txn.txn_id
             for txn in result.transactions
-            if self._txn_repo.get_by_txn_id(txn.txn_id) is not None
+            if self._txn_repo.get_by_txn_id(txn.txn_id) is not None or self._stored_before(txn)
         }
         return InMemoryDeduplicator(existing_ids).filter_duplicates(result)
+
+    def _stored_before(self, txn: ParsedTransaction) -> bool:
+        """Whether the row is there under its former ID, which another trade may have had too."""
+        row = self._txn_repo.get_by_txn_id(txn.former_txn_id) if txn.former_txn_id else None
+        return row is not None and row.date == txn.date and row.type.value == txn.txn_type

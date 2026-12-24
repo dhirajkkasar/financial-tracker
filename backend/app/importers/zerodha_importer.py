@@ -96,8 +96,11 @@ class ZerodhaImporter(BaseImporter):
             raise ValueError(f"unknown trade_type '{row.get('trade_type')}' (expected BUY/SELL)")
         asset_type = self._classify_asset_type(symbol, isin)
 
+        former_txn_id = None
         if trade_id:
-            txn_id = f"zerodha_{trade_id}"
+            # Exchanges use a trade number again on other days, so it needs the date.
+            txn_id = f"zerodha_v2_{trade_id}_{trade_date:%Y%m%d}_{txn_type}"
+            former_txn_id = f"zerodha_{trade_id}"
         else:
             # Fallback to content hash when trade_id is empty
             extras = f"{symbol}|{isin}|{trade_date.isoformat()}|{quantity}|{price}|{txn_type}|{exchange}"
@@ -115,6 +118,7 @@ class ZerodhaImporter(BaseImporter):
             price_per_unit=price,
             amount_inr=amount_inr,
             txn_id=txn_id,
+            former_txn_id=former_txn_id,
             exchange=exchange,
         )
 

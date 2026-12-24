@@ -41,10 +41,15 @@ class TestZerodhaImporter:
         assert adani.txn_type == "SELL"
         assert adani.amount_inr > 0  # positive = inflow
 
-    def test_uses_native_trade_id_as_txn_id(self, importer, tradebook_bytes):
-        result = importer.parse(tradebook_bytes)
-        tcs = result.transactions[0]
-        assert tcs.txn_id == "zerodha_10000001"  # prefixed with source
+    def test_txn_id_is_trade_number_date_and_side(self, importer, tradebook_bytes):
+        tcs = importer.parse(tradebook_bytes).transactions[0]
+        assert tcs.txn_id == f"zerodha_v2_10000001_{tcs.date:%Y%m%d}_BUY"
+        assert tcs.former_txn_id == "zerodha_10000001"      # rows stored before the date was part of it
+
+    def test_without_a_trade_number_there_is_no_former_id(self, importer):
+        csv = b"symbol,isin,trade_date,trade_type,quantity,price,trade_id\nACME,INE000A01011,2024-01-10,buy,1,10,\n"
+        [t] = importer.parse(csv).transactions
+        assert t.former_txn_id is None and not t.txn_id.startswith("zerodha_v2_")
 
     def test_txn_id_stable_across_reparses(self, importer, tradebook_bytes):
         result1 = importer.parse(tradebook_bytes)

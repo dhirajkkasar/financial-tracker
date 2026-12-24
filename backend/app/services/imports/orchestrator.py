@@ -41,6 +41,7 @@ from app.services.imports.cas_reconciler import (
 )
 from app.services.imports.post_processors.base import IPostProcessor
 from app.services.imports.preview_store import PreviewStore
+from app.services.imports.trade_reconciler import SOURCES as TRADE_SOURCES, warn_of_other_numbers
 from app.services.imports.us_trades import US_SOURCES, compare_lots, complete_inputs, stale_open_lots
 from app.services.sbi_rates import IMonthlyRates
 
@@ -148,6 +149,9 @@ class ImportOrchestrator:
                 member = uow.members.get_by_id(member_id) if member_id is not None else None
                 keep_members_rows(result, member.pan if member else None)
                 match_stored_rows(result, uow, member_id)
+        if result.source in TRADE_SOURCES:
+            with self._uow_factory() as uow:
+                warn_of_other_numbers(result, uow, member_id)
         if source == "epf":
             with self._uow_factory() as uow:
                 replace_estimates(result, uow, member_id)

@@ -1,6 +1,6 @@
 # Contract Notes — Design
 
-**Status:** Step 1 built; steps 2-4 for review
+**Status:** Steps 1 and 2 built; steps 3 and 4 for review
 **Date:** 2026-12-24
 **Related:** `backend/app/importers/zerodha_importer.py`, `backend/app/services/imports/deduplicator.py`,
 `backend/app/services/inbox/`, `2026-12-21-statement-inbox-automation-design.md`
@@ -85,13 +85,11 @@ keeping the symbols as a fallback. How silver and other ETFs are reported and ta
 ## 6. Order of work
 
 1. Trade identity (5.1). **Built.**
-2. Shared core and the Zerodha reader (5.2-5.4), in the inbox and as `fintrack import`.
+2. Shared core and the Zerodha reader (5.2-5.4). **Built**, for the mailbox only: a note is locked with the PAN, which only the mailbox opens.
 3. Asset type by ISIN (5.5).
 4. Further brokers, one at a time, as samples arrive.
 
-`README.md` changes with step 2, when a user can do something new.
-
 ## 7. Open questions
 
-- Which domain signs Zerodha's emails. Seen once a Gmail filter forwards one; the samples were forwarded by hand.
+- The weekly statement and other Zerodha emails are not recognised, and wait if a filter forwards them.
 - Which brokers to add first. Needs a volunteer with a sample.

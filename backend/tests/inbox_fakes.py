@@ -24,6 +24,11 @@ class FakeSecretStore:
         self.values[name] = value
 
 
+class NoSender:
+    def send(self, to, subject, body, html):
+        pass
+
+
 class FakeMailbox:
     """Holds messages; set `error` to make every call fail the way Gmail would."""
 

@@ -18,7 +18,8 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.services.notifier import INotifier, MacNotifier, NullNotifier
 from app.services.scheduler import Scheduler
-from app.services.inbox.summary import GmailSender, MonthlySummary, check_and_report
+from app.schemas.inbox import CheckResponse
+from app.services.inbox.summary import GmailSender, ISender, MonthlySummary, check_and_report
 from app.importers.pipeline import ImportPipeline
 from app.importers.registry import ImporterRegistry
 from app.repositories.local_backup import IBackup, LocalBackup
@@ -154,22 +155,33 @@ def _scheduler(db: Session, statements, notifier: Optional[INotifier] = None, ba
     return Scheduler(lambda: UnitOfWork(db), jobs, datetime.now, notifier)
 
 
+def get_summary_sender(secrets: ISecretStore = Depends(get_secret_store)) -> ISender:
+    return GmailSender(secrets)
+
+
+def _check_with_email(db: Session, checker: StatementCheckService, sender: ISender,
+                      notifier: INotifier) -> Callable[[], CheckResponse]:
+    """The statement check with the summary email after it, for the schedule and for Check now."""
+    returns = PortfolioReturnsService(db, DefaultReturnsStrategyRegistry())
+    summary = MonthlySummary(lambda: UnitOfWork(db), overview=returns.get_overview, breakdown=returns.get_breakdown,
+                             missing=lambda: checker.missing(datetime.now()), goals=get_goal_service(db).list_goals, sender=sender)
+    return check_and_report(checker.check, summary, notifier)
+
+
 def build_scheduler(db: Session) -> Scheduler:
     """For the hourly tick, outside a request: prices + today's snapshot, the statement check, the Drive backup."""
     secrets = get_secret_store()
     inbox = get_inbox_service(db, secrets, get_mailbox(secrets))
     notifier = get_notifier()
     checker = get_statement_check_service(db, inbox, get_backup(db), notifier)
-    returns = PortfolioReturnsService(db, DefaultReturnsStrategyRegistry())
-    summary = MonthlySummary(lambda: UnitOfWork(db), overview=returns.get_overview, breakdown=returns.get_breakdown,
-                             missing=lambda: checker.missing(datetime.now()), goals=get_goal_service(db).list_goals,
-                             sender=GmailSender(secrets))
-    return _scheduler(db, check_and_report(checker.check, summary, notifier), notifier, drive_backup())
+    return _scheduler(db, _check_with_email(db, checker, get_summary_sender(secrets), notifier), notifier, drive_backup())
 
 
 def get_scheduler(db: Session = Depends(get_db),
-                  checker: StatementCheckService = Depends(get_statement_check_service)) -> Scheduler:
-    return _scheduler(db, checker.check)
+                  checker: StatementCheckService = Depends(get_statement_check_service),
+                  sender: ISender = Depends(get_summary_sender),
+                  notifier: INotifier = Depends(get_notifier)) -> Scheduler:
+    return _scheduler(db, _check_with_email(db, checker, sender, notifier))
 
 
 def get_file_import_service(db: Session = Depends(get_db), backup: IBackup = Depends(get_backup)) -> FileImportService:

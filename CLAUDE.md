@@ -302,7 +302,7 @@ Reads a Gmail account that holds only statements, over IMAP with an app password
 - **Missing statements** (`expected.py`, `GET /api/inbox/missing`): a monthly source (`MONTHLY`) a member has had before, with nothing for 35 days.
   `POST /api/inbox/missing/later` (`statement_reminders`) puts one off until next month
 - Inbox and schedule times are local; import batch times are UTC and sent with `Z`
-- Tests override `get_secret_store`, `get_mailbox`, `get_backup` and `get_notifier` (`tests/inbox_fakes.py`, `tests/integration/test_inbox_check.py`)
+- Tests override `get_secret_store`, `get_mailbox`, `get_backup`, `get_notifier` and `get_summary_sender` (`tests/inbox_fakes.py`, `tests/integration/test_inbox_check.py`)
 
 ### Schedule, Summary Email and Notifications
 Only with `INBOX_SYNC_ENABLED=1`, which `backend/scripts/login_agent.sh` (a launchd agent, started at login) sets together with
@@ -315,9 +315,9 @@ Only with `INBOX_SYNC_ENABLED=1`, which `backend/scripts/login_agent.sh` (a laun
   through `backup_unattended()`: the interactive path opens a browser or exits, which would hang or kill the schedule
 - **Check now** (`POST /api/inbox/check`, not a dry run) runs through the scheduler, so it counts as the month's check. Any check that
   saves takes a snapshot (`after_save`)
-- **Monthly email** (`services/inbox/summary.py`): sent only by the scheduled check (`check_and_report`), never Check now, to the
-  default member's first address over SMTP with the app password. Names FDs by bank and files by kind; `_safe()` masks PANs and
-  long numbers. A send that fails does not fail the check
+- **Summary email** (`services/inbox/summary.py`): sent after every real check (`_check_with_email()` in `dependencies.py`), by the
+  schedule or by Check now: each press sends one, a dry run none. It goes to the default member's first address over SMTP with the app
+  password. Names FDs by bank and files by kind; `_safe()` masks PANs and long numbers. A send that fails does not fail the check
   - `summary_view.py` renders one `Report` as plain text and as HTML (tables and inline styles: mail programs drop the rest). No amount in the
     subject. The goal bar is the Overview page's `GoalsProgress`; change both together
 - **Mac notification** (`services/notifier.py`, `osascript` with the text as arguments): only for a waiting file, a missing statement

@@ -4,6 +4,7 @@ Importer module - all submodules must be imported for decorators to register imp
 # Import all importer classes to trigger @register_importer decorators
 from app.importers.base import ValidationResult
 from app.importers.zerodha_importer import ZerodhaImporter
+from app.importers.contract_note_importer import ZerodhaContractNoteImporter
 from app.importers.cas_importer import CASImporter
 from app.importers.cdsl_importer import CDSLImporter
 from app.importers.mfcentral_importer import MFCentralImporter
@@ -19,6 +20,7 @@ from app.importers.paasa_importer import PaasaOrderImporter, PaasaSnapshotImport
 
 __all__ = [
     "ZerodhaImporter",
+    "ZerodhaContractNoteImporter",
     "CASImporter",
     "CDSLImporter",
     "NPSImporter",

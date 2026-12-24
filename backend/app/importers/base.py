@@ -33,6 +33,7 @@ class ParsedTransaction:
     amount_inr: float = 0.0       # signed: negative=outflow, positive=inflow
     charges_inr: float = 0.0
     txn_id: str = ""               # unique, either native or SHA-256 hash
+    former_txn_id: Optional[str] = None     # how the row was stored before; counts only with the same date and type
     lot_id: Optional[str] = None
     notes: Optional[str] = None
     # Extra metadata for asset creation

@@ -5,6 +5,7 @@ import logging
 from datetime import datetime
 
 from app.importers.base import ParsedTransaction, ImportResult, BaseImporter
+from app.importers.helpers.indian_trades import asset_type_of, trade_ids
 from app.importers.registry import register_importer
 
 logger = logging.getLogger(__name__)
@@ -19,13 +20,6 @@ class ZerodhaImporter(BaseImporter):
 
     def __init__(self, **_kwargs):
         pass
-
-    # Gold ETFs traded on NSE — classified as GOLD (price via NSE ticker, shown in Gold tab)
-    _GOLD_ETF_SYMBOLS: frozenset[str] = frozenset({
-        "GOLDBEES", "GOLDSHARE", "IPGETF", "PGULD", "GOLDCASE",
-        "BSLGOLDETF", "LICMFGOLD", "KOTAKGOLD", "HDFCGOLD",
-        "AXISGOLD", "NIPPONIGOLD", "SBIGOLD", "GOLD1D",
-    })
 
     def parse(self, file_bytes: bytes, filename: str = "") -> ImportResult:
         result = ImportResult(source="zerodha")
@@ -60,17 +54,6 @@ class ZerodhaImporter(BaseImporter):
         except (UnicodeDecodeError, ValueError):
             return file_bytes.decode("utf-8-sig", errors="replace")
 
-    def _classify_asset_type(self, symbol: str, isin: str) -> str:
-        """Infer asset_type from symbol/ISIN for Zerodha equity trades."""
-        sym = symbol.strip().upper()
-        # Sovereign Gold Bonds: NSE symbols start with 'SGB'
-        if sym.startswith("SGB"):
-            return "SGB"
-        # Gold ETFs: exact match against known tickers
-        if sym in self._GOLD_ETF_SYMBOLS:
-            return "GOLD"
-        return "STOCK_IN"
-
     def _parse_row(self, row: dict) -> ParsedTransaction:
         symbol = (row.get("symbol") or "").strip()
         isin = (row.get("isin") or "").strip()
@@ -94,10 +77,11 @@ class ZerodhaImporter(BaseImporter):
             amount_inr = amount   # inflow (SELL)
         else:
             raise ValueError(f"unknown trade_type '{row.get('trade_type')}' (expected BUY/SELL)")
-        asset_type = self._classify_asset_type(symbol, isin)
+        asset_type = asset_type_of(symbol)
 
+        former_txn_id = None
         if trade_id:
-            txn_id = f"zerodha_{trade_id}"
+            txn_id, former_txn_id = trade_ids("zerodha", trade_id, trade_date, txn_type)
         else:
             # Fallback to content hash when trade_id is empty
             extras = f"{symbol}|{isin}|{trade_date.isoformat()}|{quantity}|{price}|{txn_type}|{exchange}"
@@ -115,6 +99,7 @@ class ZerodhaImporter(BaseImporter):
             price_per_unit=price,
             amount_inr=amount_inr,
             txn_id=txn_id,
+            former_txn_id=former_txn_id,
             exchange=exchange,
         )
 

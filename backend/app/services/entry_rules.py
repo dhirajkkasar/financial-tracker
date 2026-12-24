@@ -15,7 +15,7 @@ from app.repositories.unit_of_work import IUnitOfWorkFactory
 from app.services.inbox.identify import IMPORTABLE
 
 _STATEMENT = {
-    AssetType.STOCK_IN: "the Zerodha tradebook",
+    AssetType.STOCK_IN: "the Zerodha contract note or tradebook",
     AssetType.STOCK_US: "the Fidelity or IBKR file",
     AssetType.RSU: "the Fidelity lots files",
     AssetType.MF: "the CDSL, MF Central or CAMS statement",

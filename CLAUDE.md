@@ -148,7 +148,7 @@ Use native IDs from source systems where available; fall back to SHA-256 hash:
 
 | Source | `txn_id` Strategy |
 |---|---|
-| Zerodha tradebook CSV | Native `trade_id` from file |
+| Zerodha tradebook CSV and contract note PDF | `zerodha_v2_<trade_id>_<date>_<side>`: exchanges use a number again on other days. Rows stored as `zerodha_<trade_id>` are recognised by `former_txn_id` + date + type |
 | NSDL NPS CSV | Native transaction reference number |
 | CAS PDF (CAMS/KFintech) | `cas_v2_` + `SHA256(folio + date + amount_paise + units + kind + occurrence)` — **no description, name or ISIN**; fund houses reword those (see CAS Import) |
 | IBKR Flex Trades CSV | Native `ibkr_<TradeID>`; `SHA256(row)[:16]` only when TradeID is absent |
@@ -223,6 +223,14 @@ monthly with transactions, half-yearly with holdings only (two layouts). It cove
 too. It follows the CDSL rules: `SECONDARY` in `cas_reconciler.py` lists the statements CAMS corrects and that never correct a row.
 - Amounts may differ by the stamp duty (0.005%): MF Central prints a reinvested dividend gross, CAMS net
 - MFU's own CoTS (password: PAN in lower case) is recognised but not imported
+
+### Contract Notes (`contract_note_importer.py`)
+A shared core with one reader per broker (Zerodha so far). Note and tradebook are the same source `zerodha`, as PDF and CSV, and share
+trade numbers, so a trade in both has one ID (`trade_ids()`). Notes come by mailbox only: they are locked with the PAN.
+- A doubt is a warning, so the file waits: totals per ISIN that differ from the trades, F&O, the same share bought and sold in a day, brokerage, a remark
+- `trade_reconciler.py` warns when an equal trade is stored under another number, for both formats
+- A new broker needs a real sample: a class, its line in `_pdf_kind()`, its signing domain. Until then the kind is `contract_note` and waits.
+  Tests make up their notes (`tests/contract_notes.py`)
 
 ### Corporate Actions
 Bonus, split and dividend rows are recognised by holding + kind + ex-date (`_recorded()`), not by `txn_id`: the ID holds the ISIN
@@ -631,7 +639,7 @@ importers/
     exchange_rate_validation_helper.py → monthly USD/INR map validation (Fidelity + IBKR)
   *_importer.py       → Concrete importers; each decorated with @register_importer
                         cas / cdsl / mfcentral / nps_csv / nps_pdf / fd_advice / epf_pdf / ppf_csv /
-                        zerodha / fidelity_lots / ibkr_csv / paasa (order email + weekly snapshot)
+                        zerodha / contract_note / fidelity_lots / ibkr_csv / paasa (order email + weekly snapshot)
                         Fidelity, IBKR and Paasa orders demand a rate for every month
                         present in the file — a missing month blocks preview
 

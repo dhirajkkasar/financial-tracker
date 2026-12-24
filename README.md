@@ -32,7 +32,8 @@ What can be imported from a statement today. Anything not listed is entered by h
 | | CDSL (demat holders) | Monthly eCAS PDF; demat holdings are compared, not imported | Yes, from CDSL |
 | | MF Central (members without a demat account) | Monthly and half-yearly CAS PDF | Yes, from MF Central |
 | | MFU | CoTS PDF is recognised but **not imported**; MF Central covers the same funds | |
-| Indian stocks | Zerodha only | Tradebook CSV, one per financial year | Forward it yourself |
+| Indian stocks | Zerodha only | Contract note PDF, for each trading day | Yes, from Zerodha |
+| | | Tradebook CSV, one per financial year, for past trades | Forward it yourself |
 | US stocks and RSUs | Fidelity | Open lots and closed lots CSVs, per ticker, in USD | Forward it yourself |
 | | Interactive Brokers | Activity Flex Query, Trades section, CSV (USD stock trades only) | Yes, scheduled Flex email |
 | | Paasa | "Order executed" emails (one trade each); the weekly snapshot PDF is compared, not imported | Yes, from Paasa |
@@ -151,13 +152,14 @@ nothing in the mailbox is marked, moved or deleted, and links in emails are neve
 | MF Central CAS | `mfcentral.com` | with attachment |
 | NPS (Protean) | `proteantech.in` | with attachment |
 | Interactive Brokers (Flex query email) | `interactivebrokers.com` | with attachment |
+| Zerodha contract notes | `reportsmailer.zerodha.net`, subject "Contract Note" | with attachment |
 | Paasa | `paasa.co` | **without** the attachment condition: an order is in the email's text |
 
 5. `fintrack inbox test` confirms the mailbox can be read.
 
 Mail is trusted only when Gmail's own DKIM check passed for the provider's domain, or when it comes from an address of the
 household. Statements without an email of their own are sent by hand: FD advices, the EPF passbook, the PPF statement, the
-Zerodha tradebook and Fidelity's lot files. Put the ticker in the subject of a Fidelity email if you hold more than one.
+Zerodha tradebook (past trades) and Fidelity's lot files. Put the ticker in the subject of a Fidelity email if you hold more than one.
 
 ### What is read
 
@@ -169,7 +171,8 @@ Zerodha tradebook and Fidelity's lot files. Put the ticker in the subject of a F
 | NPS statement (PDF or CSV) | Contributions, billing and units per scheme |
 | HDFC, ICICI, SBI FD advice | The deposit's terms; the bank wins over what was typed |
 | EPF passbook, PPF statement | Contributions, interest and balance |
-| Zerodha tradebook | Indian stock trades |
+| Zerodha contract note | The day's share, ETF and SGB trades. It waits if it has futures or options, intraday trades, brokerage, or trades that do not add up |
+| Zerodha tradebook | Indian stock trades. It can overlap contract notes: a trade in both is stored once |
 | Fidelity open and closed lots | US shares by lot; a sold portion keeps its own cost |
 | IBKR Flex Trades CSV | US trades. The query needs at least Symbol, DateTime, TransactionType, AssetClass, CurrencyPrimary, Quantity, TradePrice, plus TradeID, Buy/Sell, IBCommission and ISIN |
 | Paasa "order executed" email | One US trade, on New York's trade date |
@@ -193,7 +196,7 @@ Once the mailbox is set up, uploading files by hand is refused: everything that 
 For a file that has no email of its own, or a past period:
 
 - **Mutual funds**: request the CAMS CAS (Detailed, with zero balance folios) or the MF Central CAS.
-- **Zerodha**: the year-wise tradebook CSV for each financial year.
+- **Zerodha**: the year-wise tradebook CSV for each financial year, for trades from before the contract notes were forwarded.
 - **NPS**: transaction statements from [Protean CRA](https://cra.nps-proteantech.in/CRA/), Tier 1 and Tier 2.
 - **EPF**: year-wise passbook PDFs from [EPFO](https://passbook.epfindia.gov.in/MemberPassBook/login).
 - **PPF**: the SBI account statement as CSV.

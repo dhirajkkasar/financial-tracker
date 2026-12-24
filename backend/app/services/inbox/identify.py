@@ -129,6 +129,8 @@ def _pdf_kind(text: str) -> Optional[str]:
         return "mfu"
     if "consolidated account statement" in t and "summary of holdings as on" in t and "during the period" in t:
         return "mfcentral"
+    if "contract note" in t and "trade no" in t:
+        return "zerodha" if "zerodha broking" in t else "contract_note"
     if "nps transaction statement" in t:
         return "nps"
     if "passbook" in t and re.search(r"provident fund|epfo", t):

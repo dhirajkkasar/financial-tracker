@@ -11,7 +11,8 @@ from typing import Collection, Optional
 from app.services.inbox.mailbox import MessageHeader
 
 # Providers whose emails are used, by the domain that must have signed them.
-PROVIDER_DOMAINS = ("cdslstatement.com", "proteantech.in", "camsonline.com", "interactivebrokers.com", "paasa.co", "mfcentral.com")
+PROVIDER_DOMAINS = ("cdslstatement.com", "proteantech.in", "camsonline.com", "interactivebrokers.com", "paasa.co", "mfcentral.com",
+                    "reportsmailer.zerodha.net")
 
 _FILE_TYPES = (".pdf", ".csv")
 # Paasa's "order executed" email: the trade is in the text, not in an attachment

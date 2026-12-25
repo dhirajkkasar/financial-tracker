@@ -20,6 +20,7 @@ to offset tax on special-rate gains), and Chapter VI-A deductions are allowed.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
+from functools import lru_cache
 from pathlib import Path
 
 import yaml
@@ -82,8 +83,9 @@ class ItrRates:
     ltcg_112a_exemption_inr: float = 125000.0
 
 
+@lru_cache(maxsize=None)
 def load_itr_rates(fy_label: str, config_dir: Path = DEFAULT_CONFIG_DIR) -> ItrRates:
-    """Read the optional ``income_tax.itr_rates`` block; fall back to defaults."""
+    """Read the optional ``income_tax.itr_rates`` block; fall back to defaults. Read once per run of the server."""
     path = config_dir / f"{fy_label}.yaml"
     raw = yaml.safe_load(path.read_text()) if path.exists() else {}
     block = ((raw or {}).get("income_tax") or {}).get("itr_rates") or {}

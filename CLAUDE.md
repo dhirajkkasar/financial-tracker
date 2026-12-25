@@ -452,7 +452,7 @@ AssetReturnsStrategy (ABC, template method)
 
 ### Tax Module
 - **Rates are config-driven:** one `config/tax_rates/{FY}.yaml` per FY (2024-25 … 2027-28 bundled).
-  Adding an FY = drop a file in; zero code changes. `docs/taxation_rules.md` is the source for its contents.
+  Adding an FY = drop a file in; zero code changes. Files are read once: restart the server after editing one. `docs/taxation_rules.md` is the source for its contents.
   - Each asset type carries `stcg_rate_pct` / `ltcg_rate_pct` (`null` = slab), `stcg_days`,
     `ltcg_exemption_inr`, `ltcg_exempt_eligible`
   - `overrides:` is an **ordered list** — every matching override merges top-to-bottom, so a
@@ -643,6 +643,7 @@ repositories/
   interfaces.py       → Protocol definitions (duck-typed; existing repos satisfy without changes)
   unit_of_work.py     → UnitOfWork context manager; exposes all repos as attributes
                         On success: commits. On exception: rolls back. Repos have NO db.commit().
+  portfolio_reader.py → PortfolioReader: a UnitOfWork for figures; reads each table once, never commits
   *.py                → All DB queries here. No db.commit() calls — UoW commits.
                         ITR-specific: itr_return_repo (one row per member+AY),
                         member_tax_profile_repo + income_item_repo (typed income), tax_loss_carryforward_repo (per-year
@@ -737,6 +738,15 @@ page structure, what a figure means or how it is worked out, a new table, module
 - **Older services take a `Session` directly** (`SnapshotService`, `EPFAutoContribService`, `PriceService`, `DepositsService`,
   `CorpActionsService`): they must `commit()` themselves. Since repositories only flush, a missing commit loses the rows silently
   when the session closes — it hid the last member's snapshot and every EPF auto-fill. Test such a service with a `rollback()` after it
+
+### Reading for Figures (`PortfolioReader`)
+Returns, goals, snapshots and tax figures are worked out from a `PortfolioReader` (`repositories/portfolio_reader.py`), injected as
+`read_factory` in `dependencies.py`. It has the repositories of a `UnitOfWork`, but loads each table once for all assets listed, so a
+strategy may ask for the same rows as often as it likes. Writes and imports keep the `UnitOfWork`.
+- It **never commits**: a commit expires every loaded row, and SQLAlchemy then fetches them again one by one. For the same reason do not open
+  a `UnitOfWork` inside one; several questions share a reader (`PortfolioReturnsService.reading_from()`)
+- One reader per answer: it does not see later changes. A new per-asset table read by strategies needs a line in it
+- `tests/integration/test_query_counts.py` holds the most queries each page may take, and that more holdings do not mean more queries
 
 ### API Layer — No Direct DB Access
 - API routes (`api/*.py`) call services only — never import repos, `UnitOfWork`, or `Session`

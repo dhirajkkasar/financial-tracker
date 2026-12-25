@@ -502,5 +502,6 @@ This is a personal project but contributions are welcome.
 - **TDD:** All new code requires a failing test first. Red → Green → Refactor.
 - **No business logic in API routes** — routes parse requests and return responses; all logic lives in services.
 - **No `db.commit()` in repositories** — the UnitOfWork context manager owns all commits.
+- **Figures are read through `PortfolioReader`** — it loads each table once per request, so pages do not slow down with every holding added.
 - **New asset type:** Add a 3-line leaf class in `backend/app/services/returns/strategies/asset_types/` with `@register_strategy`, and import it in `strategies/registry.py`.
 - **New price source:** Add a `@register_fetcher` class in `backend/app/services/price_feed.py` — no other file changes needed.

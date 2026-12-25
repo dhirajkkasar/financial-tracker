@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.engine.net_worth_history import net_put_in, tracked_since
 from app.repositories.snapshot_repo import SnapshotRepository
+from app.repositories.unit_of_work import IUnitOfWorkFactory
 from app.services.returns.portfolio_returns_service import PortfolioReturnsService
 from app.services.returns.strategies.registry import DefaultReturnsStrategyRegistry
 
@@ -15,8 +16,9 @@ IST = ZoneInfo("Asia/Kolkata")
 
 
 class SnapshotService:
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, read_factory: Optional[IUnitOfWorkFactory] = None):
         self.db = db
+        self._read_factory = read_factory
         self.repo = SnapshotRepository(db)
 
     def take_snapshot(self) -> dict:
@@ -32,7 +34,7 @@ class SnapshotService:
             # Fallback: single aggregate snapshot (no members yet)
             try:
                 strategy_registry = DefaultReturnsStrategyRegistry()
-                svc = PortfolioReturnsService(self.db, strategy_registry)
+                svc = PortfolioReturnsService(self.db, strategy_registry, self._read_factory)
                 overview = svc.get_overview()
                 total_value_inr = overview.get("total_current_value", 0.0)
                 total_value_paise = round(total_value_inr * 100)
@@ -53,7 +55,7 @@ class SnapshotService:
         for member in members:
             try:
                 strategy_registry = DefaultReturnsStrategyRegistry()
-                svc = PortfolioReturnsService(self.db, strategy_registry)
+                svc = PortfolioReturnsService(self.db, strategy_registry, self._read_factory)
                 overview = svc.get_overview(member_ids=[member.id])
                 total_value_inr = overview.get("total_current_value", 0.0)
                 total_value_paise = round(total_value_inr * 100)
@@ -78,7 +80,7 @@ class SnapshotService:
         rows = self.repo.list_aggregated(from_date, to_date, member_ids)
         if not rows:
             return []
-        holdings = PortfolioReturnsService(self.db, DefaultReturnsStrategyRegistry()).tracked_holdings(member_ids)
+        holdings = PortfolioReturnsService(self.db, DefaultReturnsStrategyRegistry(), self._read_factory).tracked_holdings(member_ids)
         since = tracked_since(holdings)
         return [
             {

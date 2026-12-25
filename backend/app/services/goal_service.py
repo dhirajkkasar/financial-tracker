@@ -1,4 +1,5 @@
 import logging
+from contextlib import contextmanager
 from datetime import date
 from typing import Optional
 
@@ -30,9 +31,21 @@ def _refuse_closed(asset) -> None:
 
 
 class GoalService:
-    def __init__(self, uow_factory: IUnitOfWorkFactory, returns_service: PortfolioReturnsService):
+    def __init__(self, uow_factory: IUnitOfWorkFactory, returns_service: PortfolioReturnsService,
+                 read_factory: Optional[IUnitOfWorkFactory] = None):
         self._uow_factory = uow_factory
+        self._read_factory = read_factory
         self._returns_service = returns_service
+
+    @contextmanager
+    def _reading(self):
+        """The goals, and the returns of their holdings from the same reading."""
+        if self._read_factory is None:
+            with self._uow_factory() as uow:
+                yield uow, self._returns_service
+        else:
+            with self._read_factory() as reader:
+                yield reader, self._returns_service.reading_from(reader)
 
     def _validate_pct(self, pct: int):
         if pct <= 0 or pct > 100 or pct % 10 != 0:
@@ -47,14 +60,14 @@ class GoalService:
             if exclude_allocation_id is None or a.id != exclude_allocation_id
         )
 
-    def _build_goal_response(self, goal, uow) -> GoalResponse:
+    def _build_goal_response(self, goal, returns: PortfolioReturnsService) -> GoalResponse:
         allocs_out: list[GoalAllocationWithAsset] = []
         total_current = 0.0
 
         for alloc in _counting(goal):
             asset = alloc.asset
             try:
-                ret = self._returns_service.get_asset_returns(alloc.asset_id)
+                ret = returns.get_asset_returns(alloc.asset_id)
                 cv = ret.get("current_value") or 0.0
             except Exception:
                 cv = 0.0
@@ -109,16 +122,16 @@ class GoalService:
 
     def try_projection(self, goal_id: int, monthly: float, return_pct: float) -> GoalProjectionResponse:
         """The projection with other numbers. Saves nothing."""
-        with self._uow_factory() as uow:
+        with self._reading() as (uow, returns):
             goal = uow.goals.get_by_id(goal_id)
             if not goal:
                 raise NotFoundError(f"Goal {goal_id} not found")
-            return self._projection(goal, self._build_goal_response(goal, uow).current_value_inr, monthly, return_pct)
+            return self._projection(goal, self._build_goal_response(goal, returns).current_value_inr, monthly, return_pct)
 
     def list_goals(self) -> list[GoalResponse]:
-        with self._uow_factory() as uow:
+        with self._reading() as (uow, returns):
             goals = uow.goals.list_all()
-            return [self._build_goal_response(g, uow) for g in goals]
+            return [self._build_goal_response(g, returns) for g in goals]
 
     def create_goal(self, body: GoalCreate) -> GoalResponse:
         with self._uow_factory() as uow:
@@ -126,14 +139,14 @@ class GoalService:
             for field in _PAISE:
                 data[field] = round(data[field] * 100)
             goal = uow.goals.create(**data)
-            return self._build_goal_response(goal, uow)
+            return self._build_goal_response(goal, self._returns_service)
 
     def get_goal(self, goal_id: int) -> GoalResponse:
-        with self._uow_factory() as uow:
+        with self._reading() as (uow, returns):
             goal = uow.goals.get_by_id(goal_id)
             if not goal:
                 raise NotFoundError(f"Goal {goal_id} not found")
-            return self._build_goal_response(goal, uow)
+            return self._build_goal_response(goal, returns)
 
     def update_goal(self, goal_id: int, body: GoalUpdate) -> GoalResponse:
         with self._uow_factory() as uow:
@@ -145,7 +158,7 @@ class GoalService:
                 if field in update_data:
                     update_data[field] = round(update_data[field] * 100)
             goal = uow.goals.update(goal, **update_data)
-            return self._build_goal_response(goal, uow)
+            return self._build_goal_response(goal, self._returns_service)
 
     def delete_goal(self, goal_id: int) -> None:
         with self._uow_factory() as uow:

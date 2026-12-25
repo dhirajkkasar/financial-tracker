@@ -15,6 +15,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Optional
 
+from app.engine.itr import filing as filing_type
 from app.engine.itr.builders.base import ItrBuilder, register_builder
 from app.engine.itr.builders.common import (
     build_skeleton,
@@ -185,17 +186,21 @@ class Itr2Builder(ItrBuilder):
             "EmailAddress": addr.email or "a@b.co",
             **extra_address,
         }
-        personal["SecondaryAdd"] = "N"
+        personal.update(identity.same_second_address(personal))
         personal["DOB"] = inp.dob or "1990-01-01"
         personal["Status"] = "H" if inp.is_huf else "I"
 
         filing = body["PartA_GEN1"]["FilingStatus"]
-        filing["ReturnFileSec"] = 11
-        filing["OptOutNewTaxRegime"] = "Y" if inp.regime == "old" else "N"
+        filing.update(filing_type.cells(inp))
         filing["SeventhProvisio139"] = "N"
         filing["ResidentialStatus"] = inp.residential_status
-        filing["HeldUnlistedEqShrPrYrFlg"] = "N"
-        filing["FiiFpiFlag"] = "N"
+        # Optional in the schema, but the utility does not confirm Part A without them.
+        if condition := identity.residence_condition(inp):
+            filing["ConditionsResStatus"] = condition
+        filing["CompDirectorPrvYrFlg"] = "Y" if inp.company_director else "N"
+        filing["HeldUnlistedEqShrPrYrFlg"] = "Y" if inp.unlisted_shares else "N"
+        for flag in ("FiiFpiFlag", "AsseseeRepFlg", "PortugeseCC5A", "BenefitUs115HFlg"):
+            filing[flag] = "N"
         filing["ItrFilingDueDate"] = self.filing_due_date
 
     # ── Schedule S: salary ────────────────────────────────────────────────────
@@ -209,7 +214,7 @@ class Itr2Builder(ItrBuilder):
 
         items_node = self._def("ScheduleS")["properties"]["Salaries"]["items"]
         rows = []
-        for f in inp.salary:
+        for f, nps in zip(inp.salary, deductions.employer_nps(inp)):
             row = template(self._schema, items_node)
             row["NameOfEmployer"] = f.employer_name or "NA"
             row["NatureOfEmployment"] = "OTH"
@@ -235,15 +240,21 @@ class Itr2Builder(ItrBuilder):
                 "IncomeNotifiedOther89A": 0,
             }
             # Form 16 states only the totals, so each is described by the section it comes from.
+            left, split = row["Salarys"]["Salary"], []
+            if f.basic_salary is not None:      # the utility limits the employer's NPS by these lines
+                for code, part in (("1", rupees(f.basic_salary)), ("8", nps)):
+                    if part := min(part, left):
+                        split.append({"NatureDesc": code, "OthAmount": part})
+                        left -= part
             for cell, nature, text in (
                 ("Salary", "NatureOfSalary", "Salary as per section 17(1)"),
                 ("ValueOfPerquisites", "NatureOfPerquisites", "Perquisites as per Form 12BA"),
                 ("ProfitsinLieuOfSalary", "NatureOfProfitInLieuOfSalary", "Profits in lieu as per Form 12BA"),
             ):
-                if amount := row["Salarys"][cell]:
-                    row["Salarys"][nature] = {
-                        "OthersIncDtls": [{"NatureDesc": "OTH", "OthNatOfInc": text, "OthAmount": amount}]
-                    }
+                known, amount = (split, left) if cell == "Salary" else ([], row["Salarys"][cell])
+                rest = [{"NatureDesc": "OTH", "OthNatOfInc": text, "OthAmount": amount}] if amount else []
+                if known or rest:
+                    row["Salarys"][nature] = {"OthersIncDtls": known + rest}
             rows.append(row)
 
         pay = salary_parts(inp, (draft.tax or {}).get("regime", "new"))
@@ -274,7 +285,8 @@ class Itr2Builder(ItrBuilder):
             - oi.savings_interest
             - oi.interest_on_it_refund
             - oi.other_interest
-            - draft.provident_fund_interest,
+            - draft.provident_fund_interest
+            - draft.bond_interest,
         )
 
         os_sched = body["ScheduleOS"]
@@ -286,7 +298,7 @@ class Itr2Builder(ItrBuilder):
         other["IntrstFrmSavingBank"] = _r(oi.savings_interest)
         other["IntrstFrmTermDeposit"] = _r(fd_interest)
         other["IntrstFrmIncmTaxRefund"] = _r(oi.interest_on_it_refund)
-        other["IntrstFrmOthers"] = _r(oi.other_interest)
+        other["IntrstFrmOthers"] = _r(oi.other_interest + draft.bond_interest)
         # EPF is a recognised fund: s.10(12), first proviso (own contributions above the limit).
         other["IntrstSec10XIIFirstProviso"] = _r(draft.provident_fund_interest)
         other["InterestGross"] = _r(total_interest)
@@ -389,6 +401,10 @@ class Itr2Builder(ItrBuilder):
         sched["SumOfCGIncm"] = total
         sched["TotScheduleCGFor23"] = total
         self._current_year_losses(sched["CurrYrLosses"], draft, after)
+        # Table F: when what is left after losses arose
+        for cell, key in (("ShortTermUnder20Per", "stcg_111a"), ("ShortTermUnderAppRate", "stcg_slab"),
+                          ("LongTermUnder12_5Per", "ltcg")):
+            sched["AccruOrRecOfCG"][cell]["DateRange"].update((draft.gain_periods or {}).get(key, {}))
 
     def _other_asset_row(self, draft: ReturnDraft, bucket: str, net: int) -> dict | None:
         """A sale of assets with no section of their own.

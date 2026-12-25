@@ -21,6 +21,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Optional
 
+from app.engine.itr import filing as filing_type
 from app.engine.itr.builders.base import ItrBuilder, register_builder
 from app.engine.itr.builders.common import (
     build_skeleton,
@@ -159,14 +160,13 @@ class Itr1Builder(ItrBuilder):
             "EmailAddress": addr.email or "a@b.co",
             **extra_address,
         }
-        personal["SecondaryAdd"] = "N"
+        personal.update(identity.same_second_address(personal))
         personal["DOB"] = inp.dob or "1990-01-01"
         personal["EmployerCategory"] = "OTH" if inp.salary else "NA"
 
     def _filing_status(self, body: dict, inp: ReturnInput) -> None:
         filing = body["FilingStatus"]
-        filing["ReturnFileSec"] = 11
-        filing["OptOutNewTaxRegime"] = "Y" if inp.regime == "old" else "N"
+        filing.update(filing_type.cells(inp))
         filing["AsseseeRepFlg"] = "N"
         filing["ItrFilingDueDate"] = self.filing_due_date
 
@@ -217,7 +217,7 @@ class Itr1Builder(ItrBuilder):
         oi = inp.other_income
         amounts = {
             "SAV": rupees(oi.savings_interest), "TAX": rupees(oi.interest_on_it_refund),
-            "OTH": rupees(oi.other_interest), "DIV": rupees((draft.buckets or {}).get("dividends", 0.0)),
+            "OTH": rupees(oi.other_interest + draft.bond_interest), "DIV": rupees((draft.buckets or {}).get("dividends", 0.0)),
             "10(12)(iP)": rupees(draft.provident_fund_interest),
         }
         amounts["IFD"] = max(0, total - sum(amounts.values()))

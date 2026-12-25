@@ -17,7 +17,7 @@ Statements arrive by email and are imported by themselves: the tracker reads a G
 - **FIFO lot engine** — per-lot unrealized/realized gains, short-term vs long-term classification
 - **Tax module** — FY-aware gains with loss set-off, the ₹1.25L LTCG exemption, and a yearly estimate per person: slabs and surcharge follow from the holdings' income plus salary, rent or a Form 16. Funds are taxed by what they hold (Indian shares, overseas, gold, debt)
 - **Tax harvesting** — how many units to sell to use the unused exemption, and which losses save tax this year
-- **ITR preparation** — offline ITR-1/ITR-2 JSON for the official Common Offline Utility, from Form 16 and your portfolio
+- **ITR preparation** — offline ITR-1/ITR-2 JSON for the official Common Offline Utility, from the department's pre-filled file, Form 16 and your portfolio; on time, late or revised, under either regime
 - **Goals** — allocate assets to financial goals, with a projection from a monthly amount and expected growth
 - **Imports that never double** — statements can overlap, arrive in any order or twice; US trades are converted at SBI's published rate
 - **Family info** — one place for accounts, policies, loans, utilities, contacts and where documents are kept, per person or shared; editable, searchable, and printable as a PDF for the family. Never put passwords in it
@@ -355,13 +355,34 @@ fintrack backup --folder my-custom-folder
 
 ```bash
 fintrack itr prepare  --pan ABCDE1234F --fy 2025-26
+fintrack itr prefill  --pan ABCDE1234F --fy 2025-26 --file <pre-filled.json>
 fintrack itr form16   --pan ABCDE1234F --fy 2025-26 --file <form16.pdf>
 fintrack itr check    --pan ABCDE1234F --fy 2025-26   # what is still missing
-fintrack itr generate --pan ABCDE1234F --fy 2025-26
+fintrack itr generate --pan ABCDE1234F --fy 2025-26   # --confirm: although figures differ from the department's
 fintrack itr download --pan ABCDE1234F --fy 2025-26 --out itr.json
+fintrack itr revise   --pan ABCDE1234F --fy 2025-26   # copy a filed return, to correct it
 ```
 
-Import the downloaded JSON into the official Common Offline Utility, then review and file it there. The app never contacts the tax portal.
+**What you need**
+
+| File | Where from | Needed? |
+|---|---|---|
+| Pre-filled JSON | Tax portal → e-File → Income Tax Returns → Download Pre-filled Data, for the right assessment year | Recommended: your details, bank accounts, salary, interest, TDS, challans and old losses |
+| Form 16 PDF | Employer | For a salary: exemptions and deductions |
+| Basic pay for the year | Your payslips | When your employer pays into NPS |
+| 26AS, AIS, challans | Tax portal | Only for what the pre-filled file lacks; the same tax is not counted twice |
+| Last year's return JSON | Tax portal | Only without a pre-filled file |
+
+**File a return** has five steps. The pre-filled file only fills what is empty. **Review** puts each figure beside the department's; where they differ you
+keep yours, take theirs or type another. Anything left open needs one more confirmation before the file is made. Review also compares both tax regimes.
+
+**Late or revised.** Under Documents say which return it is. A late return can only use the new regime. A revised one needs the acknowledgement number and
+date of the first; add the filed JSON, then **Revise it** makes a copy to correct.
+
+**In the official utility** choose File Return, then "Import draft ITR filled in Online mode or import JSON generated from Excel/HTML utility", and attach
+the file. Skip the questions, open each schedule and press Confirm. For Schedule AL it asks whether you own immovable property: the file has no place for a
+No, so answer it there. Late interest and fees are worked out there too. Check everything, then submit there: the app never contacts the tax portal, and the
+portal refuses the file if it is uploaded directly ("Invalid Software Provider ID").
 
 ---
 

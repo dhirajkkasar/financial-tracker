@@ -1,4 +1,4 @@
-"""Per-member, per-Assessment-Year ITR return.
+"""Per-member, per-Assessment-Year ITR return. Revising a filed one adds a copy.
 
 The persisted unit of work for one member's filing: the typed ``ReturnInput``
 snapshot (so next year can be seeded from it), the assembled draft, and the
@@ -16,7 +16,7 @@ from app.database import Base
 class ItrReturn(Base):
     __tablename__ = "itr_returns"
     __table_args__ = (
-        UniqueConstraint("member_id", "ay_label", name="uq_itr_return_member_ay"),
+        UniqueConstraint("member_id", "ay_label", "revision", name="uq_itr_return_member_ay_revision"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
@@ -25,6 +25,7 @@ class ItrReturn(Base):
     )
     fy_label: Mapped[str] = mapped_column(String(10), nullable=False)
     ay_label: Mapped[str] = mapped_column(String(10), nullable=False, index=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")     # 0 = the first return
     form_type: Mapped[str] = mapped_column(String(10), nullable=False, default="ITR2")
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft")
     input_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

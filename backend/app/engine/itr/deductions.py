@@ -51,7 +51,8 @@ def health_allowed(h) -> tuple[int, int, int, int]:
 
 def allowed_for(inp, regime: str) -> dict[str, int]:
     """The claims this regime allows, each within its limit."""
-    pay = sum(f.gross_salary - f.perquisites - f.profits_in_lieu for f in inp.salary)
+    basic = [f.basic_salary for f in inp.salary if f.basic_salary is not None]
+    pay = sum(basic) if basic else sum(f.gross_salary - f.perquisites - f.profits_in_lieu for f in inp.salary)
     out = limit_claims(
         claims(inp), inp.fy_label, regime, pay=pay, is_huf=inp.is_huf,
         savings_interest=inp.other_income.savings_interest,
@@ -78,14 +79,36 @@ def limit_claims(
             allowed[section] = min(allowed[section], cap)
     if "Section80TTA" in allowed and savings_interest is not None:
         allowed["Section80TTA"] = min(allowed["Section80TTA"], rupees(savings_interest))
-    # The limit is a share of basic pay plus DA, which Form 16 does not state. Total
-    # pay is the most that can be, so this never disallows a correct figure.
+    # The limit is a share of basic pay plus DA, which Form 16 does not state. Until the
+    # taxpayer does, total pay is the most that can be, and the return waits (basic_pay_problems).
     pct = (limits.get("employer_nps_pct_of_pay") or {}).get(regime)
     if pct and pay > 0 and "Section80CCDEmployer" in allowed:
         allowed["Section80CCDEmployer"] = min(allowed["Section80CCDEmployer"], rupees(pay * pct / 100))
     if shared := limits.get("shared"):          # s.80CCE
         allowed |= fit({s: allowed[s] for s in shared["sections"] if s in allowed}, shared["cap"])
     return {k: v for k, v in allowed.items() if v}
+
+
+def employer_nps(inp) -> list[int]:
+    """The employer's NPS in each salary. It is part of the salary before it is deducted."""
+    left = rupees(claims(inp).get("Section80CCDEmployer", 0.0))
+    out = [min(left, rupees(f.chapter_via.get("Section80CCDEmployer", 0.0))) for f in inp.salary]
+    if out and sum(out) < left:             # typed on the return, not read from a Form 16
+        out[0] += left - sum(out)
+    return out
+
+
+def basic_pay_problems(inp) -> list[str]:
+    """The utility allows employer NPS only against the basic pay the return states; without it, nothing."""
+    found = []
+    for form, nps in zip(inp.salary, employer_nps(inp)):
+        who = form.employer_name or "your employer"
+        if form.basic_salary is None and nps:
+            found.append(f"Enter the basic pay for the year from {who} (with dearness allowance, on your payslips): "
+                         "the deduction for the employer's NPS is limited to a share of it")
+        elif (form.basic_salary or 0) > max(0.0, form.gross_salary - form.perquisites - form.profits_in_lieu):
+            found.append(f"The basic pay from {who} is more than the salary itself")
+    return found
 
 
 def fit(allowed: dict[str, int], available: float) -> dict[str, int]:
@@ -95,6 +118,22 @@ def fit(allowed: dict[str, int], available: float) -> dict[str, int]:
         out[section] = min(amount, left)
         left -= out[section]
     return out
+
+
+def unused_reported(inp) -> str | None:
+    """Deductions in the pre-filled file that this return leaves out, though its regime allows them."""
+    if not inp.prefill:
+        return None
+    claimed = claims(inp)
+    missed = {k: v for k, v in inp.prefill.deductions.items() if v and not claimed.get(k)}
+    if inp.regime == "new":
+        kept = income_tax_rules(inp.fy_label, "new").get("new_regime_chapter_via") or []
+        missed = {k: v for k, v in missed.items() if k in kept}
+    if not missed:
+        return None
+    named = ", ".join(
+        f"{k.removeprefix('Section').replace('Employer', ' (employer)')} Rs {v:,.0f}" for k, v in missed.items())
+    return f"Your employer reported deductions this return does not use: {named}. Add them under Deductions if you can prove them"
 
 
 def notes(inp) -> list[str]:

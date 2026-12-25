@@ -51,12 +51,14 @@ class YearFacts:
     carryforward_opening: dict[LossType, list[dict]]    # losses of earlier years; the ITR applies them itself
 
     @property
-    def interest_results(self) -> list[AssetTaxGainsResult]:
-        return [r for r in self.results if r.asset_type in INTEREST_ASSET_TYPES]
+    def interest_paid(self) -> list[tuple[AssetTaxGainsResult, float]]:
+        """Holdings with interest, and how much. An SGB can have gains as well."""
+        paid = [(r, r.st_gain if r.asset_type in INTEREST_ASSET_TYPES else r.interest) for r in self.results]
+        return [(r, amount) for r, amount in paid if amount > 0]
 
     @property
     def interest(self) -> float:
-        return sum(r.st_gain for r in self.interest_results)
+        return sum(amount for _, amount in self.interest_paid)
 
     def income(self, lines: list[IncomeLine]) -> YearIncome:
         """All of the year's income; a typed total's remainder counts as salary."""
@@ -254,7 +256,7 @@ class TaxService:
         income, facts_tracked = facts.income(lines), facts.tracked
         estimate = self._estimate(income, fy_label, individual)
         carryforwards = facts.carryforward_opening      # the set-off below consumes these in place
-        interest_results, dividends = facts.interest_results, facts.dividends
+        dividends = facts.dividends
         cg_results = self._capital_gains_only(facts.results)
 
         # ── Aggregate raw gains/losses ───────────────────────────────────────────
@@ -321,6 +323,7 @@ class TaxService:
                 "asset_type": r.asset_type,
                 "gain": r.st_gain,
                 "sale_value": r.st_sale_value,
+                "dated": list(r.st_dated),
                 "is_slab": r.has_slab,
             })
 
@@ -334,6 +337,7 @@ class TaxService:
                 "asset_type": r.asset_type,
                 "gain": r.lt_gain,
                 "sale_value": r.lt_sale_value,
+                "dated": list(r.lt_dated),
                 "is_slab": r.ltcg_slab,
                 "ltcg_exempt_eligible": r.ltcg_exempt_eligible,
                 "ltcg_lots": list(r.ltcg_lots),
@@ -345,9 +349,9 @@ class TaxService:
                 "asset_id": r.asset_id,
                 "asset_name": r.asset_name,
                 "asset_type": r.asset_type,
-                "interest": r.st_gain,
+                "interest": amount,
             }
-            for r in interest_results if r.st_gain > 0
+            for r, amount in facts.interest_paid
         ]
 
         def slab_row(key: str, holdings: list[dict]) -> dict:

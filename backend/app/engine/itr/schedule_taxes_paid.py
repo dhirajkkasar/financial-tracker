@@ -28,7 +28,7 @@ _TAN = re.compile(r"[A-Z]{4}\d{5}[A-Z]")
 _BSR = re.compile(r"\d{3}[0-9A-Z]{4}")
 
 
-def _section(value: str) -> str:
+def section_key(value: str) -> str:
     return value.strip().upper().replace(" ", "")
 
 
@@ -57,7 +57,7 @@ def problems(inp: ReturnInput) -> list[str]:
             out.append(f"{who}: enter the deductor's name")
         if not _TAN.fullmatch(t.tan.strip().upper()):
             out.append(f"{who}: the deductor's TAN is missing or malformed")
-        if _section(t.section) not in TDS_SECTIONS:
+        if section_key(t.section) not in TDS_SECTIONS:
             out.append(f"{who}: section {t.section or '(blank)'} is not supported; "
                        f"use one of {', '.join(TDS_SECTIONS)}")
         if t.tds > t.gross_amount:
@@ -94,7 +94,7 @@ def undeclared_income(inp: ReturnInput, interest: float, dividends: float) -> li
     for label, sections, declared in (
         ("interest", _INTEREST, interest), ("dividends", _DIVIDEND, dividends)
     ):
-        reported = sum(t.gross_amount for t in inp.tds_credits if _section(t.section) in sections)
+        reported = sum(t.gross_amount for t in inp.tds_credits if section_key(t.section) in sections)
         if reported - declared > 1:
             out.append(
                 f"Your deductors reported Rs {reported:,.0f} of {label} but the return declares "
@@ -130,10 +130,10 @@ def merge_26as(inp: ReturnInput, statement: Form26AS) -> list[str]:
             notes.append(f"{c.name}: Rs {c.gross:,.0f} under section {c.section} is not supported; add it by hand")
         if c.section == "192A" and c.gross:
             notes.append(f"{c.name}: you withdrew Rs {c.gross:,.0f} of PF. If it is taxable, add it to the income")
-    found = {(t.tan, _section(t.section)) for t in tds}
+    found = {(t.tan, section_key(t.section)) for t in tds}
     inp.tds_credits = [
         t for t in inp.tds_credits
-        if t.source != "26AS" and (t.tan.strip().upper(), _section(t.section)) not in found
+        if not t.source and (t.tan.strip().upper(), section_key(t.section)) not in found
     ] + tds
 
     tcs_by_tan: dict[str, TcsCreditIn] = {}
@@ -144,7 +144,7 @@ def merge_26as(inp: ReturnInput, statement: Form26AS) -> list[str]:
         t for t in inp.tcs_credits if t.source != "26AS" and t.tan.strip().upper() not in tcs_by_tan
     ] + [t for t in tcs_by_tan.values() if t.amount]
 
-    dividends = sum(t.gross_amount for t in tds if _section(t.section) in _DIVIDEND)
+    dividends = sum(t.gross_amount for t in tds if section_key(t.section) in _DIVIDEND)
     if dividends and not inp.other_income.dividends:
         inp.other_income.dividends = dividends
         notes.append(
@@ -166,7 +166,7 @@ def merge_ais(inp: ReturnInput, statement: AnnualInformation) -> list[str]:
     """Fill interest and dividends from the AIS; amounts the taxpayer typed stay."""
     oi, earlier = inp.other_income, inp.ais or AisIncomeIn()
     from_26as = sum(
-        t.gross_amount for t in inp.tds_credits if t.source == "26AS" and _section(t.section) in _DIVIDEND
+        t.gross_amount for t in inp.tds_credits if t.source == "26AS" and section_key(t.section) in _DIVIDEND
     )
     notes = [
         "The AIS can repeat, misstate or miss income. Check these figures against bank interest certificates "
@@ -200,11 +200,11 @@ def _salary_notes(inp: ReturnInput, credit) -> list[str]:
 
 def merge_challan(inp: ReturnInput, receipt: ChallanReceipt) -> None:
     row = ChallanIn(bsr_code=receipt.bsr_code, date=receipt.date, serial=receipt.serial, amount=receipt.amount)
+    inp.challans = [c for c in inp.challans if challan_key(c) != challan_key(row)] + [row]
 
-    def key(c: ChallanIn) -> tuple[str, str, int]:
-        return c.bsr_code.strip(), c.date, int(c.serial) if c.serial.strip().isdigit() else -1
 
-    inp.challans = [c for c in inp.challans if key(c) != key(row)] + [row]
+def challan_key(c: ChallanIn) -> tuple[str, str, int]:
+    return c.bsr_code.strip(), c.date, int(c.serial) if c.serial.strip().isdigit() else -1
 
 
 # ── rows ──────────────────────────────────────────────────────────────────────
@@ -252,7 +252,7 @@ def build(inp: ReturnInput, form: str) -> tuple[dict[str, dict], dict[str, int]]
         other_rows = [
             {
                 "EmployerOrDeductorOrCollectDetl": _party(t.tan, t.deductor_name),
-                "TDSSection": TDS_SECTIONS[_section(t.section)][0],
+                "TDSSection": TDS_SECTIONS[section_key(t.section)][0],
                 "AmtForTaxDeduct": rupees(t.gross_amount),
                 "DeductedYr": year,
                 "TotTDSOnAmtPaid": rupees(t.tds),
@@ -275,12 +275,12 @@ def build(inp: ReturnInput, form: str) -> tuple[dict[str, dict], dict[str, int]]
             {
                 "TDSCreditName": "S",
                 "TANOfDeductor": t.tan.strip().upper(),
-                "TDSSection": TDS_SECTIONS[_section(t.section)][0],
+                "TDSSection": TDS_SECTIONS[section_key(t.section)][0],
                 "TaxDeductCreditDtls": {
                     "TaxDeductedOwnHands": rupees(t.tds), "TaxClaimedOwnHands": rupees(t.tds),
                 },
                 "GrossAmount": rupees(t.gross_amount),
-                "HeadOfIncome": TDS_SECTIONS[_section(t.section)][1],
+                "HeadOfIncome": TDS_SECTIONS[section_key(t.section)][1],
                 "AmtCarriedFwd": 0,
             }
             for t in other

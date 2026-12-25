@@ -54,6 +54,7 @@ class RSUTaxGainsStrategy(TaxGainsStrategy):
 
         lots, sells = LotHelper(stcg_days=730).build_lots_sells(txns)
         st_gain, lt_gain = perquisite, 0.0
+        st_dated, lt_dated = [], []
         has_slab = perquisite > 0
 
         if lots and sells:
@@ -75,10 +76,12 @@ class RSUTaxGainsStrategy(TaxGainsStrategy):
                 gain = m["realised_gain_inr"]
                 if holding < rule.stcg_days:
                     st_gain += gain
+                    st_dated.append((sell_date, gain))
                     if rule.stcg_rate_pct is None:
                         has_slab = True
                 else:
                     lt_gain += gain
+                    lt_dated.append((sell_date, gain))
 
         if st_gain == 0 and lt_gain == 0:
             return self._zero(asset)
@@ -86,6 +89,7 @@ class RSUTaxGainsStrategy(TaxGainsStrategy):
             asset_id=asset.id, asset_name=asset.name,
             asset_type=asset.asset_type.value, asset_class=asset.asset_class.value,
             st_gain=st_gain, lt_gain=lt_gain,
+            st_dated=tuple(st_dated), lt_dated=tuple(lt_dated),
             has_slab=has_slab,
             ltcg_exempt_eligible=False, ltcg_slab=False,
         )

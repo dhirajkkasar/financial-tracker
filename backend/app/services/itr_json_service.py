@@ -14,7 +14,7 @@ from app.engine.itr.builders import UnsupportedFormError, get_builder
 from app.engine.itr.schema_loader import MissingItrSchemaError
 from app.engine.itr.schema_loader import schema_version as _schema_version
 from app.engine.itr.schema_validation import ValidationReport, validate_itr_json
-from app.middleware.error_handler import NotFoundError, ValidationError
+from app.middleware.error_handler import ConfirmationNeeded, NotFoundError, ValidationError
 from app.repositories.unit_of_work import IUnitOfWorkFactory
 from app.services.itr_archive import ItrArchive
 
@@ -91,8 +91,14 @@ class ItrJsonService:
         doc, form, ay = self.build_document(return_id)
         return validate_itr_json(doc, ay, form)
 
-    def generate(self, return_id: int) -> GenerateResult:
+    def generate(self, return_id: int, confirmed: bool = False) -> GenerateResult:
         doc, form, ay = self.build_document(return_id)
+        undecided = [r["label"] for r in self._itr.get_draft(return_id).comparison if r["open"]]
+        if undecided and not confirmed:
+            raise ConfirmationNeeded(
+                "These figures differ from the department's and you have not decided about them: "
+                f"{', '.join(undecided)}. A difference can lead to a notice. Make the file anyway?"
+            )
         report = validate_itr_json(doc, ay, form)
         if not report.ok:
             raise ValidationError(

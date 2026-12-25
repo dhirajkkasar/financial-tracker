@@ -1,8 +1,8 @@
 'use client'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api } from '@/lib/api'
+import { ApiError, api } from '@/lib/api'
 import { useQuery } from '@/hooks/useQuery'
-import { ItrDraft, ItrInput, ItrReturnDetail, ItrReturnSummary, ItrValidation } from '@/types'
+import { ItrDecision, ItrDraft, ItrInput, ItrReturnDetail, ItrReturnSummary, ItrValidation } from '@/types'
 
 export const useItrYears = () => useQuery<string[]>(() => api.itr.fiscalYears().then((r) => r.fiscal_years), [])
 
@@ -19,7 +19,7 @@ let leaving: Promise<unknown> = Promise.resolve()
 export const useStoredReturn = (id: number) =>
   useQuery<ItrReturnDetail | null>(() => leaving.then(() => api.itr.get(id)), null, String(id))
 
-export type ItrAction = 'save' | 'form16' | 'statement' | 'foreign' | 'filed' | 'assemble' | 'generate'
+export type ItrAction = 'save' | 'prefill' | 'form16' | 'statement' | 'foreign' | 'filed' | 'assemble' | 'generate'
 
 /**
  * One return being worked on. `form` is what is on the screen; whatever reads the stored document (uploads, the draft, the file)
@@ -33,6 +33,7 @@ export function useItrReturn(record: ItrReturnDetail, onWorkedOut: () => void) {
   const [draft, setDraft] = useState<ItrDraft | null>(null)
   const [found, setFound] = useState<ItrDraft | null>(null)      // the last draft, for the holdings it found: kept through edits
   const [validation, setValidation] = useState<ItrValidation | null>(null)
+  const [unsettled, setUnsettled] = useState<string | null>(null)   // why the file needs a second yes
   const [notes, setNotes] = useState<string[]>([])
   const [busy, setBusy] = useState<ItrAction | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -56,6 +57,7 @@ export function useItrReturn(record: ItrReturnDetail, onWorkedOut: () => void) {
     setDirty(true)
     setDraft(null)                // it was worked out from the earlier figures
     setValidation(null)
+    setUnsettled(null)
   }, [])
 
   /** Runs one action at a time; false when it failed and `error` says why. */
@@ -92,6 +94,14 @@ export function useItrReturn(record: ItrReturnDetail, onWorkedOut: () => void) {
   }
 
   const save = () => run('save', () => store(form))
+
+  const uploadPrefill = (files: File[]) => run('prefill', async () => {
+    await store(form)
+    setNotes([])
+    const result = await api.itr.uploadPrefill(record.id, files[0])
+    await refresh()
+    setNotes([`${files[0].name}: read`, ...result.warnings])
+  })
 
   const uploadForm16 = (files: File[]) => run('form16', async () => {
     await store(form)
@@ -138,7 +148,12 @@ export function useItrReturn(record: ItrReturnDetail, onWorkedOut: () => void) {
       setFormState(saved.input)
       setDirty(false)
     }
+    await workOut()
+  })
+
+  async function workOut() {
     setValidation(null)
+    setUnsettled(null)
     const result = await api.itr.assemble(record.id)
     setDraft(result)
     setFound(result)
@@ -146,20 +161,36 @@ export function useItrReturn(record: ItrReturnDetail, onWorkedOut: () => void) {
     setStored(detail)
     setFormState(detail.input)
     onWorkedOut()
+  }
+
+  /** Decides about one figure that differs from the department's, and works the return out again. */
+  const decide = (key: string, decision: ItrDecision) => run('assemble', async () => {
+    await store(form)
+    await api.itr.settle(record.id, key, decision)
+    await workOut()
   })
 
-  const generate = () => run('generate', async () => {
+  const generate = (confirm = false) => run('generate', async () => {
     await store(form)
+    setUnsettled(null)
     const check = await api.itr.validate(record.id)
     setValidation(check)
     if (!check.ok) return
-    await api.itr.generate(record.id)
+    try {
+      await api.itr.generate(record.id, confirm)
+    } catch (e) {
+      if (!(e instanceof ApiError && e.code === 'CONFIRMATION_NEEDED')) throw e
+      setUnsettled(e.message)
+      return
+    }
     setStored(await api.itr.get(record.id))
   })
 
   return {
-    record: stored, form, setForm, dirty, draft, found, validation, notes, busy, error, readiness: readiness.data,
-    save, uploadForm16, uploadStatements, uploadFiled, fillForeign, assemble, generate,
+    // A file made before something was found missing is not offered
+    made: stored.status === 'generated' && !dirty && !readiness.data?.missing.length,
+    record: stored, form, setForm, dirty, draft, found, validation, unsettled, notes, busy, error, readiness: readiness.data,
+    save, uploadPrefill, decide, uploadForm16, uploadStatements, uploadFiled, fillForeign, assemble, generate,
   }
 }
 

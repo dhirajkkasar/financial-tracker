@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict
 
@@ -22,6 +22,7 @@ class ItrReturnSummary(BaseModel):
     member_id: int
     fy_label: str
     ay_label: str
+    revision: int = 0           # above 0: a copy that revises a filed return
     form_type: str
     status: str
     schema_version: Optional[str] = None
@@ -40,6 +41,12 @@ class ItrReturnDetail(ItrReturnSummary):
 
 class ItrFiledImportResponse(ItrReturnSummary):
     warnings: list[str] = []
+
+
+class ItrSettleRequest(BaseModel):
+    use: Literal["ours", "theirs", "typed"]
+    amount: Optional[float] = None
+    reason: str = ""
 
 
 class ItrForm16UploadResponse(BaseModel):
@@ -66,8 +73,10 @@ class ItrDraftResponse(BaseModel):
     foreign_holdings: list = []
     regime_comparison: dict = {}
     dividend_periods: dict = {}
+    gain_periods: dict = {}
     portfolio_assets: dict = {}
     needs_assets_liabilities: bool = False
+    comparison: list = []
     warnings: list[str]
     blockers: list[str] = []
 
@@ -77,6 +86,7 @@ class ItrReadinessResponse(BaseModel):
 
     ready: bool
     missing: list[str]
+    suggestions: list[str] = []
     sold: list[str]         # holdings with sales this year, to spot a statement not imported
 
 

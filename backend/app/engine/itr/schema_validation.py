@@ -158,6 +158,15 @@ def _check_totals(body: dict, report: ValidationReport) -> None:
         dividends = _num(body, "ScheduleOS", "IncOthThanOwnRaceHorse", "DividendGross")
         if sum(periods.values()) != dividends:
             report.add("ScheduleOS.DividendIncUs115BBDA", f"periods add up to {sum(periods.values()):,.0f}, not {dividends:,.0f}")
+    # Rules 168-172, 577 and 578: table F of Schedule CG against Schedule BFLA
+    table = (body.get("ScheduleCGFor23") or {}).get("AccruOrRecOfCG") or {}
+    for cell, head in (("ShortTermUnder20Per", "STCG20Per"), ("ShortTermUnderAppRate", "STCGAppRate"),
+                       ("LongTermUnder12_5Per", "LTCG12_5Per")):
+        split = ((table.get(cell) or {}).get("DateRange") or {}).values()
+        if any(split):
+            left = _num(body, "ScheduleBFLA", head, "IncBFLA", "IncOfCurYrAfterSetOffBFLosses")
+            if sum(split) != left:
+                report.add(f"ScheduleCGFor23.AccruOrRecOfCG.{cell}", f"periods add up to {sum(split):,.0f}, not {left:,.0f}")
     ti = body["PartB-TI"]
     # Total income is rounded to the nearest ten rupees (s.288A).
     check("PartB-TI.TotalIncome",

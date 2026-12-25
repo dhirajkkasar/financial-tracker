@@ -46,6 +46,7 @@ def missing_facts(inp: ReturnInput) -> list[str]:
     need(_is_date(inp.dob), "the date of birth (for an HUF, the date it was formed)")
     if not inp.is_huf and inp.residential_status == "RES":
         need(len(_digits(inp.aadhaar)) == 12, "the 12-digit Aadhaar number")
+    need(inp.residential_status != "NOR" or inp.residence_condition, "why you are resident but not ordinarily resident")
     need(a.line1.strip() and a.line2.strip(), "the address: flat or house, and area")
     need(a.city.strip(), "the city or district")
     need(_is_state(a.state_code), "the state")
@@ -83,6 +84,24 @@ def optional_cells(inp: ReturnInput) -> tuple[dict, dict]:
     personal = {"AadhaarCardNo": _digits(inp.aadhaar)} if inp.aadhaar and not inp.is_huf else {}
     address = {"ResidenceName": a.building.strip(), "RoadOrStreet": a.road.strip(), "PinCode": a.pin}
     return personal, {k: v for k, v in address.items() if v}
+
+
+def residence_condition(inp: ReturnInput) -> str:
+    """Which test of section 6 the taxpayer meets. Most residents spent 182 days in India."""
+    return "" if inp.is_huf else inp.residence_condition or {"RES": "1", "NRI": "5"}.get(inp.residential_status, "")
+
+
+def same_second_address(personal: dict) -> dict:
+    """The forms ask for a second address; ours is always the first one again."""
+    cells = ("ResidenceNo", "ResidenceName", "RoadOrStreet", "LocalityOrArea", "CityOrTownOrDistrict", "StateCode",
+             "CountryCode", "PinCode")
+    return {"SecondaryAdd": "Y", "AlternateAddress": {k: v for k, v in personal["Address"].items() if k in cells}}
+
+
+def notes(inp: ReturnInput) -> list[str]:
+    return [f"You answered yes to {what}: add the details in the official utility after importing the file"
+            for yes, what in ((inp.company_director, "being a company director"),
+                              (inp.unlisted_shares, "holding unlisted shares")) if yes]
 
 
 def bank_rows(accounts: list[BankAccountIn]) -> list[dict]:

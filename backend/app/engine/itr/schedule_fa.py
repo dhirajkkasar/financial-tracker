@@ -11,6 +11,7 @@ an FY 2025-26 return covers 2025-01-01 .. 2025-12-31.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
@@ -37,6 +38,12 @@ DEFAULT_ZIP = "NA"
 
 def _r(x: float) -> int:
     return int(Decimal(str(x or 0)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def _zip(code: str) -> str:
+    """The form takes 8 characters, so a US ZIP+4 (98109-5210) is filed as its first five digits."""
+    code = (code or "").strip()
+    return re.sub(r"^(\d{5})-?\d{4}$", r"\1", code) or DEFAULT_ZIP
 
 
 def calendar_year_window(fy_label: str) -> tuple[date, date]:
@@ -104,7 +111,7 @@ def build_schedule_fa(
             "CountryCodeExcludingIndia": country_code(row.country, ay_label=ay_label),
             "NameOfEntity": row.entity or "NA",
             "AddressOfEntity": row.address or DEFAULT_ADDRESS,
-            "ZipCode": row.zip_code or DEFAULT_ZIP,
+            "ZipCode": _zip(row.zip_code),
             "NatureOfEntity": row.nature or DEFAULT_NATURE,
             "InterestAcquiringDate": row.acquire_date or f"{calendar_year}-01-01",
             "InitialValOfInvstmnt": _r(row.initial),

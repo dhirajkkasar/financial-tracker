@@ -12,12 +12,14 @@ from datetime import date
 from typing import Optional
 
 from app.engine.capital_gains import BUCKETS, apply_setoff, whole_rupees
+from app.engine.itr.comparison import LOSSES, compare, uses_theirs
+from app.engine.itr.prefill import usable_losses
 from app.engine.itr.ay import fy_to_ay
 from app.engine.itr.foreign_holdings import FOREIGN_ASSET_TYPES
 from app.engine.itr.form_selector import FormSelectionInput, select_form
 from app.engine.itr.schedule_112a import Schedule112ALot, build_schedule_112a
-from app.engine.itr import assets_liabilities, deductions, schedule_taxes_paid
-from app.engine.itr.portfolio_facts import split_dividends
+from app.engine.itr import assets_liabilities, deductions, identity, schedule_taxes_paid
+from app.engine.itr.portfolio_facts import split_dividends, split_gains
 from app.engine.itr.salary import new_regime_exemption, salary_parts
 from app.engine.itr.tax_compute import (
     IncomeBuckets,
@@ -55,12 +57,18 @@ class ReturnDraft:
     foreign_holdings: list = field(default_factory=list)
     # Dividends by the form's advance-tax periods; empty when the dates are not known.
     dividend_periods: dict = field(default_factory=dict)
+    # The same for what is left of each class of gains after losses (Schedule CG, table F).
+    gain_periods: dict = field(default_factory=dict)
     # Taxable EPF interest; part of buckets["other_interest"], but the forms have their own cell for it.
     provident_fund_interest: float = 0.0
+    # Gold bond (SGB) coupons, also part of it; the forms report them under other interest.
+    bond_interest: float = 0.0
     # Holdings at cost on 31 March, to pre-fill Schedule AL; and whether it is owed.
     portfolio_assets: dict = field(default_factory=dict)
     needs_assets_liabilities: bool = False
     warnings: list[str] = field(default_factory=list)
+    # Each figure beside the department's, when its pre-filled file was added
+    comparison: list = field(default_factory=list)
     # The subset of warnings that must be resolved before a JSON may be generated.
     blockers: list[str] = field(default_factory=list)
 
@@ -93,20 +101,57 @@ def _salary_warnings(inp: ReturnInput) -> list[str]:
 def other_interest_total(inp: ReturnInput, summary: dict) -> tuple[float, dict]:
     """Declared savings/other interest + FD/RD interest and taxable EPF interest from the portfolio."""
     oi = inp.other_income
-    fd_interest = epf_interest = 0.0
+    fd_interest = epf_interest = bond_interest = 0.0
     for a in summary.get("interest", {}).get("assets", []):
         if a.get("asset_type") == "EPF":
             epf_interest += a.get("interest", 0.0)
+        elif a.get("asset_type") == "SGB":
+            bond_interest += a.get("interest", 0.0)
         else:
             fd_interest += a.get("interest", 0.0)
-    epf_interest = whole_rupees(epf_interest)
+    epf_interest, bond_interest = whole_rupees(epf_interest), whole_rupees(bond_interest)
     term_deposit = (
         oi.term_deposit_interest_override
         if oi.term_deposit_interest_override is not None
         else fd_interest
     )
-    total = oi.savings_interest + oi.other_interest + oi.interest_on_it_refund + term_deposit + epf_interest
-    return total, {"fd_interest": fd_interest, "term_deposit_used": term_deposit, "epf_interest": epf_interest}
+    total = (oi.savings_interest + oi.other_interest + oi.interest_on_it_refund + term_deposit
+             + epf_interest + bond_interest)
+    return total, {"fd_interest": fd_interest, "term_deposit_used": term_deposit, "epf_interest": epf_interest,
+                   "bond_interest": bond_interest}
+
+
+def _bucket(term: str, asset: dict) -> str:
+    """The rate bucket of one asset's ``term`` ("stcg" or "ltcg") gain."""
+    if asset.get("is_slab"):
+        # Includes "long-term" gains taxed at slab: deemed short-term (s.50AA).
+        return "stcg_slab"
+    if term == "stcg":
+        return "stcg_111a"
+    return "ltcg_112a" if asset.get("ltcg_exempt_eligible") else "ltcg_other_12_5"
+
+
+def _gain_periods(summary: dict, buckets: IncomeBuckets, fy_label: str, warnings: list[str]) -> dict:
+    """Each class of gains the form splits by period, after every set-off."""
+    dated: dict[str, list] = {"stcg_111a": [], "stcg_slab": [], "ltcg": []}
+    undated = []
+    for term in ("stcg", "ltcg"):
+        for a in summary.get(term, {}).get("assets", []):
+            bucket = _bucket(term, a)
+            sales = a.get("dated") or []
+            dated["ltcg" if bucket.startswith("ltcg") else bucket] += sales
+            if a.get("gain", 0.0) - sum(g for _, g in sales) > 1:
+                undated.append(a.get("asset_name") or "?")
+    left = {
+        "stcg_111a": buckets.stcg_111a, "stcg_slab": buckets.stcg_slab,
+        "ltcg": buckets.ltcg_112a + buckets.ltcg_other_12_5,
+    }
+    if undated and any(left.values()):
+        warnings.append(
+            f"The sale date of {', '.join(undated)} is not known: its gain is shown in the first period of "
+            "Schedule CG, table F. Correct it in the utility if you owe interest for late advance tax"
+        )
+    return {k: split_gains(dated[k], round(left[k]), int(fy_label[:4])) for k in dated}
 
 
 def _bucket_gains(summary: dict, warnings: list[str]) -> tuple[dict, dict, dict]:
@@ -120,13 +165,7 @@ def _bucket_gains(summary: dict, warnings: list[str]) -> tuple[dict, dict, dict]
     sales = {b: {"sale": 0.0, "foreign": 0.0} for b in BUCKETS}
     for term in ("stcg", "ltcg"):
         for a in summary.get(term, {}).get("assets", []):
-            if a.get("is_slab"):
-                # Includes "long-term" gains taxed at slab: deemed short-term (s.50AA).
-                bucket = "stcg_slab"
-            elif term == "stcg":
-                bucket = "stcg_111a"
-            else:
-                bucket = "ltcg_112a" if a.get("ltcg_exempt_eligible") else "ltcg_other_12_5"
+            bucket = _bucket(term, a)
             gain = a.get("gain", 0.0)
             (gains if gain >= 0 else losses)[bucket] += abs(gain)
             sale = a.get("sale_value")
@@ -389,6 +428,22 @@ def assemble_draft(
     cf_stcl = sum(b["remaining_inr"] for b in cf.get("stcl", []))
     cf_ltcl = sum(b["remaining_inr"] for b in cf.get("ltcl", []))
     brought_forward = _brought_forward_rows(cf)
+    comparison = compare(
+        inp, deposits=whole_rupees(interest_detail["term_deposit_used"]), bonds=interest_detail["bond_interest"],
+        losses={"stcl": cf_stcl, "ltcl": cf_ltcl},
+    )
+    for key in LOSSES:
+        if uses_theirs(inp, key):
+            theirs = [x for x in usable_losses(inp.prefill, inp.ay_label) if x.loss_type == key.upper()]
+            brought_forward = [r for r in brought_forward if r["loss_type"] != key.upper()] + [
+                {**x.model_dump(), "remaining": x.amount} for x in theirs]
+    cf_stcl, cf_ltcl = (sum(r["remaining"] for r in brought_forward if r["loss_type"] == t) for t in ("STCL", "LTCL"))
+    for row in comparison:
+        if row["key"] in LOSSES and row["used"] == row["theirs"] and abs(row["ours"] - row["theirs"]) > 1:
+            warnings.append(
+                f"{row['label']}: the department has Rs {row['theirs']:,.0f} of losses but your own records have "
+                f"Rs {row['ours']:,.0f}. The return uses the department's figure; you can choose yours in Review"
+            )
 
     # Schedule 112A rounds every lot, so its total can differ from the summed gain by
     # a few rupees; the schedule's figure is the one filed (rule 134).
@@ -458,6 +513,8 @@ def assemble_draft(
         )
     if inp.regime == "old":
         warnings.extend(deductions.notes(inp))
+    if unused := deductions.unused_reported(inp):
+        warnings.append(unused)
 
     normal_income = salary + interest + dividends + foreign_dividends
     total_income = normal_income + sum(stcg_net.values()) + sum(ltcg_net.values())
@@ -466,19 +523,28 @@ def assemble_draft(
     warnings.extend(
         schedule_taxes_paid.undeclared_income(inp, interest, dividends + foreign_dividends)
     )
-    if inp.ais and interest_detail["fd_interest"] - interest_detail["term_deposit_used"] > 1:
+    if (inp.ais or inp.prefill) and interest_detail["fd_interest"] - interest_detail["term_deposit_used"] > 1:
         warnings.append(
             f"Your portfolio shows Rs {interest_detail['fd_interest']:,.0f} of deposit interest but the return uses "
-            f"Rs {interest_detail['term_deposit_used']:,.0f}: check whether a bank left some out of the AIS"
+            f"Rs {interest_detail['term_deposit_used']:,.0f}: check whether a bank left some out of its report to the department"
         )
     if interest_detail["epf_interest"] and inp.other_income.other_interest:
         warnings.append(
             f"The return includes Rs {interest_detail['epf_interest']:,.0f} of taxable provident fund interest from your portfolio: "
             "take it out of \"other interest\" if you entered it there too"
         )
+    if interest_detail["bond_interest"] and inp.other_income.other_interest:
+        warnings.append(
+            f"The return includes Rs {interest_detail['bond_interest']:,.0f} of gold bond interest from your portfolio: "
+            "take it out of \"other interest\" if you entered it there too"
+        )
     needs_al = assets_liabilities.required(inp.fy_label, tax.total_income)
     if needs_al:
         blockers.extend(assets_liabilities.problems(inp))
+        if inp.assets_liabilities and not any(p.amount for p in inp.assets_liabilities.immovable):
+            warnings.append("Schedule AL: the official utility will ask whether you own immovable property. The file has "
+                            "no place for a No, so answer it there")
+    warnings.extend(identity.notes(inp))
     warnings.extend(blockers)
     has_foreign_assets = bool(foreign_assets or holdings)
     has_foreign_income = bool(inp.foreign.dividends)
@@ -494,7 +560,13 @@ def assemble_draft(
         has_foreign_assets=has_foreign_assets,
         has_foreign_income=has_foreign_income,
         has_carry_forward_losses=bool(cf_stcl or cf_ltcl or new_cf["stcl"] or new_cf["ltcl"]),
+        has_unlisted_shares=inp.unlisted_shares,
+        is_director=inp.company_director,
     ))
+    basic_pay = deductions.basic_pay_problems(inp)
+    warnings.extend(basic_pay)
+    if sel.form == "ITR2":          # ITR-1 has no cell for it
+        blockers.extend(basic_pay)
 
     return ReturnDraft(
         member_id=inp.member_id,
@@ -521,8 +593,11 @@ def assemble_draft(
         foreign_income=foreign_income,
         regime_comparison=regime_comparison,
         foreign_holdings=holdings,
+        comparison=comparison,
         dividend_periods=dividend_periods,
+        gain_periods=_gain_periods(summary, buckets, inp.fy_label, warnings),
         provident_fund_interest=interest_detail["epf_interest"],
+        bond_interest=interest_detail["bond_interest"],
         portfolio_assets=portfolio.get("assets") or {},
         needs_assets_liabilities=needs_al,
         warnings=warnings,

@@ -61,3 +61,16 @@ def test_fa_row_defaults_keep_the_schema_min_lengths_satisfied():
 
 def test_no_rows_returns_none_so_the_builder_omits_the_schedule():
     assert build_schedule_fa([], calendar_year=2025) is None
+
+
+@pytest.mark.parametrize("given, filed", [
+    ("98109-5210", "98109"),    # ZIP+4, as Yahoo gives it: the form takes 8 characters
+    (" 19801 ", "19801"),
+    ("SW1A 2AA", "SW1A 2AA"),
+    ("100-0001", "100-0001"),   # fits, and the hyphen is part of a Japanese code
+    ("", "NA"),
+])
+def test_zip_code_fits_the_form(given, filed):
+    fa = build_schedule_fa([ForeignAssetRow(
+        country="UNITED STATES OF AMERICA", entity="Acme Inc", zip_code=given)], calendar_year=2025)
+    assert fa["DtlsForeignEquityDebtInterest"][0]["ZipCode"] == filed

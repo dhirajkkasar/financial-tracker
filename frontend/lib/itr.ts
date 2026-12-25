@@ -75,6 +75,9 @@ export const OTHER_SECTIONS: [string, string][] = [
   ['Section80GG', '80GG: rent without HRA'],
 ]
 
+// Everything else counts only under the old regime.
+export const IN_BOTH_REGIMES = new Set(['Section80CCDEmployer', 'AnyOthSec80CCH'])
+
 export const PROPERTY_COLUMNS: Column<PropertyInput>[] = [
   { key: 'description', text: 'Property', type: 'text' },
   { key: 'line1', text: 'Flat or house', type: 'text' },

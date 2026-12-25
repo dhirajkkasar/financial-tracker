@@ -131,3 +131,11 @@ def test_assemble_under_the_old_regime_files_the_old_figure(client, db):
     body = client.post(f"/itr/returns/{r['id']}/assemble").json()
     assert body["tax"]["regime"] == "old"
     assert body["regime_comparison"]["old"]["total_tax_inr"] == body["tax"]["total_tax_inr"]
+
+
+def test_gains_are_split_by_the_period_of_the_sale(client, db):
+    m = make_member(db)
+    _seed_equity(db, m.id, buy="2025-01-01", buy_paise=-5_000_000, sell_paise=6_000_000)
+    r = _prepared(client, m.id)
+    body = client.post(f"/itr/returns/{r['id']}/assemble").json()
+    assert body["gain_periods"]["stcg_111a"]["Upto15Of6"] == 10_000

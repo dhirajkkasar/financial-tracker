@@ -234,6 +234,7 @@ def _parse_traces(text: str, warnings: list[str]) -> dict[str, object]:
     return {
         "employer_name": name.group(1).strip() if name else "",
         "employer_address": "",
+        "employee_name": "",        # both names share one line here, so they cannot be told apart
         "gross_salary": gross,
         "perquisites": perquisites,
         "profits_in_lieu": profits,

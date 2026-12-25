@@ -44,3 +44,7 @@ def test_a_figure_that_does_not_tie_is_flagged(old, new, hint):
         assert warnings == []
     else:
         assert any(hint in w for w in warnings), warnings
+
+
+def test_the_label_is_never_taken_for_the_employee_name():
+    assert parse_form16_text(TEXT).employee_name == ""

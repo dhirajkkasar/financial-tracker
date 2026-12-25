@@ -26,6 +26,12 @@ class AssetTaxGainsResult:
     # ``None`` when the strategy only knows the net gain.
     st_sale_value: float | None = None
     lt_sale_value: float | None = None
+    # (sale date, gain) behind each total, for the form's advance-tax periods.
+    # Empty when the strategy does not match sales by date.
+    st_dated: tuple = ()
+    lt_dated: tuple = ()
+    # Interest a holding with gains of its own also paid (SGB coupons): other income, never a capital gain
+    interest: float = 0.0
 
 
 class TaxGainsStrategy(ABC):

@@ -96,8 +96,8 @@ class TestSGBStrategy:
         txns = [_make_txn("BUY", d(2023, 1, 1), 10, -5000000, lot_id="l1", txn_id=1),
                 _make_txn("INTEREST", d(2024, 8, 1), 0, 125000, txn_id=2)]
         r = SGBTaxGainsStrategy(_resolver()).compute(asset, _make_uow(txns), *FY25)
-        assert r.st_gain == pytest.approx(1250.0)
-        assert r.has_slab is True
+        assert r.interest == pytest.approx(1250.0)     # other income, so a capital loss cannot absorb it
+        assert r.st_gain == 0.0
 
 
 # ── RSU ─────────────────────────────────────────────────────────────────────

@@ -782,6 +782,33 @@ class TestItrCommands:
         cli.cmd_itr_generate(ITR_PAN, "2025-26")
         assert requests_mock.last_request.path == "/api/itr/returns/7/generate"
 
+    def test_generate_asks_for_a_confirmation(self, requests_mock):
+        _mock_lookup(requests_mock)
+        requests_mock.post(f"{BASE}/itr/returns/7/generate", status_code=409, json={
+            "error": {"code": "CONFIRMATION_NEEDED", "message": "Dividends differ. Make the file anyway?"}})
+        with pytest.raises(SystemExit, match="Dividends differ.*--confirm"):
+            cli.cmd_itr_generate(ITR_PAN, "2025-26")
+        requests_mock.post(f"{BASE}/itr/returns/7/generate", json=ITR_SUMMARY)
+        cli.cmd_itr_generate(ITR_PAN, "2025-26", confirm=True)
+        assert requests_mock.last_request.qs == {"confirm": ["true"]}
+
+    def test_a_revision_is_worked_on_instead_of_the_filed_return(self, requests_mock, tmp_path, capsys):
+        _mock_lookup(requests_mock)
+        row = {"fy_label": "2025-26", "ay_label": "2026-27", "form_type": "ITR2", "schema_version": None}
+        requests_mock.get(f"{BASE}/itr/returns", json={"returns": [
+            {**row, "id": 7, "status": "filed", "revision": 0}, {**row, "id": 9, "status": "draft", "revision": 1}]})
+        requests_mock.post(f"{BASE}/itr/returns/9/prefill", json={"input": {}, "warnings": ["Look here"]})
+        file = tmp_path / "prefill.json"
+        file.write_text("{}")
+        cli.cmd_itr_prefill(ITR_PAN, "2025-26", str(file))
+        assert "Look here" in capsys.readouterr().out
+
+    def test_revise_starts_a_copy(self, requests_mock, capsys):
+        _mock_lookup(requests_mock)
+        requests_mock.post(f"{BASE}/itr/returns/7/revise", json={**ITR_SUMMARY, "id": 9})
+        cli.cmd_itr_revise(ITR_PAN, "2025-26")
+        assert "Return 9" in capsys.readouterr().out
+
     def test_generate_writes_file_when_out_given(self, requests_mock, tmp_path):
         _mock_lookup(requests_mock)
         requests_mock.post(f"{BASE}/itr/returns/7/generate", json=ITR_SUMMARY)

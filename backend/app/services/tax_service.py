@@ -84,8 +84,11 @@ class TaxService:
         self,
         uow_factory: IUnitOfWorkFactory,
         resolver: TaxRuleResolver | None = None,
+        read_factory: IUnitOfWorkFactory | None = None,
     ):
+        """``read_factory`` gives what figures are worked out from: a PortfolioReader, or else a UnitOfWork."""
         self._uow_factory = uow_factory
+        self._read_factory = read_factory or uow_factory
         self._registry = TaxStrategyRegistry()
         self._resolver = resolver
 
@@ -240,7 +243,7 @@ class TaxService:
     # ── Realised gains ────────────────────────────────────────────────────────
 
     def get_tax_summary(self, fy_label: str, member_id: int | None = None) -> dict:
-        with self._uow_factory() as uow:
+        with self._read_factory() as uow:
             facts = self._year_facts(uow, member_id, fy_label)
             lines = self._other_income(uow, member_id, fy_label, facts)
             individual = self._is_individual(uow, member_id)
@@ -606,25 +609,28 @@ class TaxService:
         return open_lots, matched
 
     def get_unrealised_summary(self, member_id: int | None = None) -> dict:
+        with self._read_factory() as uow:
+            return self._unrealised(uow, member_id)
+
+    def _unrealised(self, uow, member_id: int | None) -> dict:
         all_lots: list[dict] = []
         member_ids = [member_id] if member_id else None
-        with self._uow_factory() as uow:
-            for asset in uow.assets.list(active=True, member_ids=member_ids):
-                atype = asset.asset_type.value
-                if atype not in LOT_ASSET_TYPES:
-                    continue
-                try:
-                    open_lots, _ = self._build_lots_for_asset(asset, uow)
-                    for lot in open_lots:
-                        all_lots.append({
-                            **lot,
-                            "asset_id": asset.id,
-                            "asset_name": asset.name,
-                            "asset_type": atype,
-                            "asset_class": asset.asset_class.value,
-                        })
-                except Exception as e:
-                    logger.warning("Error building lots for asset %d: %s", asset.id, str(e))
+        for asset in uow.assets.list(active=True, member_ids=member_ids):
+            atype = asset.asset_type.value
+            if atype not in LOT_ASSET_TYPES:
+                continue
+            try:
+                open_lots, _ = self._build_lots_for_asset(asset, uow)
+                for lot in open_lots:
+                    all_lots.append({
+                        **lot,
+                        "asset_id": asset.id,
+                        "asset_name": asset.name,
+                        "asset_type": atype,
+                        "asset_class": asset.asset_class.value,
+                    })
+            except Exception as e:
+                logger.warning("Error building lots for asset %d: %s", asset.id, str(e))
 
         total_st = 0.0
         total_lt = 0.0
@@ -676,10 +682,11 @@ class TaxService:
         """What can still be sold this tax year to save tax: losses to set off, and
         long-term equity gains that fit in the unused part of the 112A exemption."""
         fy_label = self._current_fy_label()
-        with self._uow_factory() as uow:
+        with self._read_factory() as uow:
             facts = self._year_facts(uow, member_id, fy_label)
             income = facts.income(self._other_income(uow, member_id, fy_label, facts))
             individual = self._is_individual(uow, member_id)
+            lots = self._unrealised(uow, member_id)["lots"]
 
         def tax_with(extra: dict[str, float]) -> TaxEstimate:
             """The year's tax after more losses per bucket; a negative loss is a gain."""
@@ -698,7 +705,6 @@ class TaxService:
             """Tax on the gain once the allowance is used."""
             return tax_with({"ltcg_112a": -left - gain}).total - tax_with({"ltcg_112a": -left}).total
 
-        lots = self.get_unrealised_summary(member_id=member_id)["lots"]
         loss_rows = loss_opportunities(lots, lambda extra: now.total - tax_with(extra).total)
         everything: dict[str, float] = {}
         for row in loss_rows:

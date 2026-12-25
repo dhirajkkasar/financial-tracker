@@ -173,3 +173,13 @@ def test_surcharge_on_dividends_is_capped_at_15_percent():
     assert tax.surcharge_inr == pytest.approx(2 * share * .25 + share * .15)
     same_without = compute_return_tax(IncomeBuckets(salary=30_000_000), fy_label="2025-26")
     assert same_without.surcharge_inr == pytest.approx(tax.normal_tax_inr * .25)
+
+
+def test_a_years_rates_are_read_from_the_file_once(tmp_path, monkeypatch):
+    """Harvesting works the year's tax out for every lot; reading the file each time made up most of its time."""
+    import app.engine.itr.tax_compute as module
+    (tmp_path / "2025-26.yaml").write_text("income_tax: {itr_rates: {stcg_111a_rate_pct: 21}}")
+    read, load = [], module.yaml.safe_load
+    monkeypatch.setattr(module.yaml, "safe_load", lambda text: read.append(1) or load(text))
+    assert [load_itr_rates("2025-26", tmp_path).stcg_111a_rate_pct for _ in range(3)] == [21.0] * 3
+    assert len(read) == 1

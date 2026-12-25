@@ -135,14 +135,21 @@ class PortfolioReturnsService:
         self,
         db: Session,
         strategy_registry: IReturnsStrategyRegistry,
+        read_factory: Optional[IUnitOfWorkFactory] = None,
     ):
+        """``read_factory`` gives what figures are worked out from: a PortfolioReader, or else a UnitOfWork."""
         self.db = db
         self.strategy_registry = strategy_registry
         self._uow_factory: IUnitOfWorkFactory = lambda: UnitOfWork(db)
+        self._read_factory: IUnitOfWorkFactory = read_factory or self._uow_factory
+
+    def reading_from(self, reader: UnitOfWork) -> "PortfolioReturnsService":
+        """The same service for several questions about one reading of the portfolio."""
+        return PortfolioReturnsService(self.db, self.strategy_registry, lambda: reader)
 
     def get_asset_returns(self, asset_id: int) -> dict:
         """Compute returns for a single asset using its strategy."""
-        with self._uow_factory() as uow:
+        with self._read_factory() as uow:
             asset = uow.assets.get_by_id(asset_id)
             if not asset:
                 raise NotFoundError(f"Asset {asset_id} not found")
@@ -156,7 +163,7 @@ class PortfolioReturnsService:
 
     def get_asset_lots(self, asset_id: int) -> dict:
         """Compute FIFO lots and matched sells for a single asset using its strategy."""
-        with self._uow_factory() as uow:
+        with self._read_factory() as uow:
             asset = uow.assets.get_by_id(asset_id)
             if not asset:
                 raise NotFoundError(f"Asset {asset_id} not found")
@@ -216,7 +223,7 @@ class PortfolioReturnsService:
             "asset_class": lambda h: _reported_class(h.asset),
             "member": lambda h: str(h.asset.member_id),
         }
-        with self._uow_factory() as uow:
+        with self._read_factory() as uow:
             holdings = self._compute_holdings(uow, member_ids, asset_types)
             groups = {}
             for name, key_of in by.items():
@@ -261,7 +268,7 @@ class PortfolioReturnsService:
 
     def tracked_holdings(self, member_ids: Optional[list[int]] = None) -> list[TrackedHolding]:
         """Each holding's cashflows and the day it was entered, for the history of the money put in."""
-        with self._uow_factory() as uow:
+        with self._read_factory() as uow:
             return [
                 TrackedHolding((h.asset.created_at + _IST_AHEAD).date(), h.cashflows,
                                None if h.is_active else self._closed_on(h, uow))
@@ -271,7 +278,7 @@ class PortfolioReturnsService:
     def get_breakdown(self, member_ids: Optional[list[int]] = None) -> dict:
         """One row per asset type: invested/current/current P&L from open holdings;
         XIRR and all-time P&L from open and closed holdings."""
-        with self._uow_factory() as uow:
+        with self._read_factory() as uow:
             by_type: dict[str, list[_Holding]] = {}
             for h in self._compute_holdings(uow, member_ids):
                 by_type.setdefault(h.asset_type, []).append(h)
@@ -297,7 +304,7 @@ class PortfolioReturnsService:
 
         Targets are for everyone's holdings together, so they are compared only when nobody is left out.
         """
-        with self._uow_factory() as uow:
+        with self._read_factory() as uow:
             assets = uow.assets.list(active=True, member_ids=member_ids)
             entries = []
 
@@ -338,7 +345,7 @@ class PortfolioReturnsService:
 
     def get_gainers(self, n: int = 5, member_ids: Optional[list[int]] = None) -> dict:
         """Return top N gainers and top N losers by absolute return %."""
-        with self._uow_factory() as uow:
+        with self._read_factory() as uow:
             assets = uow.assets.list(active=True, member_ids=member_ids)
             entries = []
 
@@ -375,7 +382,7 @@ class PortfolioReturnsService:
 
     def get_overview(self, asset_types: Optional[list[str]] = None, member_ids: Optional[list[int]] = None) -> dict:
         """Portfolio-level returns, optionally filtered by asset type."""
-        with self._uow_factory() as uow:
+        with self._read_factory() as uow:
             holdings = self._compute_holdings(uow, member_ids, asset_types)
         t = _totals(holdings)
 

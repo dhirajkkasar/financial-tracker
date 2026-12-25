@@ -23,6 +23,7 @@ from app.services.inbox.summary import GmailSender, ISender, MonthlySummary, che
 from app.importers.pipeline import ImportPipeline
 from app.importers.registry import ImporterRegistry
 from app.repositories.local_backup import IBackup, LocalBackup
+from app.repositories.portfolio_reader import PortfolioReader
 from app.repositories.workspace import Workspace
 from app.repositories.unit_of_work import UnitOfWork, IUnitOfWorkFactory
 from app.services.inbox.check_service import StatementCheckService
@@ -131,7 +132,7 @@ def get_statement_check_service(
 ) -> StatementCheckService:
     def after_save():
         fill_epf_months(db)
-        return SnapshotService(db).take_snapshot()
+        return SnapshotService(db, lambda: PortfolioReader(db)).take_snapshot()
 
     return StatementCheckService(inbox=inbox, workspace=Workspace(db, get_import_orchestrator), backup=backup,
                                  after_save=after_save, notifier=notifier)
@@ -147,7 +148,7 @@ def _scheduler(db: Session, statements, notifier: Optional[INotifier] = None, ba
     def prices():
         fill_epf_months(db)
         PriceService(db).refresh_all()
-        return SnapshotService(db).take_snapshot()
+        return SnapshotService(db, lambda: PortfolioReader(db)).take_snapshot()
 
     jobs = {"prices": prices, "statements": statements}
     if backup is not None:
@@ -162,7 +163,7 @@ def get_summary_sender(secrets: ISecretStore = Depends(get_secret_store)) -> ISe
 def _check_with_email(db: Session, checker: StatementCheckService, sender: ISender,
                       notifier: INotifier) -> Callable[[], CheckResponse]:
     """The statement check with the summary email after it, for the schedule and for Check now."""
-    returns = PortfolioReturnsService(db, DefaultReturnsStrategyRegistry())
+    returns = PortfolioReturnsService(db, DefaultReturnsStrategyRegistry(), lambda: PortfolioReader(db))
     summary = MonthlySummary(lambda: UnitOfWork(db), overview=returns.get_overview, breakdown=returns.get_breakdown,
                              missing=lambda: checker.missing(datetime.now()), goals=get_goal_service(db).list_goals, sender=sender)
     return check_and_report(checker.check, summary, notifier)
@@ -275,12 +276,13 @@ def get_strategy_returns_service(db: Session = Depends(get_db)) -> StrategyRetur
 
 
 def get_portfolio_returns_service(db: Session = Depends(get_db)) -> PortfolioReturnsService:
-    return PortfolioReturnsService(db, DefaultReturnsStrategyRegistry())
+    return PortfolioReturnsService(db, DefaultReturnsStrategyRegistry(), lambda: PortfolioReader(db))
 
 
 def get_goal_service(db: Session = Depends(get_db)) -> GoalService:
-    returns_svc = PortfolioReturnsService(db, DefaultReturnsStrategyRegistry())
-    return GoalService(uow_factory=lambda: UnitOfWork(db), returns_service=returns_svc)
+    returns_svc = PortfolioReturnsService(db, DefaultReturnsStrategyRegistry(), lambda: PortfolioReader(db))
+    return GoalService(uow_factory=lambda: UnitOfWork(db), returns_service=returns_svc,
+                       read_factory=lambda: PortfolioReader(db))
 
 
 def get_valuation_service(db: Session = Depends(get_db)) -> ValuationService:
@@ -304,13 +306,14 @@ def get_price_service(db: Session = Depends(get_db)) -> PriceService:
 
 
 def get_snapshot_service(db: Session = Depends(get_db)) -> SnapshotService:
-    return SnapshotService(db)
+    return SnapshotService(db, lambda: PortfolioReader(db))
 
 
 def get_tax_service(db: Session = Depends(get_db)) -> TaxService:
     return TaxService(
         uow_factory=lambda: UnitOfWork(db),
         resolver=_tax_resolver,
+        read_factory=lambda: PortfolioReader(db),
     )
 
 

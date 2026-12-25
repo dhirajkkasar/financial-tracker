@@ -18,21 +18,30 @@ class ItrReturnRepository:
         return self.db.query(ItrReturn).filter(ItrReturn.id == return_id).first()
 
     def get_by_member_ay(self, member_id: int, ay_label: str) -> Optional[ItrReturn]:
+        """The year's latest return: a revision when there is one."""
         return self.db.query(ItrReturn).filter(
             ItrReturn.member_id == member_id,
             ItrReturn.ay_label == ay_label,
-        ).first()
+        ).order_by(ItrReturn.revision.desc()).first()
 
     def list_by_member(self, member_id: int) -> list[ItrReturn]:
         return self.db.query(ItrReturn).filter(
             ItrReturn.member_id == member_id,
-        ).order_by(ItrReturn.ay_label).all()
+        ).order_by(ItrReturn.ay_label, ItrReturn.revision).all()
 
     def get_or_create(self, member_id: int, fy_label: str, ay_label: str) -> ItrReturn:
         existing = self.get_by_member_ay(member_id, ay_label)
         if existing is not None:
             return existing
         record = ItrReturn(member_id=member_id, fy_label=fy_label, ay_label=ay_label)
+        self.db.add(record)
+        self.db.flush()
+        self.db.refresh(record)
+        return record
+
+    def add_revision(self, first: ItrReturn) -> ItrReturn:
+        record = ItrReturn(member_id=first.member_id, fy_label=first.fy_label, ay_label=first.ay_label,
+                           form_type=first.form_type, revision=first.revision + 1)
         self.db.add(record)
         self.db.flush()
         self.db.refresh(record)

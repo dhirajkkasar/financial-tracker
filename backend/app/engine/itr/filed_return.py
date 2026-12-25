@@ -32,6 +32,8 @@ class FiledReturn:
     document: dict
     identity: dict                  # a partial ReturnInput
     losses: list[FiledLoss]
+    filed_on: str | None = None
+    revised: bool = False
     warnings: list[str] = field(default_factory=list)
 
 
@@ -59,7 +61,7 @@ def parse_filed_return(raw: bytes) -> FiledReturn:
             form=form, ay_label=ay_label, fy_label=fy_label,
             pan=_personal(body, form)["PAN"], document=doc, identity=facts,
             losses=_losses(body.get("ScheduleCFL") or {}, year, _filed_on(body), warnings),
-            warnings=warnings,
+            filed_on=_filed_on(body), revised=_status(body, form).get("ReturnFileSec") == 17, warnings=warnings,
         )
     except (KeyError, TypeError, AttributeError, ValueError) as exc:
         raise ValueError("Could not read this return: parts of it are missing or malformed") from exc
@@ -67,6 +69,10 @@ def parse_filed_return(raw: bytes) -> FiledReturn:
 
 def _personal(body: dict, form: str) -> dict:
     return body["PersonalInfo"] if form == "ITR1" else body["PartA_GEN1"]["PersonalInfo"]
+
+
+def _status(body: dict, form: str) -> dict:
+    return body["FilingStatus"] if form == "ITR1" else body["PartA_GEN1"]["FilingStatus"]
 
 
 def _employers(body: dict) -> list[dict]:
@@ -86,7 +92,7 @@ def _filed_on(body: dict) -> str | None:
 
 def _identity(body: dict, form: str) -> dict:
     personal = _personal(body, form)
-    status = body["FilingStatus"] if form == "ITR1" else body["PartA_GEN1"]["FilingStatus"]
+    status = _status(body, form)
     refund = body["Refund"] if form == "ITR1" else body["PartB_TTI"]["Refund"]
     name, addr = personal["AssesseeName"], personal["Address"]
     verification = body["Verification"]

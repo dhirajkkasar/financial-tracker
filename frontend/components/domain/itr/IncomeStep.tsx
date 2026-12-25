@@ -27,9 +27,9 @@ export function IncomeStep({ work }: { work: ItrWork }) {
     <>
       <h2>Income</h2>
       <p className="mb-4 mt-1.5 text-secondary">Gains and deposit interest come from the tracker, the rest from your documents. Open a line to check or change it.</p>
-      {salary.length === 0 && form.pan?.[3]?.toUpperCase() !== 'H' && <p className="ln text-secondary">No salary. Add a Form 16 in Documents if there is one.</p>}
+      {salary.length === 0 && form.pan?.[3]?.toUpperCase() !== 'H' && <p className="ln text-secondary">No salary. Add the pre-filled file or a Form 16 in Documents if there is one.</p>}
       {salary.map((s, i) => (
-        <Part key={`${salary.length}-${i}`} title={`Salary${s.employer_name ? `, ${s.employer_name}` : ''}`} note="Form 16" value={formatINR(s.gross_salary ?? 0)}>
+        <Part key={`${salary.length}-${i}`} title={`Salary${s.employer_name ? `, ${s.employer_name}` : ''}`} note={s.source === 'prefill' ? 'Pre-filled file. Add the Form 16 for exemptions and deductions' : 'Form 16'} value={formatINR(s.gross_salary ?? 0)}>
           <Fields>
             <Input label="Employer" type="text" value={s.employer_name} onChange={(v) => setSalary(i, { employer_name: v })} />
             <Input label="Employer TAN" type="text" value={s.employer_tan} onChange={(v) => setSalary(i, { employer_tan: v.toUpperCase() })} />
@@ -46,14 +46,14 @@ export function IncomeStep({ work }: { work: ItrWork }) {
           <button type="button" className="lnk" onClick={() => setForm({ ...form, salary: salary.filter((_, j) => j !== i) })}>Remove this salary</button>
         </Part>
       ))}
-      <Part title="Interest" note="AIS, and the tracker for deposits" value={interest ? formatINR(interest) : undefined}>
+      <Part title="Interest" note="Pre-filled file or AIS, and the tracker for deposits" value={interest ? formatINR(interest) : undefined}>
         <Fields>
           <Input label="Savings accounts" value={other.savings_interest} onChange={(v) => setOther({ savings_interest: num(v) })} />
           <Input label="Deposits (empty: from the tracker)" value={other.term_deposit_interest_override} onChange={(v) => setOther({ term_deposit_interest_override: orNull(v) })} />
           <Input label="Other interest" value={other.other_interest} onChange={(v) => setOther({ other_interest: num(v) })} />
         </Fields>
       </Part>
-      <Part title="Dividends" note="AIS for Indian ones" value={formatINR((other.dividends ?? 0) + (foreign.dividends ?? 0))}>
+      <Part title="Dividends" note="Pre-filled file or AIS for Indian ones" value={formatINR((other.dividends ?? 0) + (foreign.dividends ?? 0))}>
         <Fields>
           <Input label="From India" value={other.dividends} onChange={(v) => setOther({ dividends: num(v) })} />
           <Input label="From abroad" value={foreign.dividends} onChange={(v) => setForeign({ dividends: num(v) })} />

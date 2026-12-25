@@ -18,6 +18,7 @@ from app.schemas.itr import (
     ItrReturnDetail,
     ItrReturnListResponse,
     ItrReturnSummary,
+    ItrSettleRequest,
     ItrValidationResponse,
 )
 from app.services.itr_json_service import ItrJsonService
@@ -33,6 +34,7 @@ def _detail(record: ItrReturn, svc: ItrService) -> ItrReturnDetail:
         member_id=record.member_id,
         fy_label=record.fy_label,
         ay_label=record.ay_label,
+        revision=record.revision,
         form_type=record.form_type,
         status=record.status,
         schema_version=record.schema_version,
@@ -113,6 +115,26 @@ async def upload_tax_statement(
     return ItrForm16UploadResponse(input=inp, warnings=warnings)
 
 
+@router.post("/returns/{return_id}/prefill", response_model=ItrForm16UploadResponse)
+async def upload_prefill(return_id: int, file: UploadFile = File(...), svc: ItrService = Depends(get_itr_service)):
+    """Fill the return's blanks from the department's pre-filled JSON."""
+    inp, warnings = svc.attach_prefill(return_id, await file.read())
+    return ItrForm16UploadResponse(input=inp, warnings=warnings)
+
+
+@router.post("/returns/{return_id}/differences/{key}", response_model=ItrReturnDetail)
+def settle_difference(return_id: int, key: str, body: ItrSettleRequest, svc: ItrService = Depends(get_itr_service)):
+    """Decide about one figure that differs from the department's. Assemble again afterwards."""
+    svc.settle_difference(return_id, key, body.use, body.amount, body.reason)
+    return _detail(svc.get(return_id), svc)
+
+
+@router.post("/returns/{return_id}/revise", response_model=ItrReturnSummary, status_code=status.HTTP_201_CREATED)
+def revise_return(return_id: int, svc: ItrService = Depends(get_itr_service)):
+    """Copy a filed return, to correct it and file again. The filed one stays."""
+    return svc.revise(return_id)
+
+
 @router.post("/returns/{return_id}/foreign-values", response_model=ItrForm16UploadResponse)
 def fill_foreign_values(return_id: int, svc: ItrService = Depends(get_itr_service)):
     """Fill Schedule FA's peak and closing values from share prices and SBI rates."""
@@ -148,11 +170,12 @@ def validate_return(return_id: int, svc: ItrJsonService = Depends(get_itr_json_s
 @router.post("/returns/{return_id}/generate", response_model=ItrReturnSummary)
 def generate_return(
     return_id: int,
+    confirm: bool = Query(False, description="Make the file although figures differ from the department's"),
     svc: ItrJsonService = Depends(get_itr_json_service),
     itr: ItrService = Depends(get_itr_service),
 ):
     """Build + validate the ITR JSON and persist it. 422 (with paths) if invalid."""
-    svc.generate(return_id)
+    svc.generate(return_id, confirmed=confirm)
     return itr.get(return_id)
 
 

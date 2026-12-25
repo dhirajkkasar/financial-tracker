@@ -485,6 +485,7 @@ export interface ItrReturnSummary {
   member_id: number
   fy_label: string
   ay_label: string
+  revision: number           // above 0: a copy that revises a filed return
   form_type: string          // "ITR1" | "ITR2"
   status: string             // "draft" | "generated"
   schema_version: string | null
@@ -511,6 +512,7 @@ export interface Form16SummaryInput {
   total_taxable_income?: number
   tds?: number
   chapter_via?: Record<string, number>
+  source?: '' | 'prefill'          // made from the pre-filled file; a Form 16 takes its place
 }
 
 export interface OtherIncomeInput {
@@ -574,6 +576,7 @@ export interface AssetsLiabilitiesInput {
 export interface ItrReadiness {
   ready: boolean
   missing: string[]
+  suggestions: string[]
   sold: string[]
 }
 
@@ -658,6 +661,33 @@ export interface ForeignInput {
   fa_asset_overrides?: ForeignAssetOverride[]
 }
 
+/** What the department's pre-filled file reported. */
+export interface PrefillInput {
+  deductions?: Record<string, number>
+  [key: string]: unknown
+}
+
+export interface FilingInput {
+  kind?: 'original' | 'late' | 'revised'
+  receipt_no?: string
+  filed_on?: string
+}
+
+/** One figure of the return beside the department's. */
+export interface ItrComparisonRow {
+  key: string
+  label: string
+  ours: number
+  theirs: number
+  used: number
+  difference: number
+  open: boolean            // they differ and nothing was decided
+  reason: string
+  can_type: boolean
+}
+
+export interface ItrDecision { use: 'ours' | 'theirs' | 'typed'; amount?: number; reason?: string }
+
 export interface ItrInput {
   member_id: number
   fy_label: string
@@ -678,6 +708,8 @@ export interface ItrInput {
   tds_credits?: TdsCreditInput[]
   tcs_credits?: TcsCreditInput[]
   challans?: ChallanInput[]
+  prefill?: PrefillInput | null
+  filing?: FilingInput
   deductions?: DeductionsInput
   assets_liabilities?: AssetsLiabilitiesInput | null
   verification?: Record<string, unknown>
@@ -721,6 +753,7 @@ export interface ItrDraft {
   foreign_holdings: ForeignHolding[]
   blockers: string[]         // subset of warnings; generation is refused until resolved
   regime_comparison: ItrRegimeComparison
+  comparison: ItrComparisonRow[]
   dividend_periods: Record<string, number>
   portfolio_assets: AssetsLiabilitiesInput
   needs_assets_liabilities: boolean

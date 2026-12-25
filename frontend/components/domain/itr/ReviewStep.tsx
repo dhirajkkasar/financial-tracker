@@ -3,6 +3,7 @@ import { ItrWork } from '@/hooks/useItrReturn'
 import { usePrivateMoney } from '@/hooks/usePrivateMoney'
 import { MOVABLE, PROPERTY_COLUMNS, num, taxPaid } from '@/lib/itr'
 import { Fields, Input, Part, RowsEditor } from '@/components/domain/itr/fields'
+import { Comparison } from '@/components/domain/itr/Comparison'
 import { RowsSkeleton } from '@/components/ui/Skeleton'
 import { AssetsLiabilitiesInput } from '@/types'
 
@@ -41,6 +42,7 @@ export function ReviewStep({ work, found }: { work: ItrWork; found: AssetsLiabil
   const tax = Number(draft?.tax.total_tax_inr ?? 0)
   const special = (r: 'new' | 'old') => ['stcg_111a_taxable', 'ltcg_112a_taxable', 'ltcg_other_taxable'].reduce((sum, k) => sum + Number(comparison?.[r][k] ?? 0), 0)
   const balance = tax - paid.total
+  const late = form.filing?.kind === 'late'
 
   return (
     <>
@@ -52,6 +54,7 @@ export function ReviewStep({ work, found }: { work: ItrWork; found: AssetsLiabil
         </div>
       )}
       {readiness && missing.length === 0 && <p className="mb-6 mt-2 text-gain">Nothing is missing.</p>}
+      {readiness?.suggestions.map((s) => <p key={s} className="mb-6 mt-2 text-secondary">{s}</p>)}
       {!draft || !comparison ? (busy ? <RowsSkeleton rows={4} /> : (
         <div className="my-5"><p className="mb-3">The figures changed since the return was last worked out.</p><button className="ctl ctl-main" onClick={() => work.assemble()}>Work it out again</button></div>
       )) : (
@@ -60,7 +63,7 @@ export function ReviewStep({ work, found }: { work: ItrWork; found: AssetsLiabil
           <table className="tbl">
             <thead><tr><th>Use</th>{(['new', 'old'] as const).map((r) => (
               <th key={r}><label className="inline-flex cursor-pointer items-center gap-2 text-primary">
-                <input type="radio" name="regime" checked={chosen === r} disabled={busy !== null} onChange={() => work.assemble({ ...form, regime: r })} />{r === 'new' ? 'New regime' : 'Old regime'}</label></th>
+                <input type="radio" name="regime" checked={chosen === r} disabled={busy !== null || (late && r === 'old')} onChange={() => work.assemble({ ...form, regime: r })} />{r === 'new' ? 'New regime' : 'Old regime'}</label></th>
             ))}</tr></thead>
             <tbody>
               {([['Income taxed at your slab', (r) => Number(comparison[r].normal_income)], ['Deductions used', (r) => Number(comparison[r].chapter_via_inr)], ['Gains taxed at their own rate', special]] as [string, (r: 'new' | 'old') => number][])
@@ -68,6 +71,7 @@ export function ReviewStep({ work, found }: { work: ItrWork; found: AssetsLiabil
             </tbody>
             <tfoot><tr><td>Total tax, with cess</td><td>{formatINR(Number(comparison.new.total_tax_inr))}</td><td>{formatINR(Number(comparison.old.total_tax_inr))}</td></tr></tfoot>
           </table>
+          {late && <p className="mt-3 text-secondary">A late return cannot use the old regime.</p>}
           <p className="mb-7 mt-4">
             {comparison.saving_inr > 0 ? <><b>The {comparison.better} regime is {formatINR(comparison.saving_inr)} cheaper.</b> The return uses the {chosen} one.</> : <>Both regimes cost the same. The return uses the {chosen} one.</>}
           </p>
@@ -75,6 +79,7 @@ export function ReviewStep({ work, found }: { work: ItrWork; found: AssetsLiabil
           <div className="ln"><span>Already paid<span className="block text-sm text-secondary">Employer {formatINR(paid.employer)}, others {formatINR(paid.others)}, you {formatINR(paid.self)}</span></span><span>{formatINR(-paid.total)}</span></div>
           <div className="ln ln-total"><span>{balance >= 0 ? 'To pay before filing' : 'Refund to expect'}</span><span>{formatINR(Math.abs(balance))}</span></div>
           <p className="mt-2 text-sm text-secondary">Interest for paying late is not included. The department&apos;s utility works that out.</p>
+          <Comparison work={work} rows={draft.comparison} />
           {warnings.length > 0 && <div className="mt-8"><h3>Worth checking</h3><ul className="mt-2 list-disc space-y-1.5 pl-5 text-secondary">{warnings.map((w) => <li key={w}>{w}</li>)}</ul></div>}
         </>
       )}

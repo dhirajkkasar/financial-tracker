@@ -206,8 +206,9 @@ def test_everything_missing_is_listed_without_touching_the_return(client, db, me
     rid = client.post("/itr/returns", json={"member_id": member.id, "fy": "2025-26"}).json()["id"]
     r = _ready(client, rid)
     text = "\n".join(r["missing"])
-    for part in ("Form 16", "bank account", "Schedule FA", "AIS", "FY 2024-25"):
+    for part in ("Form 16", "bank account", "Schedule FA"):
         assert part in text
+    assert "pre-filled" in r["suggestions"][0]       # recommended, never required
     assert r["ready"] is False
     assert len(r["sold"]) == 1
     assert client.get(f"/itr/returns/{rid}").json()["status"] == "draft"

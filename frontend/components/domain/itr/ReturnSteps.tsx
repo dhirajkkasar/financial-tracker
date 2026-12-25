@@ -32,14 +32,15 @@ export function ReturnSteps({ record, onFiled, onWorkedOut }: Props) {
   const isHuf = form.pan?.[3]?.toUpperCase() === 'H'
   const missing = readiness?.missing.length ?? 0
   const generated = work.record.status === 'generated' && !dirty
+  const documents = Boolean(form.prefill || form.salary?.length)
   const status = [
-    form.salary?.length ? 'Form 16 added' : isHuf ? 'And your details' : 'Form 16 to add', form.salary?.length || form.other_income ? 'Check it' : 'From the tracker',
+    form.prefill ? 'Pre-filled file added' : form.salary?.length ? 'Form 16 added' : isHuf ? 'And your details' : 'Pre-filled file to add', form.salary?.length || form.other_income ? 'Check it' : 'From the tracker',
     'And tax already paid', readiness ? (missing ? `${missing} missing` : 'Nothing missing') : '', generated ? 'File is ready' : 'Not made yet',
   ]
   const complete = readiness !== null && missing === 0
   // Income and Deductions have no end of their own: they are done once the return was worked out from them with nothing missing
   const checked = complete && (draft !== null || generated)
-  const done = [Boolean(form.salary?.length), checked, checked, complete, generated]
+  const done = [documents, checked, checked, complete, generated]
 
   return (
     <div className="grid gap-8 min-[821px]:grid-cols-[210px_minmax(0,680px)] min-[821px]:gap-12">

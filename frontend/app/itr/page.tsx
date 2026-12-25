@@ -35,7 +35,9 @@ function Returns({ memberId, isHuf }: { memberId: number; isHuf: boolean }) {
   const fallback = ended[0] ?? lastCompletedFy()
   const offered = [...new Set([...ended, ...returns.map((r) => r.fy_label), fallback])].sort().reverse()
   const fy = chosen ?? fallback
-  const record = returns.find((r) => r.fy_label === fy)
+  const ofYear = returns.filter((r) => r.fy_label === fy)       // the filed return first, then what revises it
+  const record = ofYear.at(-1)
+  const first = ofYear.length > 1 ? ofYear[0] : null
 
   async function act(work: () => Promise<void>) {
     setBusy(true)
@@ -64,7 +66,7 @@ function Returns({ memberId, isHuf }: { memberId: number; isHuf: boolean }) {
       <div className="mb-7 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2>Return for {fy}</h2>
-          <p className="mt-1 text-secondary">{!record ? 'Not started' : record.status === 'filed' ? 'Filed' : record.form_type === 'ITR1' ? 'ITR-1' : 'ITR-2'}</p>
+          <p className="mt-1 text-secondary">{!record ? 'Not started' : record.status === 'filed' ? 'Filed' : record.form_type === 'ITR1' ? 'ITR-1' : 'ITR-2'}{first && <>, revising the filed one. <a className="lnk" href={apiUrl(`/itr/returns/${first.id}/json`)}>Download the filed one</a></>}</p>
         </div>
         <label className="ctl"><span className="text-secondary">Year</span>
           <select className="bg-card" value={fy} onChange={(e) => { setChosen(e.target.value); setNotes([]); setProblem(null) }}>{offered.map((y) => <option key={y}>{y}</option>)}</select>
@@ -72,13 +74,13 @@ function Returns({ memberId, isHuf }: { memberId: number; isHuf: boolean }) {
       </div>
       {error ? <ErrorBanner message={error} onRetry={reload} /> : loading && returns.length === 0 ? <RowsSkeleton /> : record?.status === 'filed' ? (
         <div className="max-w-[680px] rounded-xl border border-border bg-card p-6">
-          <p className="mb-4">This return is filed. Its losses and details carry into the next year.</p>
-          <div className="flex flex-wrap gap-3"><a className="ctl" href={apiUrl(`/itr/returns/${record.id}/json`)}>Download the filed return</a>{filedButton('Add a revised one')}</div>
+          <p className="mb-4">This return is filed. Its losses and details carry into the next year. Revising makes a copy and leaves this one as it is.</p>
+          <div className="flex flex-wrap gap-3"><a className="ctl" href={apiUrl(`/itr/returns/${record.id}/json`)}>Download the filed return</a><button className="ctl" disabled={busy} onClick={() => act(async () => { await api.itr.revise(record.id) })}>Revise it</button>{filedButton('Add a revision already filed')}</div>
         </div>
       ) : record ? <OpenReturn key={record.id} id={record.id} onFiled={addFiled} onWorkedOut={reload} /> : (
         <div className="max-w-[680px] rounded-xl border border-border bg-card p-6">
-          <h3>{isHuf ? 'Nothing started yet' : 'Start with the Form 16'}</h3>
-          <p className="mb-5 mt-1.5">Gains, interest and dividends come from the tracker. You only add what it does not know.</p>
+          <h3>{isHuf ? 'Nothing started yet' : 'Start with the pre-filled file'}</h3>
+          <p className="mb-5 mt-1.5">Gains, interest and dividends come from the tracker. The department&apos;s pre-filled file brings most of the rest.</p>
           <div className="flex flex-wrap gap-3">
             <button className="ctl ctl-main" disabled={busy} onClick={() => act(async () => { await api.itr.prepare(memberId, fy) })}>Start return</button>
             {filedButton('Add a return already filed')}

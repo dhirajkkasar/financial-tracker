@@ -12,6 +12,8 @@ from datetime import date
 from typing import Optional
 
 from app.engine.capital_gains import BUCKETS, apply_setoff, whole_rupees
+from app.engine.itr.comparison import LOSSES, compare, uses_theirs
+from app.engine.itr.prefill import usable_losses
 from app.engine.itr.ay import fy_to_ay
 from app.engine.itr.foreign_holdings import FOREIGN_ASSET_TYPES
 from app.engine.itr.form_selector import FormSelectionInput, select_form
@@ -63,6 +65,8 @@ class ReturnDraft:
     portfolio_assets: dict = field(default_factory=dict)
     needs_assets_liabilities: bool = False
     warnings: list[str] = field(default_factory=list)
+    # Each figure beside the department's, when its pre-filled file was added
+    comparison: list = field(default_factory=list)
     # The subset of warnings that must be resolved before a JSON may be generated.
     blockers: list[str] = field(default_factory=list)
 
@@ -395,6 +399,22 @@ def assemble_draft(
     cf_stcl = sum(b["remaining_inr"] for b in cf.get("stcl", []))
     cf_ltcl = sum(b["remaining_inr"] for b in cf.get("ltcl", []))
     brought_forward = _brought_forward_rows(cf)
+    comparison = compare(
+        inp, deposits=whole_rupees(interest_detail["term_deposit_used"]), bonds=interest_detail["bond_interest"],
+        losses={"stcl": cf_stcl, "ltcl": cf_ltcl},
+    )
+    for key in LOSSES:
+        if uses_theirs(inp, key):
+            theirs = [x for x in usable_losses(inp.prefill, inp.ay_label) if x.loss_type == key.upper()]
+            brought_forward = [r for r in brought_forward if r["loss_type"] != key.upper()] + [
+                {**x.model_dump(), "remaining": x.amount} for x in theirs]
+    cf_stcl, cf_ltcl = (sum(r["remaining"] for r in brought_forward if r["loss_type"] == t) for t in ("STCL", "LTCL"))
+    for row in comparison:
+        if row["key"] in LOSSES and row["used"] == row["theirs"] and abs(row["ours"] - row["theirs"]) > 1:
+            warnings.append(
+                f"{row['label']}: the department has Rs {row['theirs']:,.0f} of losses but your own records have "
+                f"Rs {row['ours']:,.0f}. The return uses the department's figure; you can choose yours below"
+            )
 
     # Schedule 112A rounds every lot, so its total can differ from the summed gain by
     # a few rupees; the schedule's figure is the one filed (rule 134).
@@ -472,10 +492,10 @@ def assemble_draft(
     warnings.extend(
         schedule_taxes_paid.undeclared_income(inp, interest, dividends + foreign_dividends)
     )
-    if inp.ais and interest_detail["fd_interest"] - interest_detail["term_deposit_used"] > 1:
+    if (inp.ais or inp.prefill) and interest_detail["fd_interest"] - interest_detail["term_deposit_used"] > 1:
         warnings.append(
             f"Your portfolio shows Rs {interest_detail['fd_interest']:,.0f} of deposit interest but the return uses "
-            f"Rs {interest_detail['term_deposit_used']:,.0f}: check whether a bank left some out of the AIS"
+            f"Rs {interest_detail['term_deposit_used']:,.0f}: check whether a bank left some out of its report to the department"
         )
     if interest_detail["epf_interest"] and inp.other_income.other_interest:
         warnings.append(
@@ -532,6 +552,7 @@ def assemble_draft(
         foreign_income=foreign_income,
         regime_comparison=regime_comparison,
         foreign_holdings=holdings,
+        comparison=comparison,
         dividend_periods=dividend_periods,
         provident_fund_interest=interest_detail["epf_interest"],
         bond_interest=interest_detail["bond_interest"],

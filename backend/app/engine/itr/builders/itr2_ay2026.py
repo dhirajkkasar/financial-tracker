@@ -15,6 +15,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Optional
 
+from app.engine.itr import filing as filing_type
 from app.engine.itr.builders.base import ItrBuilder, register_builder
 from app.engine.itr.builders.common import (
     build_skeleton,
@@ -190,8 +191,7 @@ class Itr2Builder(ItrBuilder):
         personal["Status"] = "H" if inp.is_huf else "I"
 
         filing = body["PartA_GEN1"]["FilingStatus"]
-        filing["ReturnFileSec"] = 11
-        filing["OptOutNewTaxRegime"] = "Y" if inp.regime == "old" else "N"
+        filing.update(filing_type.cells(inp))
         filing["SeventhProvisio139"] = "N"
         filing["ResidentialStatus"] = inp.residential_status
         filing["HeldUnlistedEqShrPrYrFlg"] = "N"

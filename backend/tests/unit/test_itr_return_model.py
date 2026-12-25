@@ -14,7 +14,7 @@ def test_itr_return_tablename_and_columns():
 
 def test_itr_return_unique_member_ay():
     names = {c.name for c in ItrReturn.__table__.constraints if c.name}
-    assert "uq_itr_return_member_ay" in names
+    assert "uq_itr_return_member_ay_revision" in names
 
 
 def test_itr_return_defaults(db):

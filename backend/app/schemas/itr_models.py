@@ -59,6 +59,7 @@ class Form16SummaryIn(BaseModel):
     tds: float = 0.0
     opted_out_115bac: bool = False
     warnings: list[str] = Field(default_factory=list)
+    source: Literal["", "prefill"] = ""     # made from the pre-filled file: a Form 16 takes its place
 
 
 class OtherIncomeIn(BaseModel):
@@ -164,7 +165,7 @@ class TdsCreditIn(BaseModel):
     section: str = "194A"               # as printed in Form 26AS
     gross_amount: float = Field(default=0.0, ge=0)
     tds: float = Field(default=0.0, ge=0)
-    source: Literal["", "26AS"] = ""    # rows read from Form 26AS are replaced on re-upload
+    source: Literal["", "26AS", "prefill"] = ""     # rows read from a document are replaced on re-upload
 
 
 class TcsCreditIn(BaseModel):
@@ -185,6 +186,43 @@ class ChallanIn(BaseModel):
     amount: float = Field(default=0.0, ge=0)
 
 
+class BroughtForwardLossIn(BaseModel):
+    loss_type: Literal["STCL", "LTCL"]
+    ay_label: str                       # the year it arose in
+    amount: float = Field(default=0.0, ge=0)
+    filing_date: str = ""
+
+
+class PrefillIn(BaseModel):
+    """What the department's pre-filled file reported, kept to compare with the return."""
+
+    salary: list[Form16SummaryIn] = Field(default_factory=list)
+    savings_interest: float = 0.0
+    deposit_interest: float = 0.0
+    other_interest: float = 0.0
+    refund_interest: float = 0.0
+    dividends: float = 0.0
+    tds: list[TdsCreditIn] = Field(default_factory=list)
+    challans: list[ChallanIn] = Field(default_factory=list)
+    losses: list[BroughtForwardLossIn] = Field(default_factory=list)
+    has_losses: bool = False            # the file states them, even if none are left
+    deductions: dict[str, float] = Field(default_factory=dict)     # offered, never claimed by themselves
+
+
+class SettledIn(BaseModel):
+    """A difference the taxpayer decided on. It opens again when either figure changes."""
+
+    ours: float
+    theirs: float
+    reason: str = ""
+
+
+class FilingIn(BaseModel):
+    kind: Literal["original", "late", "revised"] = "original"
+    receipt_no: str = ""                # of the first return, when this one revises it
+    filed_on: str = ""
+
+
 class ReturnInput(BaseModel):
     member_id: int
     fy_label: str
@@ -203,6 +241,10 @@ class ReturnInput(BaseModel):
     salary: list[Form16SummaryIn] = Field(default_factory=list)
     other_income: OtherIncomeIn = Field(default_factory=OtherIncomeIn)
     ais: Optional[AisIncomeIn] = None
+    prefill: Optional[PrefillIn] = None
+    settled: dict[str, SettledIn] = Field(default_factory=dict)
+    own_losses: list[Literal["stcl", "ltcl"]] = Field(default_factory=list)    # used instead of the department's
+    filing: FilingIn = Field(default_factory=FilingIn)
     employers: list[EmployerIn] = Field(default_factory=list)
     assets_liabilities: Optional[AssetsLiabilitiesIn] = None
     deductions: DeductionsIn = Field(default_factory=DeductionsIn)

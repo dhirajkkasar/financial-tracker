@@ -83,6 +83,8 @@ def _api(method: str, path: str, **kwargs):
             detail = r.text
         if r.status_code == 403 and isinstance(detail, dict) and "error" in detail:
             sys.exit(detail["error"]["message"])
+        if r.status_code == 409 and path.endswith("/generate"):
+            sys.exit(f"{detail['error']['message']} If so, repeat it with --confirm")
         sys.exit(f"API error {r.status_code}: {detail}")
     if r.status_code == 204 or not r.content:
         return {}
@@ -793,7 +795,7 @@ def _itr_lookup(pan: str, fy: str) -> tuple[int, int]:
     """(member_id, return_id) for an existing PAN + FY, or exit with a hint."""
     member_id = _itr_member_id(pan)
     returns = _api("get", "/itr/returns", params={"member_id": member_id})["returns"]
-    record = next((r for r in returns if r["fy_label"] == fy), None)
+    record = next((r for r in reversed(returns) if r["fy_label"] == fy), None)      # a revision comes after the first
     if record is None:
         sys.exit(
             f"No ITR return for PAN {pan} / FY {fy}.\n"
@@ -857,6 +859,26 @@ def cmd_itr_import_filed(pan: str, file_path: str) -> dict:
     return result
 
 
+def cmd_itr_prefill(pan: str, fy: str, file_path: str) -> dict:
+    """Fill the return from the tax department's pre-filled JSON."""
+    _, return_id = _itr_lookup(pan, fy)
+    with open(file_path, "rb") as fh:
+        result = _api("post", f"/itr/returns/{return_id}/prefill",
+                      files={"file": (os.path.basename(file_path), fh, "application/json")})
+    print(f"✓ Read the pre-filled file into return {return_id}")
+    for warning in result.get("warnings") or []:
+        print(f"  ⚠ {warning}")
+    return result
+
+
+def cmd_itr_revise(pan: str, fy: str) -> dict:
+    """Start a revised return as a copy of the filed one."""
+    _, return_id = _itr_lookup(pan, fy)
+    result = _api("post", f"/itr/returns/{return_id}/revise")
+    print(f"✓ Return {result['id']} revises the filed one, which stays as it is")
+    return result
+
+
 def cmd_itr_check(pan: str, fy: str) -> dict:
     """List what is still missing from a return."""
     _, return_id = _itr_lookup(pan, fy)
@@ -864,6 +886,8 @@ def cmd_itr_check(pan: str, fy: str) -> dict:
     print("✓ Nothing is missing" if result["ready"] else "Still missing:")
     for item in result["missing"]:
         print(f"  • {item}")
+    for item in result.get("suggestions") or []:
+        print(f"  Recommended: {item}")
     if result["sold"]:
         print("  Sales on record: " + ", ".join(result["sold"]))
     return result
@@ -883,15 +907,18 @@ def cmd_itr_assemble(pan: str, fy: str) -> dict:
         old_tax = (comparison.get("old") or {}).get("total_tax_inr", 0)
         print(f"  regime: {comparison['better']} cheaper — new ₹{new_tax:,.0f} vs "
               f"old ₹{old_tax:,.0f} (saves ₹{comparison.get('saving_inr', 0):,.0f})")
+    for row in draft.get("comparison") or []:
+        if row["open"]:
+            print(f"  ≠ {row['label']}: return ₹{row['used']:,.0f}, department ₹{row['theirs']:,.0f}")
     for warning in draft.get("warnings") or []:
         print(f"  ⚠ {warning}")
     return draft
 
 
-def cmd_itr_generate(pan: str, fy: str, out: str | None = None) -> dict:
+def cmd_itr_generate(pan: str, fy: str, out: str | None = None, confirm: bool = False) -> dict:
     """Generate + validate the ITR JSON; optionally write it to a file."""
     _, return_id = _itr_lookup(pan, fy)
-    result = _api("post", f"/itr/returns/{return_id}/generate")
+    result = _api("post", f"/itr/returns/{return_id}/generate", params={"confirm": "true"} if confirm else {})
     print(
         f"✓ ITR JSON generated — return {return_id}, status={result.get('status')}, "
         f"schema={result.get('schema_version')}"
@@ -1343,6 +1370,13 @@ def build_parser() -> argparse.ArgumentParser:
     s_itr_filed.add_argument("--pan", required=True, help="Member PAN")
     s_itr_filed.add_argument("--file", required=True, help="Path to the filed ITR JSON")
 
+    s_itr_pre = itr_sub.add_parser("prefill", help="Fill the return from the department's pre-filled JSON")
+    _itr_pan_fy(s_itr_pre)
+    s_itr_pre.add_argument("--file", required=True, help="Path to the pre-filled JSON")
+
+    s_itr_rev = itr_sub.add_parser("revise", help="Start a revised return as a copy of the filed one")
+    _itr_pan_fy(s_itr_rev)
+
     s_itr_chk = itr_sub.add_parser("check", help="List what is still missing from a return")
     _itr_pan_fy(s_itr_chk)
 
@@ -1354,6 +1388,8 @@ def build_parser() -> argparse.ArgumentParser:
         "generate", help="Generate + validate the ITR JSON; optionally write it to a file"
     )
     _itr_pan_fy(s_itr_gen)
+    s_itr_gen.add_argument("--confirm", action="store_true",
+                           help="Make the file although figures differ from the department's")
     s_itr_gen.add_argument("--out", default=None,
                            help="Write the generated JSON to this file (import into the "
                                 "Common Offline Utility; do NOT upload it to the portal)")
@@ -1490,12 +1526,16 @@ def main():
             cmd_itr_form16(args.pan, args.fy, args.file)
         elif args.itr_action == "import-filed":
             cmd_itr_import_filed(args.pan, args.file)
+        elif args.itr_action == "prefill":
+            cmd_itr_prefill(args.pan, args.fy, args.file)
+        elif args.itr_action == "revise":
+            cmd_itr_revise(args.pan, args.fy)
         elif args.itr_action == "check":
             cmd_itr_check(args.pan, args.fy)
         elif args.itr_action == "assemble":
             cmd_itr_assemble(args.pan, args.fy)
         elif args.itr_action == "generate":
-            cmd_itr_generate(args.pan, args.fy, out=args.out)
+            cmd_itr_generate(args.pan, args.fy, out=args.out, confirm=args.confirm)
         elif args.itr_action == "download":
             cmd_itr_download(args.pan, args.fy, args.out)
 

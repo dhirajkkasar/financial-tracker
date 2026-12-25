@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { AllocationTargets, Asset, AssetType, Transaction, Valuation, FDDetail, Goal, GoalInput, GoalProjection, HoldingShares, IncomeKind, HoldingsResponse, ReturnResult, OverviewReturns, LotsResponse, PaginatedTransactions, AllocationResponse, GainersResponse, FamilyCard, FamilyCardInput, MissingFamilyCard, TaxPayment, TaxPaymentInput, TaxSummaryResponse, HarvestResponse, PortfolioSnapshot, ItrReturnSummary, ItrReadiness, ItrReturnDetail, ItrDraft, ItrInput, ItrValidation, ItrFiledImport, ItrForm16Upload, CheckResult, ImportBatch, InboxFile, InboxFileStatus, MissingStatement, ScheduleStatus } from '@/types'
+import { AllocationTargets, Asset, AssetType, Transaction, Valuation, FDDetail, Goal, GoalInput, GoalProjection, HoldingShares, IncomeKind, HoldingsResponse, ReturnResult, OverviewReturns, LotsResponse, PaginatedTransactions, AllocationResponse, GainersResponse, FamilyCard, FamilyCardInput, MissingFamilyCard, TaxPayment, TaxPaymentInput, TaxSummaryResponse, HarvestResponse, PortfolioSnapshot, ItrReturnSummary, ItrReadiness, ItrReturnDetail, ItrDecision, ItrDraft, ItrInput, ItrValidation, ItrFiledImport, ItrForm16Upload, CheckResult, ImportBatch, InboxFile, InboxFileStatus, MissingStatement, ScheduleStatus } from '@/types'
 import { Member } from '@/constants'
 
 export class ApiError extends Error {
@@ -206,6 +206,17 @@ export const api = {
         headers: { 'Content-Type': 'multipart/form-data' },
       }).then((r) => r.data)
     },
+    uploadPrefill: (id: number, file: File) => {
+      const form = new FormData()
+      form.append('file', file)
+      return client.post<ItrForm16Upload>(`/itr/returns/${id}/prefill`, form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      }).then((r) => r.data)
+    },
+    settle: (id: number, key: string, body: ItrDecision) =>
+      client.post<ItrReturnDetail>(`/itr/returns/${id}/differences/${key}`, body).then((r) => r.data),
+    revise: (id: number) =>
+      client.post<ItrReturnSummary>(`/itr/returns/${id}/revise`).then((r) => r.data),
     fillForeignValues: (id: number) =>
       client.post<ItrForm16Upload>(`/itr/returns/${id}/foreign-values`, null, { timeout: 180000 }).then((r) => r.data),
     importFiled: (memberId: number, file: File) => {
@@ -222,8 +233,9 @@ export const api = {
       client.post<ItrDraft>(`/itr/returns/${id}/assemble`).then((r) => r.data),
     validate: (id: number) =>
       client.get<ItrValidation>(`/itr/returns/${id}/validation`).then((r) => r.data),
-    generate: (id: number) =>
-      client.post<ItrReturnSummary>(`/itr/returns/${id}/generate`).then((r) => r.data),
+    /** Undecided differences from the department's figures are a CONFIRMATION_NEEDED error until `confirm` is sent. */
+    generate: (id: number, confirm = false) =>
+      client.post<ItrReturnSummary>(`/itr/returns/${id}/generate`, null, { params: confirm ? { confirm: true } : {} }).then((r) => r.data),
   },
 }
 

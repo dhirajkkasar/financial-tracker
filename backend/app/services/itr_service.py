@@ -14,14 +14,16 @@ from typing import Optional
 
 import pydantic
 
+from app.engine.itr import comparison, filing
 from app.engine.itr.ay import ay_to_fy, fy_to_ay
 from app.engine.itr.identity import missing_facts
+from app.engine.itr.prefill import merge_prefill, parse_prefill, wrong_year
 from app.engine.itr.schedule_taxes_paid import merge_26as, merge_ais, merge_challan
 from app.middleware.error_handler import NotFoundError, ValidationError
 from app.models.itr_return import ItrReturn
 from app.models.tax_loss_carryforward import LossType
 from app.repositories.unit_of_work import IUnitOfWorkFactory, UnitOfWork
-from app.schemas.itr_models import EmployerIn, ReturnInput
+from app.schemas.itr_models import EmployerIn, FilingIn, ReturnInput
 from app.services.foreign_market_data import IForeignMarketData
 from app.services.itr_archive import ItrArchive
 from app.services.itr_portfolio import portfolio_facts
@@ -118,6 +120,11 @@ class ItrService:
                 raise ValidationError("This return belongs to a different PAN than the selected member")
 
             record = uow.itr_returns.get_or_create(member_id, filed.fy_label, filed.ay_label)
+            if filed.revised and record.status == "filed" and not self._revises(record):
+                record = uow.itr_returns.add_revision(record)       # the first return stays as it was filed
+            elif not filed.revised and record.revision:
+                record = next(r for r in uow.itr_returns.list_by_member(member_id)
+                              if r.ay_label == filed.ay_label and not r.revision)
             current = self._load_input(record).model_dump(mode="json")
             inp = ReturnInput.model_validate(
                 _deep_merge(current, {**filed.identity, "pan": filed.pan})
@@ -174,6 +181,33 @@ class ItrService:
             )
 
     @staticmethod
+    def _revises(record: ItrReturn) -> bool:
+        from app.engine.itr.filed_return import parse_filed_return
+
+        return bool(record.output_json) and parse_filed_return(record.output_json.encode()).revised
+
+    def revise(self, return_id: int) -> ItrReturn:
+        """A copy of a filed return to correct and file again; the filed one is left as it is."""
+        from app.engine.itr.filed_return import parse_filed_return
+
+        with self._uow_factory() as uow:
+            record = uow.itr_returns.get(return_id)
+            if record is None:
+                raise NotFoundError(f"ITR return {return_id} not found")
+            latest = uow.itr_returns.get_by_member_ay(record.member_id, record.ay_label)
+            if latest.status != "filed":
+                if latest.revision:
+                    return latest
+                raise ValidationError("Only a filed return can be revised. Add the filed JSON first")
+            inp = self._load_input(latest)
+            filed_on = parse_filed_return(latest.output_json.encode()).filed_on or ""
+            first = inp.filing if inp.filing.kind == "revised" else FilingIn(filed_on=filed_on)
+            inp.filing = FilingIn(kind="revised", receipt_no=first.receipt_no, filed_on=first.filed_on)
+            copy = uow.itr_returns.add_revision(latest)
+            uow.itr_returns.save_input(copy.id, inp.model_dump_json())
+            return copy
+
+    @staticmethod
     def _require_editable(record: ItrReturn) -> None:
         if record.status == "filed":
             raise ValidationError(
@@ -205,6 +239,8 @@ class ItrService:
             summary.warnings.extend(
                 self._form16_mismatches(summary, current.pan or member.pan, record.fy_label)
             )
+            current.salary = [f for f in current.salary
+                              if f.source != "prefill" or f.employer_tan != summary.employer_tan]
             key = (summary.employer_tan, summary.period_from, summary.period_to)
             for idx, existing in enumerate(current.salary):
                 if (existing.employer_tan, existing.period_from, existing.period_to) == key:
@@ -246,6 +282,51 @@ class ItrService:
                 merge_challan(current, statement)
             uow.itr_returns.save_input(return_id, current.model_dump_json())
             return current, warnings
+
+    # ── the department's pre-filled file ──────────────────────────────────────
+
+    def attach_prefill(self, return_id: int, file_bytes: bytes) -> tuple[ReturnInput, list[str]]:
+        """Fill the return's blanks from the pre-filled JSON, and keep its figures to compare."""
+        try:
+            file = parse_prefill(file_bytes)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        with self._uow_factory() as uow:
+            record = uow.itr_returns.get(return_id)
+            if record is None:
+                raise NotFoundError(f"ITR return {return_id} not found")
+            self._require_editable(record)
+            current = self._load_input(record)
+            if file.pan != current.pan.strip().upper():
+                raise ValidationError("This file belongs to a different PAN than this return")
+            if problem := wrong_year(file, record.ay_label):
+                raise ValidationError(problem)
+            _recall_employers(current)
+            notes = merge_prefill(current, file)
+            if file.ay_label is None:
+                notes.append(f"The file does not say which year it is for: make sure it is assessment year {record.ay_label}")
+            _recall_employers(current)
+            uow.itr_returns.save_input(return_id, current.model_dump_json())
+            return current, notes
+
+    def settle_difference(self, return_id: int, key: str, use: str, amount: Optional[float], reason: str) -> ReturnInput:
+        """Decide about one figure that differs from the department's."""
+        record = self.get(return_id)
+        if record is None:
+            raise NotFoundError(f"ITR return {return_id} not found")
+        self._require_editable(record)
+        inp = self.get_input(return_id)
+        draft = self._build_draft(record, inp)
+        row = next((r for r in draft.comparison if r["key"] == key), None)
+        if row is None:
+            raise NotFoundError(f"There is nothing to compare for {key!r}")
+        try:
+            comparison.settle(inp, row, use, amount, reason, draft.bond_interest)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        with self._uow_factory() as uow:
+            uow.itr_returns.save_input(return_id, inp.model_dump_json())
+        return inp
 
     @staticmethod
     def _portfolio_notes(uow, record: ItrReturn, ais) -> list[str]:
@@ -339,7 +420,18 @@ class ItrService:
             raise ValidationError(f"Cannot assemble the draft: {exc}") from exc
         # Outstanding taxpayer details stop generation, never a draft.
         draft.blockers.extend(missing_facts(inp))
+        due = _due_date(record.ay_label)
+        stops = filing.problems(inp, due)
+        draft.blockers.extend(stops)
+        draft.warnings.extend(stops + filing.notes(inp, due, date.today(), self._first_regime(record)))
         return draft
+
+    def _first_regime(self, record: ItrReturn) -> Optional[str]:
+        """The regime of the filed return this one revises, when it is on record."""
+        with self._uow_factory() as uow:
+            earlier = [r for r in uow.itr_returns.list_by_member(record.member_id)
+                       if r.ay_label == record.ay_label and r.revision < record.revision]
+            return self._load_input(earlier[-1]).regime if earlier else None
 
     def readiness(self, return_id: int) -> dict:
         """What is still missing, without saving or stopping anything."""
@@ -348,24 +440,22 @@ class ItrService:
             raise NotFoundError(f"ITR return {return_id} not found")
         self._require_editable(record)
         inp = self.get_input(return_id)
-        previous_fy = ay_to_fy(record.fy_label)
         with self._uow_factory() as uow:
             portfolio = portfolio_facts(uow, record.member_id, record.fy_label)
-            filed = uow.itr_returns.filed_through(record.member_id) or ""
         missing = []
         if not inp.salary and (inp.employers or portfolio["vests"] or portfolio["vested"]):
             missing.append("Attach the Form 16: this PAN has had an employer")
-        if inp.ais is None:
-            missing.append("Upload the AIS and Form 26AS, to fill in interest, dividends and tax already paid")
-        if filed < previous_fy:
-            missing.append(
-                f"Import the filed return for FY {previous_fy}: losses it carried forward are not known without it"
+        suggestions = []
+        if inp.prefill is None:
+            suggestions.append(
+                "Add the department's pre-filled file: it fills in most of the return, brings the losses to carry "
+                "forward, and shows where your figures differ from theirs"
             )
         try:
             missing.extend(self._build_draft(record, inp).blockers)
         except ValidationError as exc:
             missing.append(str(exc))
-        return {"ready": not missing, "missing": missing, "sold": portfolio["sold"]}
+        return {"ready": not missing, "missing": missing, "suggestions": suggestions, "sold": portfolio["sold"]}
 
     def _foreign_holdings(self, member_id: int, fy_label: str) -> list[dict]:
         """Foreign shares held in the Schedule FA window, sold or not."""
@@ -537,6 +627,15 @@ class ItrService:
             _recall_employers(merged)
             uow.itr_returns.save_input(return_id, merged.model_dump_json())
             return merged
+
+
+def _due_date(ay_label: str) -> Optional[date]:
+    from app.engine.itr.builders import UnsupportedFormError, get_builder
+
+    try:
+        return date.fromisoformat(get_builder("ITR-2", ay_label).filing_due_date)
+    except UnsupportedFormError:
+        return None
 
 
 def _recall_employers(inp: ReturnInput) -> None:

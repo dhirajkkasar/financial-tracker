@@ -21,6 +21,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Optional
 
+from app.engine.itr import filing as filing_type
 from app.engine.itr.builders.base import ItrBuilder, register_builder
 from app.engine.itr.builders.common import (
     build_skeleton,
@@ -165,8 +166,7 @@ class Itr1Builder(ItrBuilder):
 
     def _filing_status(self, body: dict, inp: ReturnInput) -> None:
         filing = body["FilingStatus"]
-        filing["ReturnFileSec"] = 11
-        filing["OptOutNewTaxRegime"] = "Y" if inp.regime == "old" else "N"
+        filing.update(filing_type.cells(inp))
         filing["AsseseeRepFlg"] = "N"
         filing["ItrFilingDueDate"] = self.filing_due_date
 

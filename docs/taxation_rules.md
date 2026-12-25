@@ -195,7 +195,13 @@ the five advance-tax periods, and must equal Schedule BFLA (rules 168-172, 577, 
 Losses take the earliest gains first. A gain without a known date counts in the
 first period, so interest is never understated.
 
-### 7.7 What the app does *not* compute
+### 7.7 Assets and liabilities (Schedule AL)
+
+Owed when total income is above ₹1 crore. Everything is stated at **cost** on 31 March, not at market value: a home at the part of the cost the person
+paid, gold funds with shares and securities, and loans only as far as they were taken for the assets listed. The app states life insurance at the premiums
+paid so far, not the sum assured; that is a reading of "cost", so check it with an accountant.
+
+### 7.8 What the app does *not* compute
 
 234A/B/C interest and 234F fees are left at 0 — the Common Offline Utility
 recomputes them from Table F quarters and challan dates, and hand-setting

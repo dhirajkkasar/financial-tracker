@@ -538,12 +538,11 @@ def assemble_draft(
             f"The return includes Rs {interest_detail['bond_interest']:,.0f} of gold bond interest from your portfolio: "
             "take it out of \"other interest\" if you entered it there too"
         )
+    found_assets = assets_liabilities.with_state(portfolio.get("assets") or {}, inp.address)
     needs_al = assets_liabilities.required(inp.fy_label, tax.total_income)
     if needs_al:
         blockers.extend(assets_liabilities.problems(inp))
-        if inp.assets_liabilities and not any(p.amount for p in inp.assets_liabilities.immovable):
-            warnings.append("Schedule AL: the official utility will ask whether you own immovable property. The file has "
-                            "no place for a No, so answer it there")
+        warnings.extend(assets_liabilities.notes(inp, found_assets, portfolio.get("asset_notes") or []))
     warnings.extend(identity.notes(inp))
     warnings.extend(blockers)
     has_foreign_assets = bool(foreign_assets or holdings)
@@ -598,7 +597,7 @@ def assemble_draft(
         gain_periods=_gain_periods(summary, buckets, inp.fy_label, warnings),
         provident_fund_interest=interest_detail["epf_interest"],
         bond_interest=interest_detail["bond_interest"],
-        portfolio_assets=portfolio.get("assets") or {},
+        portfolio_assets=found_assets,
         needs_assets_liabilities=needs_al,
         warnings=warnings,
         blockers=blockers,

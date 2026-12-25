@@ -535,6 +535,11 @@ handoff point.
   `chapter_via_limits` in the FY YAML) feed both the tax and the forms. Never re-derive them in a builder.
 - **Portfolio facts** (`services/itr_portfolio.py`): dividend dates, vests, holdings at cost for
   Schedule AL. Schedule AL is required above `schedule_al_above_inr` and must be confirmed each year.
+- **Schedule AL fills itself** from the tracker and the member's own Family cards (`engine/itr/family_assets.py`): fields `Cost`, `Share`, `Balance Owed`,
+  `Balance As Of`, `Interest Rate`, `EMI`, `Started On`, `Annual Premium`. Rename one there and in `constants/familyInfo.ts` together. Cards are free text: what
+  cannot be read is a note, never a guess. Shared cards (no member) are not used. A home both on a card and in the tracker (same first word) is listed once
+  - Until confirmed, the page shows what was found (`assetsToShow()`), except boxes in `typed`; once confirmed the stored figures stand and a difference is only
+    a warning. `savings` and `typed` are per year and are not carried over
 - **Readiness** (`GET /api/itr/returns/{id}/readiness`) is advice only; it saves nothing and blocks nothing.
 - **Acceptance:** `tests/filed_return.py` rebuilds an ITR-2 from its own facts. It runs on a made-up
   return in the normal suite and on the private filed JSONs with `-m smoke`.

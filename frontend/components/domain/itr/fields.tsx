@@ -3,11 +3,11 @@ import { ReactNode } from 'react'
 import { Column, STATE_OPTIONS, num } from '@/lib/itr'
 import { Field } from '@/components/ui/Field'
 
-interface InputProps { label: string; value: string | number | null | undefined; onChange: (value: string) => void; type?: string }
+interface InputProps { label: string; value: string | number | null | undefined; onChange: (value: string) => void; type?: string; hint?: string }
 
-export function Input({ label, value, onChange, type = 'number' }: InputProps) {
+export function Input({ label, value, onChange, type = 'number', hint }: InputProps) {
   return (
-    <Field label={label}>
+    <Field label={label} hint={hint}>
       <input className="input" type={type} step={type === 'number' ? 'any' : undefined} autoComplete="off" value={value ?? ''} onChange={(e) => onChange(e.target.value)} />
     </Field>
   )

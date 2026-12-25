@@ -44,7 +44,7 @@ def _body(client, rid):
 def _wealth(db, m):
     _asset(db, m, AssetType.STOCK_IN, [(T.BUY, "2023-01-01", 10, -1_000), (T.SELL, "2025-06-01", 4, 900),
                                        (T.BUY, "2026-04-02", 5, -9_999)])
-    _asset(db, m, AssetType.GOLD, [(T.BUY, "2023-01-01", 1, -700)])
+    _asset(db, m, AssetType.GOLD, [(T.BUY, "2023-01-01", 1, -700)]).identifier = "Gold22k"
     _asset(db, m, AssetType.REAL_ESTATE, [(T.BUY, "2020-01-01", None, -50_000)])
     for start, end in ((date(2025, 1, 1), date(2027, 1, 1)), (date(2024, 1, 1), date(2025, 12, 1))):
         a = _asset(db, m, AssetType.FD, [])
@@ -241,3 +241,54 @@ def test_generate_and_import_write_to_the_archive(client, db, member, tmp_path, 
     _body(client, rid)
     found = {p.parent.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*.json")}
     assert found == {"ABCPE1234F/AY2025-26/filed", "ABCPE1234F/AY2026-27/generated"}
+
+
+# ── Schedule AL from the Family page ──────────────────────────────────────────
+
+def _family(client, member_id, category, label, **fields):
+    r = client.post("/important-data", json={
+        "category": category, "label": label, "member_id": member_id,
+        "fields": {k.replace("_", " "): v for k, v in fields.items()}})
+    assert r.status_code == 201, r.text
+
+
+def test_schedule_al_takes_homes_loans_and_vehicles_from_the_family_page(client, db, member):
+    _family(client, member.id, "PROPERTY", "Lake View", Cost="1 cr", Address="A-1, Baner, Pune 411045")
+    _family(client, member.id, "LOAN", "Top-up", Balance_Owed="5 lakh", Balance_As_Of="31/03/2026")
+    _family(client, member.id, "VEHICLE", "Car", Cost="6 lakh")
+    _family(client, make_member(db, pan="ABCPF1234G").id, "VEHICLE", "Someone else's", Cost="9 lakh")
+    found = _draft(client, _open(client, member, other_income={"other_interest": 12_000_000}))["portfolio_assets"]
+    assert (found["liabilities"], found["vehicles"]) == (500_000, 600_000)
+    assert [p["amount"] for p in found["immovable"]] == [10_000_000]
+    assert "Car" in found["sources"]["vehicles"][0]
+
+
+def test_a_gold_fund_is_a_security_not_jewellery(client, db, member):
+    gold = _asset(db, member, AssetType.GOLD, [(T.BUY, "2023-01-01", 1, -700)])
+    gold.identifier = "INF000K01AA1"
+    db.flush()
+    found = _draft(client, _open(client, member, other_income={"other_interest": 12_000_000}))["portfolio_assets"]
+    assert (found["shares"], found["jewellery"]) == (700, 0)
+
+
+def test_confirmed_figures_stand_and_a_difference_is_mentioned(client, db, member):
+    _family(client, member.id, "VEHICLE", "Car", Cost="6 lakh")
+    _family(client, member.id, "PROPERTY", "Lake View")
+    al = {"vehicles": 100, "cash": 5, "savings": 0, "confirmed_fy": "2025-26"}
+    rid = _open(client, member, other_income={"other_interest": 12_000_000}, assets_liabilities=al)
+    warnings = " ".join(_draft(client, rid)["warnings"])
+    assert "vehicles" in warnings and "600,000" in warnings
+    assert "Lake View" in warnings and "no place for a No" not in warnings
+    inp = client.get(f"/itr/returns/{rid}").json()["input"]
+    inp["assets_liabilities"]["typed"] = ["vehicles"]                           # changed on purpose
+    client.put(f"/itr/returns/{rid}/input", json=inp)
+    assert "600,000" not in " ".join(_draft(client, rid)["warnings"])
+
+
+def test_savings_balances_are_added_to_deposits_and_asked_for_each_year(client, db, member):
+    al = {"deposits": 100, "savings": 50, "confirmed_fy": "2025-26"}
+    rid = _open(client, member, other_income={"other_interest": 12_000_000}, assets_liabilities=al)
+    assert not any("savings balance" in w for w in _draft(client, rid)["warnings"])
+    assert _body(client, rid)["ScheduleAL"]["MovableAsset"]["DepositsInBank"] == 150
+    client.put(f"/itr/returns/{rid}/input", json={"assets_liabilities": {**al, "savings": None}})
+    assert any("savings balance" in w for w in _draft(client, rid)["warnings"])

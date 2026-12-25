@@ -1,4 +1,5 @@
 import {
+  AssetsLiabilitiesInput, FoundAssets,
   BankAccountInput, ChallanInput, ForeignAssetOverride, ItrDraft, ItrInput, PaymentInput, PropertyInput, TcsCreditInput, TdsCreditInput,
 } from '@/types'
 
@@ -88,10 +89,11 @@ export const PROPERTY_COLUMNS: Column<PropertyInput>[] = [
   { key: 'amount', text: 'Cost' },
 ]
 
-export const MOVABLE: ['deposits' | 'shares' | 'insurance' | 'loans_given' | 'cash' | 'jewellery' | 'art' | 'vehicles' | 'liabilities', string][] = [
-  ['deposits', 'Bank accounts and deposits'],
+export const MOVABLE: ['deposits' | 'savings' | 'shares' | 'insurance' | 'loans_given' | 'cash' | 'jewellery' | 'art' | 'vehicles' | 'liabilities', string][] = [
+  ['deposits', 'Fixed and recurring deposits'],
+  ['savings', 'Savings balances, all accounts'],
   ['shares', 'Shares and funds'],
-  ['insurance', 'Insurance policies'],
+  ['insurance', 'Insurance: premiums paid, not the cover'],
   ['loans_given', 'Loans given'],
   ['cash', 'Cash in hand'],
   ['jewellery', 'Jewellery and bullion'],
@@ -99,6 +101,15 @@ export const MOVABLE: ['deposits' | 'shares' | 'insurance' | 'loans_given' | 'ca
   ['vehicles', 'Vehicles'],
   ['liabilities', 'Loans owed on these'],
 ]
+
+/** What Schedule AL shows: what was found, except in boxes changed by hand, until the list is confirmed for the year. */
+export function assetsToShow(stored: AssetsLiabilitiesInput, found: FoundAssets, fy: string): AssetsLiabilitiesInput {
+  if (stored.confirmed_fy === fy) return stored
+  const kept = Object.fromEntries(Object.entries(found).filter(([key]) => key !== 'sources' && !stored.typed?.includes(key)))
+  // An address already typed for the same property stays
+  const immovable = (kept.immovable as PropertyInput[] | undefined)?.map((p) => ({ ...stored.immovable?.find((v) => v.description === p.description), ...p }))
+  return { ...stored, ...kept, ...(immovable?.length ? { immovable } : { immovable: stored.immovable ?? [] }) }
+}
 
 // The form's advance-tax periods.
 export const DIVIDEND_PERIODS: [string, string][] = [

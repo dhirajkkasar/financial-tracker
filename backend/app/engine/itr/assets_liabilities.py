@@ -29,9 +29,46 @@ def problems(inp) -> list[str]:
     ]
 
 
+_NAMES = {"deposits": "bank deposits", "shares": "shares and funds", "insurance": "insurance", "jewellery": "jewellery",
+          "vehicles": "vehicles", "liabilities": "loans owed"}
+
+
+def notes(inp, found: dict, lacking: list[str]) -> list[str]:
+    """``found`` is what the tracker and the Family page know; ``lacking`` is what a card needs."""
+    al = inp.assets_liabilities
+    out = [f"Schedule AL: {n}" for n in lacking]
+    if al is None or al.confirmed_fy != inp.fy_label:
+        return out
+    for name, text in _NAMES.items():
+        stated = getattr(al, name)
+        if name in found and name not in al.typed and abs(found[name] - stated) > 1:
+            out.append(f"Schedule AL, {text}: Rs {stated:,.0f} in this return but Rs {found[name]:,.0f} from your "
+                       "tracker and Family page")
+    listed = {p.description for p in al.immovable if p.amount}
+    unlisted = [p["description"] for p in found.get("immovable") or [] if p["description"] not in listed]
+    if unlisted and "immovable" not in al.typed:
+        out.append(f"Schedule AL: {', '.join(unlisted)} is not listed under land and buildings")
+    if al.savings is None:
+        out.append(f"Schedule AL: enter your savings balance on 31 March {int(inp.fy_label[:4]) + 1}, all accounts together")
+    if not listed and not unlisted and not lacking:
+        out.append("Schedule AL: the official utility will ask whether you own immovable property. The file has "
+                   "no place for a No, so answer it there")
+    return out
+
+
+def with_state(found: dict, address) -> dict:
+    """The state of a home near the taxpayer's own (the same PIN region) is the taxpayer's."""
+    def same(p: dict) -> bool:
+        return bool(p.get("pin") and address.pin) and str(p["pin"])[:3] == str(address.pin)[:3]
+    return {**found, "immovable": [
+        {**p, "state_code": address.state_code} if same(p) else p for p in found.get("immovable") or []]} if found else {}
+
+
 def schedule(al) -> dict:
+    movable = {cell: rupees(getattr(al, name)) for name, cell in MOVABLE.items()}
+    movable["DepositsInBank"] = rupees(al.deposits + (al.savings or 0))
     out = {
-        "MovableAsset": {cell: rupees(getattr(al, name)) for name, cell in MOVABLE.items()},
+        "MovableAsset": movable,
         "LiabilityInRelatAssets": rupees(al.liabilities),
     }
     if rows := [p for p in al.immovable if p.amount]:

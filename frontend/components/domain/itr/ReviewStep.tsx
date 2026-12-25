@@ -1,37 +1,39 @@
 'use client'
 import { ItrWork } from '@/hooks/useItrReturn'
 import { usePrivateMoney } from '@/hooks/usePrivateMoney'
-import { MOVABLE, PROPERTY_COLUMNS, num, taxPaid } from '@/lib/itr'
+import { MOVABLE, PROPERTY_COLUMNS, assetsToShow, num, taxPaid } from '@/lib/itr'
 import { Fields, Input, Part, RowsEditor } from '@/components/domain/itr/fields'
 import { Comparison } from '@/components/domain/itr/Comparison'
 import { RowsSkeleton } from '@/components/ui/Skeleton'
-import { AssetsLiabilitiesInput } from '@/types'
+import { AssetsLiabilitiesInput, FoundAssets } from '@/types'
 
-function AssetsAndLoans({ work, found }: { work: ItrWork; found: AssetsLiabilitiesInput }) {
+function AssetsAndLoans({ work, found }: { work: ItrWork; found: FoundAssets }) {
   const { form, setForm } = work
-  const value = form.assets_liabilities ?? {}
+  const stored = form.assets_liabilities ?? {}
+  const value = assetsToShow(stored, found, form.fy_label)
   const change = (assets_liabilities: AssetsLiabilitiesInput) => setForm({ ...form, assets_liabilities })
-  const set = (patch: AssetsLiabilitiesInput) => change({ ...value, confirmed_fy: '', ...patch })      // any edit withdraws the confirmation
-  const useFound = () => set({
-    ...found,
-    // keep the address already typed for the same property
-    immovable: (found.immovable ?? []).map((p) => ({ ...value.immovable?.find((v) => v.description === p.description), ...p })),
-  })
-  const confirmed = value.confirmed_fy === form.fy_label
+  // Any edit withdraws the confirmation, and keeps what was typed
+  const set = (key: string, patch: AssetsLiabilitiesInput) =>
+    change({ ...value, ...patch, confirmed_fy: '', typed: [...new Set([...(stored.typed ?? []), key])] })
+  const confirmed = stored.confirmed_fy === form.fy_label
   return (
     <Part title="What you own and owe (Schedule AL)" note="Needed above ₹1 crore of income. What each item cost you, as held on 31 March"
       value={confirmed ? 'Confirmed' : <span className="text-warn">To confirm</span>}>
-      <p className="text-sm text-secondary">The tracker knows deposits, shares, funds, gold and property. Add savings balances and anything else yourself. PPF, EPF and NPS are not included.</p>
-      <button type="button" className="ctl" onClick={useFound} disabled={found.shares === undefined}>Use the tracker&apos;s values</button>
-      <Fields>{MOVABLE.map(([key, text]) => <Input key={key} label={text} value={value[key]} onChange={(v) => set({ [key]: num(v) })} />)}</Fields>
+      <p className="text-sm text-secondary">Filled in from the tracker, and from the homes, vehicles, loans and life insurance on your Family page. Only savings balances are typed each year. PPF, EPF and NPS are not included.</p>
+      {(confirmed || (stored.typed?.length ?? 0) > 0) && <button type="button" className="ctl" disabled={found.shares === undefined}
+        onClick={() => change({ ...stored, confirmed_fy: '', typed: [] })}>Fill in again from the tracker and Family page</button>}
+      <Fields>{MOVABLE.map(([key, text]) => (
+        <Input key={key} label={text} value={value[key]} hint={stored.typed?.includes(key) || confirmed ? undefined : found.sources?.[key]?.join('. ')}
+          onChange={(v) => set(key, { [key]: key === 'savings' && v === '' ? null : num(v) })} />
+      ))}</Fields>
       <h3>Land and buildings</h3>
-      <RowsEditor columns={PROPERTY_COLUMNS} rows={value.immovable ?? []} blank={{}} addText="Add property" onChange={(immovable) => set({ immovable })} />
+      <RowsEditor columns={PROPERTY_COLUMNS} rows={value.immovable ?? []} blank={{}} addText="Add property" onChange={(immovable) => set('immovable', { immovable })} />
       <label className="flex items-center gap-2.5"><input type="checkbox" className="size-4" checked={confirmed} onChange={(e) => change({ ...value, confirmed_fy: e.target.checked ? form.fy_label : '' })} />These are complete for {form.fy_label}</label>
     </Part>
   )
 }
 
-export function ReviewStep({ work, found }: { work: ItrWork; found: AssetsLiabilitiesInput }) {
+export function ReviewStep({ work, found }: { work: ItrWork; found: FoundAssets }) {
   const { form, draft, busy, readiness } = work
   const { formatINR } = usePrivateMoney()
   const missing = [...new Set([...(readiness?.missing ?? []), ...(draft?.blockers ?? [])])]

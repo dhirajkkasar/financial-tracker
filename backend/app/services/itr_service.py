@@ -90,6 +90,8 @@ class ItrService:
             logger.warning("Ignoring unparseable prior ReturnInput for member %s", member_id)
             return
         update = {block: getattr(prior_input, block) for block in _SEED_BLOCKS}
+        if al := update["assets_liabilities"]:
+            update["assets_liabilities"] = al.model_copy(update={"savings": None, "typed": []})     # that year's only
         merged = ReturnInput.model_validate(
             {**inp.model_dump(mode="json"), **update}
         )

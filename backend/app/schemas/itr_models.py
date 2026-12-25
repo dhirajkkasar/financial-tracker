@@ -126,6 +126,7 @@ class AssetsLiabilitiesIn(BaseModel):
 
     immovable: list[PropertyIn] = Field(default_factory=list)
     deposits: float = Field(default=0.0, ge=0)
+    savings: Optional[float] = Field(default=None, ge=0)    # savings accounts; nothing knows them, so asked each year
     shares: float = Field(default=0.0, ge=0)
     insurance: float = Field(default=0.0, ge=0)
     loans_given: float = Field(default=0.0, ge=0)
@@ -134,6 +135,7 @@ class AssetsLiabilitiesIn(BaseModel):
     art: float = Field(default=0.0, ge=0)
     vehicles: float = Field(default=0.0, ge=0)
     liabilities: float = Field(default=0.0, ge=0)
+    typed: list[str] = Field(default_factory=list)          # changed by hand: the tracker does not replace them
     confirmed_fy: str = ""              # carried to later years, which must confirm it again
 
 

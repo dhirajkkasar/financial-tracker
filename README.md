@@ -376,12 +376,19 @@ fintrack itr revise   --pan ABCDE1234F --fy 2025-26   # copy a filed return, to 
 **File a return** has five steps. The pre-filled file only fills what is empty. **Review** puts each figure beside the department's; where they differ you
 keep yours, take theirs or type another. Anything left open needs one more confirmation before the file is made. Review also compares both tax regimes.
 
+**What you own and owe (Schedule AL)** is needed above ₹1 crore of income. It fills itself in, at cost on 31 March, and shows where each figure comes from:
+- Shares, funds, gold and deposits come from the tracker; a gold fund counts as a security, not jewellery
+- The rest comes from your cards on the **Family** page, entered once. Home: `Cost`, `Share` (your part of the cost), `Address` ending in the PIN code.
+  Vehicle: `Cost`. Loan: `Balance Owed`, `Balance As Of`, `Interest Rate`, `EMI`; the balance on 31 March is worked out, so update it after a prepayment.
+  Life insurance: `Annual Premium`, `Started On`; the premiums paid count, not the cover
+- Each year you type the savings balances and tick that the list is complete. Cash and anything else is kept from last year. A box changed by hand stays
+
 **Late or revised.** Under Documents say which return it is. A late return can only use the new regime. A revised one needs the acknowledgement number and
 date of the first; add the filed JSON, then **Revise it** makes a copy to correct.
 
 **In the official utility** choose File Return, then "Import draft ITR filled in Online mode or import JSON generated from Excel/HTML utility", and attach
-the file. Skip the questions, open each schedule and press Confirm. For Schedule AL it asks whether you own immovable property: the file has no place for a
-No, so answer it there. Late interest and fees are worked out there too. Check everything, then submit there: the app never contacts the tax portal, and the
+the file. Skip the questions, open each schedule and press Confirm. For Schedule AL it asks whether you own immovable property: if you own none, answer No
+there, as the file has no place for it. Late interest and fees are worked out there too. Check everything, then submit there: the app never contacts the tax portal, and the
 portal refuses the file if it is uploaded directly ("Invalid Software Provider ID").
 
 ---

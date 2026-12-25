@@ -562,6 +562,7 @@ export interface PropertyInput {
 export interface AssetsLiabilitiesInput {
   immovable?: PropertyInput[]
   deposits?: number
+  savings?: number | null       // typed each year
   shares?: number
   insurance?: number
   loans_given?: number
@@ -570,7 +571,13 @@ export interface AssetsLiabilitiesInput {
   art?: number
   vehicles?: number
   liabilities?: number
+  typed?: string[]              // changed by hand: what was found does not replace them
   confirmed_fy?: string
+}
+
+/** What the tracker and the Family page know of it, with where each figure comes from. */
+export interface FoundAssets extends AssetsLiabilitiesInput {
+  sources?: Record<string, string[]>
 }
 
 /** What a return still lacks. Advice only. */
@@ -762,7 +769,7 @@ export interface ItrDraft {
   regime_comparison: ItrRegimeComparison
   comparison: ItrComparisonRow[]
   dividend_periods: Record<string, number>
-  portfolio_assets: AssetsLiabilitiesInput
+  portfolio_assets: FoundAssets
   needs_assets_liabilities: boolean
   warnings: string[]
 }

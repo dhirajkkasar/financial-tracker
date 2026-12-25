@@ -13,12 +13,14 @@ Rules applied (Finance Act 2024 + Budget 2026 amendment w.e.f. 01-Apr-2026):
     primary issuance. Tag secondary-market purchases in notes with
     "secondary" for correct post-2026 treatment.
   * SGB interest coupon (2.5% p.a., INTEREST txns) is Income from Other
-    Sources taxed at slab — reported here in st_gain with has_slab=True.
+    Sources taxed at slab — reported in ``interest``, so that no
+    capital loss is ever set off against it.
 
 Maturity is approximated as holding >= 2920 days (8 x 365).
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 
 from app.engine.lot_engine import match_lots
@@ -63,7 +65,7 @@ class SGBTaxGainsStrategy(TaxGainsStrategy):
         lots, sells = LotHelper(stcg_days=365).build_lots_sells(txns)
         if not lots or not sells:
             # No sales — but the interest coupon may still be taxable
-            return self._with_interest_only(asset, uow, fy_start, fy_end)
+            return replace(self._zero(asset), interest=self._fy_interest(txns, fy_start, fy_end))
 
         matched = match_lots(lots, sells, stcg_days=365)
         secondary = _is_secondary(asset)
@@ -98,17 +100,13 @@ class SGBTaxGainsStrategy(TaxGainsStrategy):
             else:
                 lt_gain += gain
 
-        interest = self._fy_interest(txns, fy_start, fy_end)
-        st_gain += interest
-        if interest > 0:
-            has_slab = True
-
         return AssetTaxGainsResult(
             asset_id=asset.id, asset_name=asset.name,
             asset_type=asset.asset_type.value, asset_class=asset.asset_class.value,
             st_gain=st_gain, lt_gain=lt_gain,
             has_slab=has_slab,
             ltcg_exempt_eligible=False, ltcg_slab=False,
+            interest=self._fy_interest(txns, fy_start, fy_end),
         )
 
     def _fy_interest(self, txns, fy_start: date, fy_end: date) -> float:
@@ -118,17 +116,3 @@ class SGBTaxGainsStrategy(TaxGainsStrategy):
             and fy_start <= t.date <= fy_end
         )
         return total
-
-    def _with_interest_only(self, asset, uow: UnitOfWork,
-                            fy_start: date, fy_end: date) -> AssetTaxGainsResult:
-        txns = uow.transactions.list_by_asset(asset.id)
-        interest = self._fy_interest(txns, fy_start, fy_end)
-        if interest == 0:
-            return self._zero(asset)
-        return AssetTaxGainsResult(
-            asset_id=asset.id, asset_name=asset.name,
-            asset_type=asset.asset_type.value, asset_class=asset.asset_class.value,
-            st_gain=interest, lt_gain=0.0,
-            has_slab=True,
-            ltcg_exempt_eligible=False, ltcg_slab=False,
-        )

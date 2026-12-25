@@ -26,6 +26,8 @@ class AssetTaxGainsResult:
     # ``None`` when the strategy only knows the net gain.
     st_sale_value: float | None = None
     lt_sale_value: float | None = None
+    # Interest a holding with gains of its own also paid (SGB coupons): other income, never a capital gain
+    interest: float = 0.0
 
 
 class TaxGainsStrategy(ABC):

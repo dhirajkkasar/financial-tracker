@@ -194,7 +194,7 @@ def test_sovereign_gold_bonds_are_reported_as_gold_but_taxed_as_bonds(client, db
 
     start = TODAY.year if TODAY.month >= 4 else TODAY.year - 1
     tax = client.get(f"/tax/summary?fy={start}-{(start + 1) % 100:02d}&member_id={member}").json()
-    assert tax["stcg"]["total_gain"] == pytest.approx(250.0)
+    assert (tax["interest"]["total_interest"], tax["stcg"]["total_gain"]) == (pytest.approx(250.0), 0)
 
 
 def test_sovereign_gold_bonds_have_a_live_price_feed():

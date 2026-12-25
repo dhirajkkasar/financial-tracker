@@ -274,7 +274,8 @@ class Itr2Builder(ItrBuilder):
             - oi.savings_interest
             - oi.interest_on_it_refund
             - oi.other_interest
-            - draft.provident_fund_interest,
+            - draft.provident_fund_interest
+            - draft.bond_interest,
         )
 
         os_sched = body["ScheduleOS"]
@@ -286,7 +287,7 @@ class Itr2Builder(ItrBuilder):
         other["IntrstFrmSavingBank"] = _r(oi.savings_interest)
         other["IntrstFrmTermDeposit"] = _r(fd_interest)
         other["IntrstFrmIncmTaxRefund"] = _r(oi.interest_on_it_refund)
-        other["IntrstFrmOthers"] = _r(oi.other_interest)
+        other["IntrstFrmOthers"] = _r(oi.other_interest + draft.bond_interest)
         # EPF is a recognised fund: s.10(12), first proviso (own contributions above the limit).
         other["IntrstSec10XIIFirstProviso"] = _r(draft.provident_fund_interest)
         other["InterestGross"] = _r(total_interest)

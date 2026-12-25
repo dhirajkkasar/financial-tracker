@@ -217,7 +217,7 @@ class Itr1Builder(ItrBuilder):
         oi = inp.other_income
         amounts = {
             "SAV": rupees(oi.savings_interest), "TAX": rupees(oi.interest_on_it_refund),
-            "OTH": rupees(oi.other_interest), "DIV": rupees((draft.buckets or {}).get("dividends", 0.0)),
+            "OTH": rupees(oi.other_interest + draft.bond_interest), "DIV": rupees((draft.buckets or {}).get("dividends", 0.0)),
             "10(12)(iP)": rupees(draft.provident_fund_interest),
         }
         amounts["IFD"] = max(0, total - sum(amounts.values()))

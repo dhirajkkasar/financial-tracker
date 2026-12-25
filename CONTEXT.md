@@ -22,6 +22,11 @@ Single household portfolio context. Implementation details live in code/ADRs, ne
 Local, offline preparation of the annual return; the generated JSON is imported with the official **Common Offline Utility**, never uploaded from this app (the portal rejects third-party JSON — see *Software Provider ID*).
 
 - **Return Draft**: the per-(PAN, AY) aggregation the builder consumes — income buckets, loss set-off, carry-forward, foreign rows, tax, warnings. The API's `assemble` step.
+- **Pre-filled File**: the JSON the tax department offers for one PAN and AY, with what employers, banks and earlier returns reported. A source beside the tracker, not the return itself.
+- **Difference**: a figure where the return and the Pre-filled File disagree. *Open* until the user keeps their own, takes the department's or types another.
+- **Original, Late and Revised Return**: filed by the due date (`s.139(1)`), after it (`s.139(4)`), or in place of one already filed (`s.139(5)`).
+- **Acknowledgement Number**: the 15 digits given to a filed return; a Revised Return names it with the filing date.
+- **Basic Pay**: basic salary with dearness allowance, the base for the limit on the employer's NPS. Not on the Form 16.
 - **Assessment Year (AY)**: the year the return is filed *for*; FY + 1 (FY `2025-26` → AY `2026-27`). Tax rules are FY-keyed, JSON schemas are AY-keyed.
 - **Tracked Income**: a year's interest, dividends and gains after losses, worked out from the holdings.
 - **Other Income**: what the tracker cannot see: salary, rent, other. Typed as rough figures, or read from a Form 16. With Tracked Income it makes the total income.

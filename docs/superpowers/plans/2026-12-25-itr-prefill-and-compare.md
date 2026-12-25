@@ -1,6 +1,6 @@
 # ITR: pre-filled data, comparison, late and revised returns
 
-Status: in progress
+Status: done
 
 ## Goal
 Use the department's pre-filled JSON as a second source: fill blanks from it, show where it differs from the tracker, and

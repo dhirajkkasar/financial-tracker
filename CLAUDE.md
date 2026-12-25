@@ -57,11 +57,13 @@ fintrack import ibkr <flex_trades.csv> --pan ABCDE1234F
 
 # ITR preparation (per PAN, per FY)
 fintrack itr prepare --pan ABCDE1234F --fy 2025-26
+fintrack itr prefill --pan ABCDE1234F --fy 2025-26 --file <pre-filled.json>
 fintrack itr form16 --pan ABCDE1234F --fy 2025-26 --file <form16.pdf>
 fintrack itr import-filed --pan ABCDE1234F --file <filed.json>   # seeds later years
 fintrack itr check --pan ABCDE1234F --fy 2025-26      # what is still missing
 fintrack itr assemble --pan ABCDE1234F --fy 2025-26   # returns the draft (buckets, regime comparison)
-fintrack itr generate --pan ABCDE1234F --fy 2025-26   # build + validate the AY JSON
+fintrack itr generate --pan ABCDE1234F --fy 2025-26   # build + validate the AY JSON (--confirm: open differences)
+fintrack itr revise --pan ABCDE1234F --fy 2025-26     # copy of a filed return, to correct
 fintrack itr download --pan ABCDE1234F --fy 2025-26 --out itr.json
 
 fintrack inbox setup                 # statements mailbox; also: inbox check [--dry-run], waiting, approve, dismiss, test, list, identify
@@ -498,9 +500,15 @@ A local, **offline** ITR builder: it produces the AY-specific JSON that the offi
 rejects third-party JSON ("Invalid Software Provider ID"), so the download is the
 handoff point.
 
-- **One draft per (member, AY).** `POST /api/itr/returns {member_id, fy}` is idempotent;
-  each year's input + generated JSON is persisted per PAN.
-- **Flow:** prepare → attach Form 16 PDF (parsed by `pdfplumber`, never uploaded) →
+- **One draft per (member, AY)**, plus one row per revision (`itr_returns.revision`, `POST /returns/{id}/revise`). `POST /api/itr/returns
+  {member_id, fy}` is idempotent; each year's input + generated JSON is persisted per PAN. A filed return is never changed.
+- **Pre-filled file** (`engine/itr/prefill.py`): the department's JSON fills **blanks only**, and TDS and challans already there are not doubled. Its year is
+  read from `incDeductionsOthIncCPC[].itrAy`; another year or PAN is a 422. Its deductions are only offered (it gives 80TTB to people under 60), and
+  its Aadhaar is scrambled. It is recommended, never required
+- **Comparison** (`engine/itr/comparison.py`): one row per figure, ours beside theirs. Old losses default to the department's, with a warning; the choice is
+  kept in `settled` / `own_losses`. Open rows need `generate?confirm=true`; they do not block. SGB coupons are not in their file, so they cannot be "taken"
+- **Filing type** (`engine/itr/filing.py`): original, late, revised. A late return cannot use the old regime (blocker); a change of regime in a revision is a warning
+- **Flow:** prepare → pre-filled file → attach Form 16 PDF (parsed by `pdfplumber`, never uploaded) →
   edit the input document → `assemble` (returns the draft) → `generate` → download.
 - **Builders are schema-driven:** `builders/common.py` derives a *minimal skeleton* from
   the bundled official schema (every required branch zeroed) and overlays real values, so
@@ -509,6 +517,10 @@ handoff point.
 - **Bundled schemas** (`config/itr_schemas/AY{YYYY-YY}/`) are AY-keyed; only AY 2026-27 is
   bundled (ITR-1 V1.1 + ITR-2 V1.2). A missing schema is a 422, never a guessed document.
 - **A generated file goes stale:** any saved input, or a draft that changed, sets `status` back to `draft`, so an old file is never offered
+- **The utility checks more than the schema**, so a valid file can still lose a deduction or be refused there. Known cases, kept in
+  `test_itr_utility_checks.py`: the employer's NPS counts only against the basic pay in `NatureOfSalary` (typed on `/itr`; a blocker for ITR-2); Part A
+  wants the residence condition, director, unlisted shares; table F of Schedule CG must tie to BFLA (`split_gains()`: losses take the earliest gains first).
+  After a change to a builder, import a file in the utility and confirm every schedule. Never submit one as a test
 - **Form selection** is `form_selector.py`: ITR-1 for salary/other-income-only returns,
   ITR-2 once there are capital gains, foreign assets/income, surcharge, FTC or
   carry-forward losses. The ITR-1 builder re-checks this and refuses facts it has no cell

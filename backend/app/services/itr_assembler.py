@@ -513,6 +513,8 @@ def assemble_draft(
         )
     if inp.regime == "old":
         warnings.extend(deductions.notes(inp))
+    if unused := deductions.unused_reported(inp):
+        warnings.append(unused)
 
     normal_income = salary + interest + dividends + foreign_dividends
     total_income = normal_income + sum(stcg_net.values()) + sum(ltcg_net.values())

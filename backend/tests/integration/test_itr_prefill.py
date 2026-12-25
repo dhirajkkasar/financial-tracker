@@ -222,3 +222,19 @@ def test_an_huf_is_signed_for_by_its_karta(client, db):
     inp = _input(client, rid)
     assert (inp["dob"], inp["name"], inp["last_name"]) == ("2015-04-01", "Test HUF", "")
     assert (inp["verification"]["name"], inp["verification"]["pan"]) == ("TEST TAXPAYER", PAN)
+
+
+def test_reported_deductions_that_were_not_used_are_mentioned(client, rid):
+    """Only the ones that count under the chosen regime, and not once they are used."""
+    def said():
+        return [w for w in _assemble(client, rid)["warnings"] if "employer reported" in w]
+
+    upload(client, rid)
+    [new] = said()
+    assert "80CCD" in new and "80C," not in new and "80C " not in new
+    client.put(f"/itr/returns/{rid}/input", json={"regime": "old"})
+    [old] = said()
+    assert "80C Rs 150,000" in old and "80CCD (employer) Rs 100,000" in old
+    client.put(f"/itr/returns/{rid}/input", json={
+        "deductions": {"other": {"Section80C": 150000, "Section80CCDEmployer": 100000}}})
+    assert said() == []

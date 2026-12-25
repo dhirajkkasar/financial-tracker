@@ -120,6 +120,22 @@ def fit(allowed: dict[str, int], available: float) -> dict[str, int]:
     return out
 
 
+def unused_reported(inp) -> str | None:
+    """Deductions in the pre-filled file that this return leaves out, though its regime allows them."""
+    if not inp.prefill:
+        return None
+    claimed = claims(inp)
+    missed = {k: v for k, v in inp.prefill.deductions.items() if v and not claimed.get(k)}
+    if inp.regime == "new":
+        kept = income_tax_rules(inp.fy_label, "new").get("new_regime_chapter_via") or []
+        missed = {k: v for k, v in missed.items() if k in kept}
+    if not missed:
+        return None
+    named = ", ".join(
+        f"{k.removeprefix('Section').replace('Employer', ' (employer)')} Rs {v:,.0f}" for k, v in missed.items())
+    return f"Your employer reported deductions this return does not use: {named}. Add them under Deductions if you can prove them"
+
+
 def notes(inp) -> list[str]:
     """What the taxpayer must still supply for the old regime's schedules."""
     found = []

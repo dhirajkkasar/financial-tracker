@@ -169,20 +169,33 @@ cess (4%) apply to both regimes.
 ### 7.4 Chapter VI-A
 
 Claimed per section in the input document (`Form16Summary.chapter_via`, keyed by
-the schema's own names: `Section80C`, `Section80D`, ...). Chapter VI-A is
-**forgone under the new regime** (s.115BAC) and reduces income only under the
-old regime, where it is clamped to the income it is deducted from.
+the schema's own names: `Section80C`, `Section80D`, ...), from the Form 16 or typed.
+It reduces income under the **old regime**, within each section's limit
+(`chapter_via_limits`) and the income it is deducted from. The **new regime**
+(s.115BAC) keeps only 80CCD(2), the employer's NPS, and 80CCH.
 
-Limitations (deliberate, documented in the spec's risk list):
+- **80CCD(2)** is limited to a share of *basic pay plus dearness allowance*: 14%
+  under the new regime, 10% under the old one unless the employer is the government
+  (CBDT validation rules 598 and 345 for AY 2026-27). The utility reads the basic
+  pay from the salary lines and drops the deduction without it.
 
-- **Per-section statutory caps are not modelled** (80C's ₹1.5L, 80D's ₹25L/₹50L,
-  ...). The declared amount is reported as both claimed and allowed, and the
-  builder refuses the return if the tax engine had to clamp the total, so a
-  claim that cannot be given in full is never silently reduced.
-- The **Form 16 parser does not extract Chapter VI-A amounts yet**; the section
-  values come from the input document (API/UI). The parser does extract TDS.
+### 7.5 Late and revised returns
 
-### 7.5 What the utility does *not* compute
+- **Late** (s.139(4), after the due date): the new regime only
+- **Revised** (s.139(5)): replaces a filed return and names its acknowledgement
+  number and date. For AY 2026-27 it is possible until 31 March 2027, with a fee
+  after 31 December 2026 (s.234-I)
+- **Gold bond (SGB) coupons** are income from other sources, never a capital gain:
+  no capital loss is set off against them
+
+### 7.6 Gains by period (Schedule CG, table F)
+
+What is left of each class of gains after losses is split by the date of sale into
+the five advance-tax periods, and must equal Schedule BFLA (rules 168-172, 577, 578).
+Losses take the earliest gains first. A gain without a known date counts in the
+first period, so interest is never understated.
+
+### 7.7 What the app does *not* compute
 
 234A/B/C interest and 234F fees are left at 0 — the Common Offline Utility
 recomputes them from Table F quarters and challan dates, and hand-setting

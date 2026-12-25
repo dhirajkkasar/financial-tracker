@@ -31,7 +31,7 @@ export function ReturnSteps({ record, onFiled, onWorkedOut }: Props) {
 
   const isHuf = form.pan?.[3]?.toUpperCase() === 'H'
   const missing = readiness?.missing.length ?? 0
-  const generated = work.record.status === 'generated' && !dirty
+  const generated = work.made
   const documents = Boolean(form.prefill || form.salary?.length)
   const status = [
     form.prefill ? 'Pre-filled file added' : form.salary?.length ? 'Form 16 added' : isHuf ? 'And your details' : 'Pre-filled file to add', form.salary?.length || form.other_income ? 'Check it' : 'From the tracker',

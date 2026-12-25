@@ -73,6 +73,7 @@ class ItrDraftResponse(BaseModel):
     foreign_holdings: list = []
     regime_comparison: dict = {}
     dividend_periods: dict = {}
+    gain_periods: dict = {}
     portfolio_assets: dict = {}
     needs_assets_liabilities: bool = False
     comparison: list = []

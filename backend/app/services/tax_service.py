@@ -323,6 +323,7 @@ class TaxService:
                 "asset_type": r.asset_type,
                 "gain": r.st_gain,
                 "sale_value": r.st_sale_value,
+                "dated": list(r.st_dated),
                 "is_slab": r.has_slab,
             })
 
@@ -336,6 +337,7 @@ class TaxService:
                 "asset_type": r.asset_type,
                 "gain": r.lt_gain,
                 "sale_value": r.lt_sale_value,
+                "dated": list(r.lt_dated),
                 "is_slab": r.ltcg_slab,
                 "ltcg_exempt_eligible": r.ltcg_exempt_eligible,
                 "ltcg_lots": list(r.ltcg_lots),

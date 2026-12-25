@@ -72,6 +72,7 @@ class SGBTaxGainsStrategy(TaxGainsStrategy):
         new_rule = _fy_start_year(fy) >= NEW_SGB_RULE_FROM_FY_START
 
         st_gain, lt_gain = 0.0, 0.0
+        st_dated, lt_dated = [], []
         has_slab = False
         for m in matched:
             sell_date = m["sell_date"]
@@ -95,15 +96,18 @@ class SGBTaxGainsStrategy(TaxGainsStrategy):
             )
             if holding < rule.stcg_days:
                 st_gain += gain
+                st_dated.append((sell_date, gain))
                 if rule.stcg_rate_pct is None:
                     has_slab = True
             else:
                 lt_gain += gain
+                lt_dated.append((sell_date, gain))
 
         return AssetTaxGainsResult(
             asset_id=asset.id, asset_name=asset.name,
             asset_type=asset.asset_type.value, asset_class=asset.asset_class.value,
             st_gain=st_gain, lt_gain=lt_gain,
+            st_dated=tuple(st_dated), lt_dated=tuple(lt_dated),
             has_slab=has_slab,
             ltcg_exempt_eligible=False, ltcg_slab=False,
             interest=self._fy_interest(txns, fy_start, fy_end),

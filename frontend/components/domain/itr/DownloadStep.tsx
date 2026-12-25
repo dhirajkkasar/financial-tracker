@@ -4,9 +4,8 @@ import { apiUrl } from '@/lib/api'
 import { formatDate } from '@/lib/formatters'
 
 export function DownloadStep({ work, onReview }: { work: ItrWork; onReview: () => void }) {
-  const { record, draft, validation, busy, dirty, unsettled } = work
+  const { record, draft, validation, busy, made, unsettled } = work
   const blockers = draft?.blockers ?? []
-  const made = record.status === 'generated' && !dirty
   return (
     <>
       <h2>Download</h2>

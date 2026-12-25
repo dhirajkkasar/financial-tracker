@@ -401,6 +401,10 @@ class Itr2Builder(ItrBuilder):
         sched["SumOfCGIncm"] = total
         sched["TotScheduleCGFor23"] = total
         self._current_year_losses(sched["CurrYrLosses"], draft, after)
+        # Table F: when what is left after losses arose
+        for cell, key in (("ShortTermUnder20Per", "stcg_111a"), ("ShortTermUnderAppRate", "stcg_slab"),
+                          ("LongTermUnder12_5Per", "ltcg")):
+            sched["AccruOrRecOfCG"][cell]["DateRange"].update((draft.gain_periods or {}).get(key, {}))
 
     def _other_asset_row(self, draft: ReturnDraft, bucket: str, net: int) -> dict | None:
         """A sale of assets with no section of their own.

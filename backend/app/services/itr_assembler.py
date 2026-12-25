@@ -19,7 +19,7 @@ from app.engine.itr.foreign_holdings import FOREIGN_ASSET_TYPES
 from app.engine.itr.form_selector import FormSelectionInput, select_form
 from app.engine.itr.schedule_112a import Schedule112ALot, build_schedule_112a
 from app.engine.itr import assets_liabilities, deductions, identity, schedule_taxes_paid
-from app.engine.itr.portfolio_facts import split_dividends
+from app.engine.itr.portfolio_facts import split_dividends, split_gains
 from app.engine.itr.salary import new_regime_exemption, salary_parts
 from app.engine.itr.tax_compute import (
     IncomeBuckets,
@@ -57,6 +57,8 @@ class ReturnDraft:
     foreign_holdings: list = field(default_factory=list)
     # Dividends by the form's advance-tax periods; empty when the dates are not known.
     dividend_periods: dict = field(default_factory=dict)
+    # The same for what is left of each class of gains after losses (Schedule CG, table F).
+    gain_periods: dict = field(default_factory=dict)
     # Taxable EPF interest; part of buckets["other_interest"], but the forms have their own cell for it.
     provident_fund_interest: float = 0.0
     # Gold bond (SGB) coupons, also part of it; the forms report them under other interest.
@@ -119,6 +121,39 @@ def other_interest_total(inp: ReturnInput, summary: dict) -> tuple[float, dict]:
                    "bond_interest": bond_interest}
 
 
+def _bucket(term: str, asset: dict) -> str:
+    """The rate bucket of one asset's ``term`` ("stcg" or "ltcg") gain."""
+    if asset.get("is_slab"):
+        # Includes "long-term" gains taxed at slab: deemed short-term (s.50AA).
+        return "stcg_slab"
+    if term == "stcg":
+        return "stcg_111a"
+    return "ltcg_112a" if asset.get("ltcg_exempt_eligible") else "ltcg_other_12_5"
+
+
+def _gain_periods(summary: dict, buckets: IncomeBuckets, fy_label: str, warnings: list[str]) -> dict:
+    """Each class of gains the form splits by period, after every set-off."""
+    dated: dict[str, list] = {"stcg_111a": [], "stcg_slab": [], "ltcg": []}
+    undated = []
+    for term in ("stcg", "ltcg"):
+        for a in summary.get(term, {}).get("assets", []):
+            bucket = _bucket(term, a)
+            sales = a.get("dated") or []
+            dated["ltcg" if bucket.startswith("ltcg") else bucket] += sales
+            if a.get("gain", 0.0) - sum(g for _, g in sales) > 1:
+                undated.append(a.get("asset_name") or "?")
+    left = {
+        "stcg_111a": buckets.stcg_111a, "stcg_slab": buckets.stcg_slab,
+        "ltcg": buckets.ltcg_112a + buckets.ltcg_other_12_5,
+    }
+    if undated and any(left.values()):
+        warnings.append(
+            f"The sale date of {', '.join(undated)} is not known: its gain is shown in the first period of "
+            "Schedule CG, table F. Correct it in the utility if you owe interest for late advance tax"
+        )
+    return {k: split_gains(dated[k], round(left[k]), int(fy_label[:4])) for k in dated}
+
+
 def _bucket_gains(summary: dict, warnings: list[str]) -> tuple[dict, dict, dict]:
     """(gains, losses, sales) per rate bucket; losses are positive numbers.
 
@@ -130,13 +165,7 @@ def _bucket_gains(summary: dict, warnings: list[str]) -> tuple[dict, dict, dict]
     sales = {b: {"sale": 0.0, "foreign": 0.0} for b in BUCKETS}
     for term in ("stcg", "ltcg"):
         for a in summary.get(term, {}).get("assets", []):
-            if a.get("is_slab"):
-                # Includes "long-term" gains taxed at slab: deemed short-term (s.50AA).
-                bucket = "stcg_slab"
-            elif term == "stcg":
-                bucket = "stcg_111a"
-            else:
-                bucket = "ltcg_112a" if a.get("ltcg_exempt_eligible") else "ltcg_other_12_5"
+            bucket = _bucket(term, a)
             gain = a.get("gain", 0.0)
             (gains if gain >= 0 else losses)[bucket] += abs(gain)
             sale = a.get("sale_value")
@@ -564,6 +593,7 @@ def assemble_draft(
         foreign_holdings=holdings,
         comparison=comparison,
         dividend_periods=dividend_periods,
+        gain_periods=_gain_periods(summary, buckets, inp.fy_label, warnings),
         provident_fund_interest=interest_detail["epf_interest"],
         bond_interest=interest_detail["bond_interest"],
         portfolio_assets=portfolio.get("assets") or {},

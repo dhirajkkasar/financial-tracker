@@ -37,6 +37,28 @@ def split_dividends(total: int, typed: dict, portfolio: dict) -> dict[str, int]:
     return out
 
 
+def split_gains(dated: list[tuple[date, float]], left: int, fy_start_year: int) -> dict[str, int]:
+    """What is ``left`` of a class of gains after losses, by the period of the sale.
+
+    Losses take the earliest gains first. A gain without a date counts in the first
+    period, so that interest for late advance tax is never understated.
+    """
+    out = dict.fromkeys(PERIODS, 0.0)
+    for day, gain in dated:
+        out[dividend_period(day, fy_start_year)] += gain
+    out = {cell: max(0, round(gain)) for cell, gain in out.items()}
+    gap = left - sum(out.values())
+    if 0 < gap <= max(2, len(dated)):
+        out[max(out, key=out.get)] += gap
+    elif gap > 0:
+        out["Upto15Of6"] += gap
+    for cell in PERIODS:
+        taken = min(out[cell], max(0, -gap))
+        out[cell] -= taken
+        gap += taken
+    return out
+
+
 def cost_held(txns) -> float:
     """Cost of the lots still held after ``txns``."""
     helper = LotHelper(stcg_days=365)

@@ -187,6 +187,8 @@ export function useItrReturn(record: ItrReturnDetail, onWorkedOut: () => void) {
   })
 
   return {
+    // A file made before something was found missing is not offered
+    made: stored.status === 'generated' && !dirty && !readiness.data?.missing.length,
     record: stored, form, setForm, dirty, draft, found, validation, unsettled, notes, busy, error, readiness: readiness.data,
     save, uploadPrefill, decide, uploadForm16, uploadStatements, uploadFiled, fillForeign, assemble, generate,
   }

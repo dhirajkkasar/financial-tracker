@@ -29,6 +29,7 @@ class FormSelectionInput:
     has_carry_forward_losses: bool = False
     has_unlisted_shares: bool = False
     has_crypto: bool = False
+    is_director: bool = False
     is_huf: bool = False
 
 
@@ -63,6 +64,8 @@ def select_form(inp: FormSelectionInput) -> FormSelection:
         reasons.append("More than one house property requires ITR-2")
     if inp.has_unlisted_shares:
         reasons.append("Unlisted shares require ITR-2")
+    if inp.is_director:
+        reasons.append("A company director must use ITR-2")
     if inp.has_crypto:
         reasons.append("Virtual digital assets (VDA) require ITR-2")
 

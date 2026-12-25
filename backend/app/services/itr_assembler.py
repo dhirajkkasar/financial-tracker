@@ -18,7 +18,7 @@ from app.engine.itr.ay import fy_to_ay
 from app.engine.itr.foreign_holdings import FOREIGN_ASSET_TYPES
 from app.engine.itr.form_selector import FormSelectionInput, select_form
 from app.engine.itr.schedule_112a import Schedule112ALot, build_schedule_112a
-from app.engine.itr import assets_liabilities, deductions, schedule_taxes_paid
+from app.engine.itr import assets_liabilities, deductions, identity, schedule_taxes_paid
 from app.engine.itr.portfolio_facts import split_dividends
 from app.engine.itr.salary import new_regime_exemption, salary_parts
 from app.engine.itr.tax_compute import (
@@ -413,7 +413,7 @@ def assemble_draft(
         if row["key"] in LOSSES and row["used"] == row["theirs"] and abs(row["ours"] - row["theirs"]) > 1:
             warnings.append(
                 f"{row['label']}: the department has Rs {row['theirs']:,.0f} of losses but your own records have "
-                f"Rs {row['ours']:,.0f}. The return uses the department's figure; you can choose yours below"
+                f"Rs {row['ours']:,.0f}. The return uses the department's figure; you can choose yours in Review"
             )
 
     # Schedule 112A rounds every lot, so its total can differ from the summed gain by
@@ -510,6 +510,10 @@ def assemble_draft(
     needs_al = assets_liabilities.required(inp.fy_label, tax.total_income)
     if needs_al:
         blockers.extend(assets_liabilities.problems(inp))
+        if inp.assets_liabilities and not any(p.amount for p in inp.assets_liabilities.immovable):
+            warnings.append("Schedule AL: the official utility will ask whether you own immovable property. The file has "
+                            "no place for a No, so answer it there")
+    warnings.extend(identity.notes(inp))
     warnings.extend(blockers)
     has_foreign_assets = bool(foreign_assets or holdings)
     has_foreign_income = bool(inp.foreign.dividends)
@@ -525,7 +529,13 @@ def assemble_draft(
         has_foreign_assets=has_foreign_assets,
         has_foreign_income=has_foreign_income,
         has_carry_forward_losses=bool(cf_stcl or cf_ltcl or new_cf["stcl"] or new_cf["ltcl"]),
+        has_unlisted_shares=inp.unlisted_shares,
+        is_director=inp.company_director,
     ))
+    basic_pay = deductions.basic_pay_problems(inp)
+    warnings.extend(basic_pay)
+    if sel.form == "ITR2":          # ITR-1 has no cell for it
+        blockers.extend(basic_pay)
 
     return ReturnDraft(
         member_id=inp.member_id,

@@ -248,9 +248,12 @@ def merge_prefill(inp: ReturnInput, file: PrefillFile) -> list[str]:
     _fill_identity(inp, file.identity)
 
     # Salary: a Form 16 knows more, so it always wins over the row made from this file
+    basic = {f.employer_tan: f.basic_salary for f in inp.salary}       # typed; no file has it
     read = {f.employer_tan for f in inp.salary if f.source != "prefill"}
     inp.salary = [f for f in inp.salary if f.source != "prefill"] + [
         f.model_copy() for f in figures.salary if f.employer_tan not in read]
+    for f in inp.salary:
+        f.basic_salary = f.basic_salary if f.basic_salary is not None else basic.get(f.employer_tan)
     known = {f.employer_tan: f for f in figures.salary}
     for f in inp.salary:
         for cell in ("employer_address", "employer_city", "employer_state_code", "employer_pin"):

@@ -26,6 +26,16 @@ export function DownloadStep({ work, onReview }: { work: ItrWork; onReview: () =
         </div>
       )}
       {made && record.generated_at && <p className="mt-4 text-secondary">{record.form_type === 'ITR1' ? 'ITR-1' : 'ITR-2'} for assessment year {record.ay_label}, made on {formatDate(`${record.generated_at}Z`)}, form version {record.schema_version}.</p>}
+      {made && (
+        <div className="mt-8 max-w-[62ch]">
+          <h3 className="mb-3">In the official utility</h3>
+          <ol className="list-decimal space-y-1.5 pl-5">
+            <li>Choose File Return, then &quot;Import draft ITR filled in Online mode or import JSON generated from Excel/HTML utility&quot;, and attach the file.</li>
+            <li>Skip the questions, then open each schedule and press Confirm. That checks it and sends nothing.</li>
+            <li>Compare the tax with Review here. Interest for late payment is added there.</li>
+          </ol>
+        </div>
+      )}
       {validation && !validation.ok && (
         <div className="mt-6" role="alert">
           <p className="text-loss">The file was not made, because it does not fit the official form yet:</p>

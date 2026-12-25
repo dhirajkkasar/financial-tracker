@@ -42,6 +42,9 @@ def compare(inp: ReturnInput, *, deposits: float, bonds: float, losses: dict[str
             "key": key, "label": LABELS[key], "ours": ours, "theirs": theirs, "used": used, "difference": used - theirs,
             "open": not _same(used, theirs) and not decided, "reason": settled.reason if decided else "",
             "can_type": key in CELLS,
+            # Gold bond interest comes from the tracker, so the return cannot go below it
+            "can_take": key != "other_interest" or theirs >= bonds,
+            "note": f"Includes Rs {bonds:,.0f} of gold bond interest from the tracker" if key == "other_interest" and bonds else "",
         })
     return rows
 
@@ -65,6 +68,8 @@ def settle(inp: ReturnInput, row: dict, use: str, amount: float | None, reason: 
             raise ValueError("Enter an amount")
         if not reason:
             raise ValueError("Say why the amount differs from the department's")
+    if key == "other_interest" and use != "ours" and (row["theirs"] if use == "theirs" else amount) < bonds:
+        raise ValueError(f"The tracker has Rs {bonds:,.0f} of gold bond interest, which has to be declared")
     if key in LOSSES:
         inp.own_losses = [k for k in inp.own_losses if k != key] + ([key] if use == "ours" else [])
         used = row["ours"] if use == "ours" else row["theirs"]

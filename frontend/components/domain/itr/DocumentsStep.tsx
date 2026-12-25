@@ -49,6 +49,25 @@ function Details({ form, onChange }: { form: ItrInput; onChange: (form: ItrInput
   )
 }
 
+// The form's codes for how residence was decided (section 6 of the Act), by residential status
+const CONDITIONS: Record<string, [string, string][]> = {
+  RES: [['1', 'I was in India for 182 days or more'], ['2', 'For 60 days or more, and 365 or more in the 4 years before']],
+  NOR: [['', 'Choose'], ['3', 'Non-resident in 9 of the 10 years before'], ['4', 'In India for 729 days or less in the 7 years before'], ['6', 'Visiting, 120 to 181 days, Indian income above ₹15 lakh'], ['7', 'Citizen not taxed in any other country, Indian income above ₹15 lakh']],
+  NRI: [['5', 'I was a non-resident']],
+}
+
+function Questions({ form, onChange }: { form: ItrInput; onChange: (form: ItrInput) => void }) {
+  const options = CONDITIONS[form.residential_status ?? 'RES']
+  return (
+    <div className="space-y-4">
+      {form.pan?.[3]?.toUpperCase() !== 'H' && <Fields><Choice label="Days in India this year" value={form.residence_condition || options[0][0]} options={options} onChange={(residence_condition) => onChange({ ...form, residence_condition })} /></Fields>}
+      <label className="flex items-center gap-2.5"><input type="checkbox" className="size-4" checked={form.company_director ?? false} onChange={(e) => onChange({ ...form, company_director: e.target.checked })} />I was a director of a company during the year</label>
+      <label className="flex items-center gap-2.5"><input type="checkbox" className="size-4" checked={form.unlisted_shares ?? false} onChange={(e) => onChange({ ...form, unlisted_shares: e.target.checked })} />I held shares of a company not listed on any exchange, in India or abroad</label>
+      <p className="text-sm text-secondary">If you tick one, the details are added in the official utility.</p>
+    </div>
+  )
+}
+
 const KINDS: [string, string][] = [['original', 'On time'], ['late', 'Late, after the due date'], ['revised', 'Revised: it replaces one already filed']]
 
 function Filing({ form, onChange }: { form: ItrInput; onChange: (form: ItrInput) => void }) {
@@ -96,6 +115,7 @@ export function DocumentsStep({ work, onFiled }: { work: ItrWork; onFiled: (file
       <Filing form={form} onChange={setForm} />
       <h3 className="mb-3 mt-8">Who is filing</h3>
       <Part title="Your details" note={form.pan ? `PAN ${maskPan(form.pan)}` : undefined} value={form.dob ? '' : <span className="text-warn">To fill in</span>}><Details form={form} onChange={setForm} /></Part>
+      <Part title="Questions the form asks" note="Days in India, directorships, unlisted shares"><Questions form={form} onChange={setForm} /></Part>
       <Part title="Bank accounts" note="Every account you hold, one of them for the refund" value={accounts.length ? (refund ? accounts.length : <span className="text-warn">No refund account</span>) : <span className="text-warn">None yet</span>}>
         <RowsEditor columns={BANK_COLUMNS} rows={accounts} blank={{ account_type: 'SBA', is_refund_account: 'false' }} addText="Add bank account"
           onChange={(bank_accounts) => setForm({ ...form, bank_accounts })} />

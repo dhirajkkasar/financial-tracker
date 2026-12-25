@@ -27,7 +27,7 @@ function Decide({ row, work }: { row: ItrComparisonRow; work: ItrWork }) {
   return (
     <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1">
       {!(isLoss(row) && !usesTheirs && !row.open) && <button type="button" className="lnk" onClick={() => work.decide(row.key, { use: 'ours' })}>{isLoss(row) ? 'Use your records' : 'Keep yours'}</button>}
-      {!usesTheirs && <button type="button" className="lnk" onClick={() => work.decide(row.key, { use: 'theirs' })}>Use the department&apos;s</button>}
+      {!usesTheirs && row.can_take && <button type="button" className="lnk" onClick={() => work.decide(row.key, { use: 'theirs' })}>Use the department&apos;s</button>}
       {row.can_type && <button type="button" className="lnk" onClick={() => setTyping(true)}>Type another</button>}
     </div>
   )
@@ -49,6 +49,7 @@ export function Comparison({ work, rows }: { work: ItrWork; rows: ItrComparisonR
           <tr key={r.key}>
             <td>
               {r.label}
+              {r.note && <small>{r.note}</small>}
               {isLoss(r) && differs(r) && <small>Your records have {formatINR(r.ours)}</small>}
               {differs(r) && !r.open && !(isLoss(r) && r.used === r.theirs) && <small>{r.reason || 'You kept yours'}</small>}
               {(r.open || (isLoss(r) && differs(r))) && <Decide row={r} work={work} />}

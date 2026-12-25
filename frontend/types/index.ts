@@ -501,6 +501,7 @@ export interface Form16SummaryInput {
   period_from?: string | null
   period_to?: string | null
   gross_salary?: number
+  basic_salary?: number | null     // with dearness allowance; no document has it
   exemptions_10?: number
   exemptions_10_new_regime?: number | null    // the part still exempt under s.115BAC
   employer_address?: string
@@ -684,6 +685,8 @@ export interface ItrComparisonRow {
   open: boolean            // they differ and nothing was decided
   reason: string
   can_type: boolean
+  can_take: boolean
+  note: string
 }
 
 export interface ItrDecision { use: 'ours' | 'theirs' | 'typed'; amount?: number; reason?: string }
@@ -693,6 +696,10 @@ export interface ItrInput {
   fy_label: string
   ay_label: string
   regime?: 'new' | 'old'
+  residential_status?: 'RES' | 'NRI' | 'NOR'
+  residence_condition?: string     // the form's own code; empty = the usual one
+  company_director?: boolean
+  unlisted_shares?: boolean
   pan?: string
   name?: string
   dob?: string | null

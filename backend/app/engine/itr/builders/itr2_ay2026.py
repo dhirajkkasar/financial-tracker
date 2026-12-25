@@ -186,7 +186,7 @@ class Itr2Builder(ItrBuilder):
             "EmailAddress": addr.email or "a@b.co",
             **extra_address,
         }
-        personal["SecondaryAdd"] = "N"
+        personal.update(identity.same_second_address(personal))
         personal["DOB"] = inp.dob or "1990-01-01"
         personal["Status"] = "H" if inp.is_huf else "I"
 
@@ -194,8 +194,13 @@ class Itr2Builder(ItrBuilder):
         filing.update(filing_type.cells(inp))
         filing["SeventhProvisio139"] = "N"
         filing["ResidentialStatus"] = inp.residential_status
-        filing["HeldUnlistedEqShrPrYrFlg"] = "N"
-        filing["FiiFpiFlag"] = "N"
+        # Optional in the schema, but the utility does not confirm Part A without them.
+        if condition := identity.residence_condition(inp):
+            filing["ConditionsResStatus"] = condition
+        filing["CompDirectorPrvYrFlg"] = "Y" if inp.company_director else "N"
+        filing["HeldUnlistedEqShrPrYrFlg"] = "Y" if inp.unlisted_shares else "N"
+        for flag in ("FiiFpiFlag", "AsseseeRepFlg", "PortugeseCC5A", "BenefitUs115HFlg"):
+            filing[flag] = "N"
         filing["ItrFilingDueDate"] = self.filing_due_date
 
     # ── Schedule S: salary ────────────────────────────────────────────────────
@@ -209,7 +214,7 @@ class Itr2Builder(ItrBuilder):
 
         items_node = self._def("ScheduleS")["properties"]["Salaries"]["items"]
         rows = []
-        for f in inp.salary:
+        for f, nps in zip(inp.salary, deductions.employer_nps(inp)):
             row = template(self._schema, items_node)
             row["NameOfEmployer"] = f.employer_name or "NA"
             row["NatureOfEmployment"] = "OTH"
@@ -235,15 +240,21 @@ class Itr2Builder(ItrBuilder):
                 "IncomeNotifiedOther89A": 0,
             }
             # Form 16 states only the totals, so each is described by the section it comes from.
+            left, split = row["Salarys"]["Salary"], []
+            if f.basic_salary is not None:      # the utility limits the employer's NPS by these lines
+                for code, part in (("1", rupees(f.basic_salary)), ("8", nps)):
+                    if part := min(part, left):
+                        split.append({"NatureDesc": code, "OthAmount": part})
+                        left -= part
             for cell, nature, text in (
                 ("Salary", "NatureOfSalary", "Salary as per section 17(1)"),
                 ("ValueOfPerquisites", "NatureOfPerquisites", "Perquisites as per Form 12BA"),
                 ("ProfitsinLieuOfSalary", "NatureOfProfitInLieuOfSalary", "Profits in lieu as per Form 12BA"),
             ):
-                if amount := row["Salarys"][cell]:
-                    row["Salarys"][nature] = {
-                        "OthersIncDtls": [{"NatureDesc": "OTH", "OthNatOfInc": text, "OthAmount": amount}]
-                    }
+                known, amount = (split, left) if cell == "Salary" else ([], row["Salarys"][cell])
+                rest = [{"NatureDesc": "OTH", "OthNatOfInc": text, "OthAmount": amount}] if amount else []
+                if known or rest:
+                    row["Salarys"][nature] = {"OthersIncDtls": known + rest}
             rows.append(row)
 
         pay = salary_parts(inp, (draft.tax or {}).get("regime", "new"))

@@ -55,6 +55,22 @@ def test_uploading_it_twice_doubles_nothing(client, rid):
     assert _input(client, rid) == first
 
 
+def test_the_basic_pay_that_was_typed_survives_adding_a_file_again(client, rid, monkeypatch):
+    upload(client, rid)
+    [job] = _input(client, rid)["salary"]
+    client.put(f"/itr/returns/{rid}/input", json={"salary": [{**job, "basic_salary": 900000}]})
+    upload(client, rid)
+    assert _input(client, rid)["salary"][0]["basic_salary"] == 900000
+
+    from app.schemas.itr_models import Form16SummaryIn
+    monkeypatch.setattr("app.engine.form16_parser.parse_form16_pdf",
+                        lambda _: Form16SummaryIn(employer_tan=EMPLOYER_TAN, gross_salary=2500000))
+    r = client.post(f"/itr/returns/{rid}/form16", files={"file": ("f.pdf", b"%PDF", "application/pdf")})
+    assert r.status_code == 200, r.text
+    [job] = _input(client, rid)["salary"]
+    assert (job["source"], job["basic_salary"]) == ("", 900000)
+
+
 def test_what_was_typed_stays_and_shows_as_a_difference(client, rid):
     client.put(f"/itr/returns/{rid}/input", json={
         "last_name": "TYPED", "other_income": {"savings_interest": 14000},

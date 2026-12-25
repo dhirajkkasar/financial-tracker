@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 # Blocks that carry across years unchanged (identity + fixed blocks). These are
 # copied into a new AY's return; prior-year income/gains/challans are NOT.
 _SEED_BLOCKS = ("first_name", "middle_name", "last_name", "dob", "aadhaar", "address",
-                "bank_accounts", "verification", "creation", "regime", "residential_status",
+                "bank_accounts", "verification", "creation", "regime", "residential_status", "residence_condition",
                 "employers", "assets_liabilities")
 
 
@@ -239,6 +239,8 @@ class ItrService:
             summary.warnings.extend(
                 self._form16_mismatches(summary, current.pan or member.pan, record.fy_label)
             )
+            summary.basic_salary = next((f.basic_salary for f in current.salary      # typed; no Form 16 has it
+                                         if f.employer_tan == summary.employer_tan and f.basic_salary is not None), None)
             current.salary = [f for f in current.salary
                               if f.source != "prefill" or f.employer_tan != summary.employer_tan]
             key = (summary.employer_tan, summary.period_from, summary.period_to)

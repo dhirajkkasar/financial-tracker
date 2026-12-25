@@ -107,6 +107,9 @@ def _identity(body: dict, form: str) -> dict:
         "dob": personal.get("DOB"),
         "aadhaar": personal.get("AadhaarCardNo", ""),
         "residential_status": status.get("ResidentialStatus", "RES"),
+        "residence_condition": status.get("ConditionsResStatus", ""),
+        "company_director": status.get("CompDirectorPrvYrFlg") == "Y",
+        "unlisted_shares": status.get("HeldUnlistedEqShrPrYrFlg") == "Y",
         "regime": "old" if status.get("OptOutNewTaxRegime") == "Y" else "new",
         "address": {
             "line1": addr.get("ResidenceNo", ""), "building": addr.get("ResidenceName", ""),

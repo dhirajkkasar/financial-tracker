@@ -160,7 +160,7 @@ class Itr1Builder(ItrBuilder):
             "EmailAddress": addr.email or "a@b.co",
             **extra_address,
         }
-        personal["SecondaryAdd"] = "N"
+        personal.update(identity.same_second_address(personal))
         personal["DOB"] = inp.dob or "1990-01-01"
         personal["EmployerCategory"] = "OTH" if inp.salary else "NA"
 

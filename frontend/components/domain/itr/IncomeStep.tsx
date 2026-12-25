@@ -23,17 +23,21 @@ export function IncomeStep({ work }: { work: ItrWork }) {
   })
   const interest = (other.savings_interest ?? 0) + (other.other_interest ?? 0)
 
+  // the employer's NPS is limited to a share of basic pay, so the return waits for it
+  const needsBasic = (s: Form16SummaryInput) => s.basic_salary == null && Boolean(s.chapter_via?.Section80CCDEmployer || form.deductions?.other?.Section80CCDEmployer)
   return (
     <>
       <h2>Income</h2>
       <p className="mb-4 mt-1.5 text-secondary">Gains and deposit interest come from the tracker, the rest from your documents. Open a line to check or change it.</p>
       {salary.length === 0 && form.pan?.[3]?.toUpperCase() !== 'H' && <p className="ln text-secondary">No salary. Add the pre-filled file or a Form 16 in Documents if there is one.</p>}
       {salary.map((s, i) => (
-        <Part key={`${salary.length}-${i}`} title={`Salary${s.employer_name ? `, ${s.employer_name}` : ''}`} note={s.source === 'prefill' ? 'Pre-filled file. Add the Form 16 for exemptions and deductions' : 'Form 16'} value={formatINR(s.gross_salary ?? 0)}>
+        <Part key={`${salary.length}-${i}`} title={`Salary${s.employer_name ? `, ${s.employer_name}` : ''}`} note={s.source === 'prefill' ? 'Pre-filled file. Add the Form 16 for exemptions and deductions' : 'Form 16'} value={needsBasic(s) ? <span className="text-warn">Enter basic pay</span> : formatINR(s.gross_salary ?? 0)}>
+          <p className="text-sm text-secondary">Basic pay is on your payslips, not on the Form 16. Add up the year&apos;s, with dearness allowance if you get any. It is needed when your employer pays into NPS.</p>
           <Fields>
             <Input label="Employer" type="text" value={s.employer_name} onChange={(v) => setSalary(i, { employer_name: v })} />
             <Input label="Employer TAN" type="text" value={s.employer_tan} onChange={(v) => setSalary(i, { employer_tan: v.toUpperCase() })} />
             <Input label="Gross salary" value={s.gross_salary} onChange={(v) => setSalary(i, { gross_salary: num(v) })} />
+            <Input label="Basic pay for the year" value={s.basic_salary} onChange={(v) => setSalary(i, { basic_salary: orNull(v) })} />
             <Input label="Exempt allowances (section 10)" value={s.exemptions_10} onChange={(v) => setSalary(i, { exemptions_10: num(v) })} />
             {(s.exemptions_10 ?? 0) > 0 && <Input label="Exempt under the new regime too" value={s.exemptions_10_new_regime} onChange={(v) => setSalary(i, { exemptions_10_new_regime: orNull(v) })} />}
             <Input label="Professional tax" value={s.professional_tax} onChange={(v) => setSalary(i, { professional_tax: num(v) })} />

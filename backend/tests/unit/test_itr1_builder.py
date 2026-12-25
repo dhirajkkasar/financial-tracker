@@ -101,7 +101,7 @@ def test_identity_and_filing_status():
     assert personal["DOB"] == "1985-04-12"
     assert personal["Address"]["StateCode"] == "29"
     assert personal["Address"]["MobileNo"] == 9876543210
-    assert personal["SecondaryAdd"] == "N"
+    assert personal["SecondaryAdd"] == "Y"
 
     filing = body["FilingStatus"]
     assert filing["ReturnFileSec"] == 11

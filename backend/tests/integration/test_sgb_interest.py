@@ -4,6 +4,7 @@ from datetime import date
 from app.models.asset import Asset, AssetClass, AssetType
 from app.models.transaction import Transaction, TransactionType
 from tests.factories import ITR_IDENTITY, make_member
+from tests.prefill_files import upload
 
 
 def _bond(db, member_id):
@@ -40,3 +41,17 @@ def test_return_reports_the_coupon_as_other_interest(client, db):
     form = client.get(f"/itr/returns/{rid}/json").json()["ITR"]["ITR1"]["ITR1_IncomeDeductions"]
     rows = form["OthersInc"]["OthersIncDtlsOthSrc"]
     assert {r["OthSrcNatureDesc"]: r["OthSrcOthAmount"] for r in rows} == {"SAV": 1000, "IFD": 5000, "OTH": 1250}
+
+
+def test_gold_bond_interest_cannot_be_dropped_for_the_departments_figure(client, db):
+    m = make_member(db, pan="ABCPE1234F")
+    _bond(db, m.id)
+    rid = client.post("/itr/returns", json={"member_id": m.id, "fy": "2025-26"}).json()["id"]
+    upload(client, rid)
+    rows = {r["key"]: r for r in client.post(f"/itr/returns/{rid}/assemble").json()["comparison"]}
+    assert (rows["other_interest"]["can_take"], rows["dividends"]["can_take"]) == (False, True)
+    assert "1,250 of gold bond interest" in rows["other_interest"]["note"]
+    url = f"/itr/returns/{rid}/differences/other_interest"
+    assert client.post(url, json={"use": "theirs"}).status_code == 422
+    assert client.post(url, json={"use": "typed", "amount": 5, "reason": "x"}).status_code == 422
+    assert client.post(url, json={"use": "ours"}).status_code == 200

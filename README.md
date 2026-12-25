@@ -369,7 +369,7 @@ fintrack itr revise   --pan ABCDE1234F --fy 2025-26   # copy a filed return, to 
 |---|---|---|
 | Pre-filled JSON | Tax portal → e-File → Income Tax Returns → Download Pre-filled Data, for the right assessment year | Recommended: your details, bank accounts, salary, interest, TDS, challans and old losses |
 | Form 16 PDF | Employer | For a salary: exemptions and deductions |
-| Basic pay for the year | Your payslips | When your employer pays into NPS |
+| Basic pay for the year | Your payslips | Only when your employer pays into NPS and the Form 16 has no annexure listing it |
 | 26AS, AIS, challans | Tax portal | Only for what the pre-filled file lacks; the same tax is not counted twice |
 | Last year's return JSON | Tax portal | Only without a pre-filled file |
 

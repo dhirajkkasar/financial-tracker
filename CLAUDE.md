@@ -518,7 +518,7 @@ handoff point.
   bundled (ITR-1 V1.1 + ITR-2 V1.2). A missing schema is a 422, never a guessed document.
 - **A generated file goes stale:** any saved input, or a draft that changed, sets `status` back to `draft`, so an old file is never offered
 - **The utility checks more than the schema**, so a valid file can still lose a deduction or be refused there. Known cases, kept in
-  `test_itr_utility_checks.py`: the employer's NPS counts only against the basic pay in `NatureOfSalary` (typed on `/itr`; a blocker for ITR-2); Part A
+  `test_itr_utility_checks.py`: the employer's NPS counts only against the basic pay in `NatureOfSalary` (read from the Form 16's annexure if its parts add up, else typed on `/itr`; a blocker for ITR-2); Part A
   wants the residence condition, director, unlisted shares; table F of Schedule CG must tie to BFLA (`split_gains()`: losses take the earliest gains first).
   After a change to a builder, import a file in the utility and confirm every schedule. Never submit one as a test
 - **Form selection** is `form_selector.py`: ITR-1 for salary/other-income-only returns,

@@ -104,7 +104,7 @@ def basic_pay_problems(inp) -> list[str]:
     for form, nps in zip(inp.salary, employer_nps(inp)):
         who = form.employer_name or "your employer"
         if form.basic_salary is None and nps:
-            found.append(f"Enter the basic pay for the year from {who} (with dearness allowance, on your payslips): "
+            found.append(f"Enter the basic pay for the year from {who} (with dearness allowance, on your payslips; this Form 16 does not list it): "
                          "the deduction for the employer's NPS is limited to a share of it")
         elif (form.basic_salary or 0) > max(0.0, form.gross_salary - form.perquisites - form.profits_in_lieu):
             found.append(f"The basic pay from {who} is more than the salary itself")

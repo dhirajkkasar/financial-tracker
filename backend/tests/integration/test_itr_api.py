@@ -1,6 +1,7 @@
 """ITR API — prepare, list, detail, input update."""
 from pathlib import Path
 
+import pytest
 from fpdf import FPDF
 
 
@@ -175,3 +176,21 @@ def test_form16_upload_unknown_return_is_404(client):
     )
     assert resp.status_code == 404
 
+
+
+@pytest.mark.parametrize("read, kept", [(None, 700.0), (900.0, 900.0)])
+def test_basic_pay_typed_earlier_stays_unless_the_form16_states_it(client, monkeypatch, read, kept):
+    from app.engine import form16_parser
+
+    parse = form16_parser.parse_form16_pdf
+    rid = _prepared(client)["id"]
+
+    def upload():
+        files = {"file": ("f16.pdf", _pdf_bytes(_F16.read_text()), "application/pdf")}
+        return client.post(f"/itr/returns/{rid}/form16", files=files).json()["input"]["salary"]
+
+    [form] = upload()
+    client.put(f"/itr/returns/{rid}/input", json={"salary": [{**form, "basic_salary": 700}]})
+    monkeypatch.setattr(form16_parser, "parse_form16_pdf", lambda b: parse(b).model_copy(update={"basic_salary": read}))
+    [form] = upload()
+    assert form["basic_salary"] == kept

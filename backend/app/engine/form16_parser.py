@@ -238,6 +238,7 @@ def _parse_traces(text: str, warnings: list[str]) -> dict[str, object]:
         "gross_salary": gross,
         "perquisites": perquisites,
         "profits_in_lieu": profits,
+        "basic_salary": basic_pay(text, salary),
         "exemptions_10": exempt,
         "standard_deduction": standard,
         "professional_tax": professional,
@@ -246,6 +247,30 @@ def _parse_traces(text: str, warnings: list[str]) -> dict[str, object]:
         "chapter_via": _traces_chapter_via(text, warnings),
         "opted_out_115bac": bool(opted and opted.group(1).lower() == "yes"),
     }
+
+
+# Some employers add an annexure that lists the parts of the salary under 17(1).
+_BASIC_WORDS = {"ann", "annual", "basic", "pay", "salary", "da", "dearness", "allowance", "arrear", "arrears", "of", "and"}
+
+
+def basic_pay(text: str, salary_17_1: float) -> Optional[float]:
+    """Basic pay with dearness allowance, from the annexure. ``None`` unless its parts reach the salary on the form."""
+    m = re.search(r"Annexure to Form No\.? ?16\b.*?Sec(?:tion)? ?17\(1\)[^\n]*\n(.*?)^Total\s+([\d,]+\.\d{2})",
+                  text, re.IGNORECASE | re.DOTALL | re.MULTILINE)
+    if not m:
+        return None
+    rows = [(name, float(value.replace(",", ""))) for name, value
+            in re.findall(r"^(.+?)\s+([\d,]+\.\d{2})\s*$", m.group(1), re.MULTILINE)]
+    total = float(m.group(2).replace(",", ""))
+    if abs(total - salary_17_1) > 1 or abs(sum(v for _, v in rows) - total) > 1:
+        return None
+    basic, found = 0.0, False
+    for name, value in rows:
+        words = set(re.findall(r"[a-z]+", name.lower()))
+        if words <= _BASIC_WORDS and words & {"basic", "da", "dearness"}:
+            basic += value
+            found = found or "basic" in words
+    return basic if found else None
 
 
 def _split_name_address(blob: Optional[str]) -> tuple[str, str]:

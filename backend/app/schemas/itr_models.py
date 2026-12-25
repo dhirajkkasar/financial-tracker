@@ -53,7 +53,7 @@ class Form16SummaryIn(BaseModel):
     standard_deduction: float = 0.0
     professional_tax: float = 0.0
     perquisites: float = 0.0
-    basic_salary: Optional[float] = Field(default=None, ge=0)    # with dearness allowance; no Form 16 states it
+    basic_salary: Optional[float] = Field(default=None, ge=0)    # with dearness allowance; only in some employers' annexure
     profits_in_lieu: float = 0.0
     total_taxable_income: float = 0.0
     chapter_via: dict[str, float] = Field(default_factory=dict)

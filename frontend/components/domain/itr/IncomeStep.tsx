@@ -32,7 +32,7 @@ export function IncomeStep({ work }: { work: ItrWork }) {
       {salary.length === 0 && form.pan?.[3]?.toUpperCase() !== 'H' && <p className="ln text-secondary">No salary. Add the pre-filled file or a Form 16 in Documents if there is one.</p>}
       {salary.map((s, i) => (
         <Part key={`${salary.length}-${i}`} title={`Salary${s.employer_name ? `, ${s.employer_name}` : ''}`} note={s.source === 'prefill' ? 'Pre-filled file. Add the Form 16 for exemptions and deductions' : 'Form 16'} value={needsBasic(s) ? <span className="text-warn">Enter basic pay</span> : formatINR(s.gross_salary ?? 0)}>
-          <p className="text-sm text-secondary">Basic pay is on your payslips, not on the Form 16. Add up the year&apos;s, with dearness allowance if you get any. It is needed when your employer pays into NPS.</p>
+          <p className="text-sm text-secondary">Basic pay is read from the Form 16 when your employer lists it there. If it is empty, add up the year&apos;s from your payslips, with dearness allowance if you get any. It is needed when your employer pays into NPS.</p>
           <Fields>
             <Input label="Employer" type="text" value={s.employer_name} onChange={(v) => setSalary(i, { employer_name: v })} />
             <Input label="Employer TAN" type="text" value={s.employer_tan} onChange={(v) => setSalary(i, { employer_tan: v.toUpperCase() })} />

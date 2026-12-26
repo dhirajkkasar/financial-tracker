@@ -19,6 +19,7 @@ from app.engine.lot_helper import LotHelper
 from app.engine.tax_engine import (
     TaxRuleResolver,
     next_advance_tax_date,
+    fy_name,
     parse_fy,
 )
 from app.engine.tax_estimate import ADVANCE_TAX_FROM_INR, TaxEstimate, YearIncome, estimate_tax
@@ -96,7 +97,7 @@ class TaxService:
 
     def set_income(self, body: MemberIncomeUpdate) -> dict:
         """The two ways to give a year's income replace each other."""
-        fy = self._usual_label(body.fy)
+        fy = fy_name(body.fy)
         with self._uow_factory() as uow:
             if uow.members.get_by_id(body.member_id) is None:
                 raise NotFoundError(f"Member {body.member_id} not found")
@@ -106,12 +107,6 @@ class TaxService:
             else:
                 uow.member_tax_profiles.upsert(body.member_id, fy, body.total_income_inr)
         return {**body.model_dump(exclude_none=True), "fy": fy}
-
-    @staticmethod
-    def _usual_label(fy: str) -> str:
-        """"2025-2026" is kept as "2025-26", the name everything else uses."""
-        start = parse_fy(fy)[0].year
-        return f"{start}-{(start + 1) % 100:02d}"
 
     def _year_facts(self, uow, member_id: int | None, fy_label: str) -> YearFacts:
         fy_start, fy_end = parse_fy(fy_label)
@@ -144,7 +139,7 @@ class TaxService:
                 raise NotFoundError(f"Member {body.member_id} not found")
             data = body.model_dump(exclude={"fy"})
             data["amount_inr"] = round(data["amount_inr"] * 100)
-            return self._payment(uow.tax_payments.create(fy_label=self._usual_label(body.fy), **data))
+            return self._payment(uow.tax_payments.create(fy_label=fy_name(body.fy), **data))
 
     def delete_payment(self, payment_id: int) -> None:
         with self._uow_factory() as uow:
@@ -243,6 +238,7 @@ class TaxService:
     # ── Realised gains ────────────────────────────────────────────────────────
 
     def get_tax_summary(self, fy_label: str, member_id: int | None = None) -> dict:
+        fy_label = fy_name(fy_label)
         with self._read_factory() as uow:
             facts = self._year_facts(uow, member_id, fy_label)
             lines = self._other_income(uow, member_id, fy_label, facts)

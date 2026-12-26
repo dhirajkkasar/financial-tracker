@@ -6,7 +6,7 @@ dropped the employer's NPS and refused to confirm Part A.
 import pytest
 
 from app.engine.itr.builders import get_builder
-from app.engine.itr.deductions import allowed_for
+from app.engine.itr.deductions import allowed_for, employer_nps
 from app.engine.itr.form_selector import FormSelectionInput, select_form
 from app.engine.itr.identity import missing_facts
 from app.engine.itr.schema_loader import load_itr_schema
@@ -136,3 +136,17 @@ def test_schedule_al_without_property_says_what_the_utility_will_ask():
     assert any("immovable" in w for w in assemble_draft(inp, NO_GAINS).warnings)
     al["immovable"] = [{"description": "Flat", "line1": "1", "area": "A", "city": "Pune", "state_code": "27", "pin": 411001, "amount": 1}]
     assert not any("immovable" in w for w in assemble_draft(_inp(salary=inp.salary, assets_liabilities=al), NO_GAINS).warnings)
+
+
+def test_a_typed_total_is_shared_out_once_between_two_employers():
+    """Both Form 16s report the same contribution, so the total was typed."""
+    inp = _inp(salary=[_job(basic_salary=2_000_000.0), _job(employer_tan="BLRB00000Z", basic_salary=2_000_000.0)],
+               deductions={"other": {"Section80CCDEmployer": 100_000}})
+    body = _itr2(inp)
+    assert _pay(body, 0)["8"] == 100_000 and "8" not in _pay(body, 1)
+
+
+@pytest.mark.parametrize("typed, shares", [(None, [100_000, 100_000]), (150_000, [100_000, 50_000]), (230_000, [130_000, 100_000])])
+def test_employer_nps_shares_add_up_to_the_claim(typed, shares):
+    other = {"Section80CCDEmployer": typed} if typed else {}
+    assert employer_nps(_inp(salary=[_job(), _job()], deductions={"other": other})) == shares

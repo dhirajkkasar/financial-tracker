@@ -19,6 +19,8 @@ from app.engine.itr.ay import ay_to_fy, fy_to_ay
 from app.engine.itr.identity import missing_facts
 from app.engine.itr.prefill import merge_prefill, parse_prefill, wrong_year
 from app.engine.itr.schedule_taxes_paid import merge_26as, merge_ais, merge_challan
+from app.engine.tax_engine import fy_name
+from app.importers.helpers.pdf_password import LOCKED_PDF, is_locked
 from app.middleware.error_handler import NotFoundError, ValidationError
 from app.models.itr_return import ItrReturn
 from app.models.tax_loss_carryforward import LossType
@@ -51,6 +53,7 @@ class ItrService:
         """Create (or return the existing) return for member + FY, seeding the
         input document from the member's identity and the prior AY's fixed blocks."""
         try:
+            fy_label = fy_name(fy_label)
             ay_label = fy_to_ay(fy_label)
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
@@ -235,7 +238,7 @@ class ItrService:
             try:
                 summary = parse_form16_pdf(file_bytes)
             except Exception as exc:  # pdfplumber raises a variety of parse errors
-                raise ValidationError(f"Could not read Form 16 PDF: {exc}") from exc
+                raise ValidationError(LOCKED_PDF if is_locked(exc) else f"Could not read Form 16 PDF: {exc}") from exc
             current = self._load_input(record)
             member = uow.members.get_by_id(record.member_id)
             summary.warnings.extend(

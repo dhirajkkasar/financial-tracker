@@ -3,6 +3,7 @@ import pytest
 
 from app.importers.cas_importer import CASImporter
 from tests.cas_text import fund, statement
+from tests.inbox_fakes import pdf
 
 
 def parse(*funds):
@@ -101,11 +102,8 @@ def test_face_value_change_carries_the_unit_ratio_once():
     assert r.warnings == []
 
 
-@pytest.mark.parametrize("problem, message", [
-    ("File is encrypted", "password-protected"), ("not a PDF", "Failed to parse CAS PDF")])
-def test_unreadable_pdf_is_reported_not_raised(monkeypatch, problem, message):
-    def fail(_):
-        raise RuntimeError(problem)
-    monkeypatch.setattr("app.importers.cas_importer.pdfplumber.open", fail)
-    result = CASImporter().parse(b"x")
+@pytest.mark.parametrize("content, message", [
+    (pdf("Consolidated Account Statement", password="secret"), "password-protected"), (b"x", "Failed to parse CAS PDF")], ids=["locked", "damaged"])
+def test_unreadable_pdf_is_reported_not_raised(content, message):
+    result = CASImporter().parse(content)
     assert result.transactions == [] and message in result.errors[0]

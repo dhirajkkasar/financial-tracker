@@ -92,9 +92,12 @@ def limit_claims(
 def employer_nps(inp) -> list[int]:
     """The employer's NPS in each salary. It is part of the salary before it is deducted."""
     left = rupees(claims(inp).get("Section80CCDEmployer", 0.0))
-    out = [min(left, rupees(f.chapter_via.get("Section80CCDEmployer", 0.0))) for f in inp.salary]
-    if out and sum(out) < left:             # typed on the return, not read from a Form 16
-        out[0] += left - sum(out)
+    out = []
+    for f in inp.salary:                    # a typed total can be less than the Form 16s add up to
+        out.append(min(left, rupees(f.chapter_via.get("Section80CCDEmployer", 0.0))))
+        left -= out[-1]
+    if out:                                 # the rest was typed on the return, not read from a Form 16
+        out[0] += left
     return out
 
 

@@ -6,6 +6,7 @@ import pytest
 
 from app.importers.epf_pdf_importer import EPFPDFImporter, _sha256_id
 from tests.epf_passbooks import MEMBER, passbook
+from tests.inbox_fakes import pdf
 
 ROW = (24_000, 22_750, 1_250)
 
@@ -67,3 +68,8 @@ def test_no_closing_balance_is_a_warning():
     from tests.inbox_fakes import pdf
     r = EPFPDFImporter().parse(pdf(f"Member ID/Name {MEMBER} / ASHA"))
     assert "closing balance" in r.warnings[0]
+
+
+def test_a_locked_passbook_says_so():
+    result = EPFPDFImporter().parse(pdf("Member Passbook", password="secret"))
+    assert result.transactions == [] and "password-protected" in result.errors[0]

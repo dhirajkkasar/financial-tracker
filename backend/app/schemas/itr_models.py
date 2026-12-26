@@ -7,9 +7,10 @@ year's return is seeded by copying the fixed blocks from the prior year.
 """
 from __future__ import annotations
 
+from datetime import date as Day
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class AddressIn(BaseModel):
@@ -187,6 +188,15 @@ class ChallanIn(BaseModel):
     date: str = ""
     serial: str = ""
     amount: float = Field(default=0.0, ge=0)
+
+    @field_validator("date")
+    @classmethod
+    def _as_the_form_wants_it(cls, v: str) -> str:
+        """"20260315" becomes "2026-03-15". What is not a date stays, and the return says so."""
+        try:
+            return Day.fromisoformat(v.strip()).isoformat()
+        except ValueError:
+            return v
 
 
 class BroughtForwardLossIn(BaseModel):

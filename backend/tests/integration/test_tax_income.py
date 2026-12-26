@@ -79,3 +79,10 @@ def test_taxable_epf_interest_is_interest_and_not_a_capital_gain(client, member,
     s = client.get(f"/tax/summary?fy=2025-26&member_id={member}").json()
     assert s["stcg"]["assets"] == [] and [r["key"] for r in s["estimate"]["rows"]] == ["interest"]
     assert s["interest"]["total_interest"] == pytest.approx(150_000 * 0.0825 * 11 / 12)
+
+
+@pytest.mark.parametrize("written", ["2025-2026", "2025-026"])
+def test_a_year_may_be_written_another_way(client, member, written):
+    assert save(client, member, written, 9_000_000).json()["fy"] == "2025-26"
+    summary = client.get(f"/tax/summary?fy={written}&member_id={member}")
+    assert (summary.status_code, summary.json()["fy"], summary.json()["total_income_inr"]) == (200, "2025-26", 9_000_000)

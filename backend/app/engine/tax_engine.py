@@ -45,6 +45,12 @@ def parse_fy(fy_label: str) -> tuple[date, date]:
     return date(start_yr, 4, 1), date(end_yr, 3, 31)
 
 
+def fy_name(fy_label: str) -> str:
+    """"2025-2026" is kept as "2025-26", the name the rates files and stored rows use."""
+    start = parse_fy(fy_label)[0].year
+    return f"{start}-{(start + 1) % 100:02d}"
+
+
 # ── Holding period classification ─────────────────────────────────────────────
 
 def classify_holding(

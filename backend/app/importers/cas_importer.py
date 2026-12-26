@@ -9,6 +9,7 @@ from typing import Optional
 import pdfplumber
 
 from app.importers.base import ParsedTransaction, ParsedFundSnapshot, ImportResult, BaseImporter
+from app.importers.helpers.pdf_password import LOCKED_PDF, is_locked
 from app.importers.registry import register_importer
 from app.middleware.error_handler import ValidationError
 from app.engine.mf_scheme_lookup import lookup_by_isin
@@ -99,11 +100,8 @@ class CASImporter(BaseImporter):
                     if text:
                         all_text.append(text)
         except Exception as e:
-            msg = str(e).lower()
-            if "encrypt" in msg or "password" in msg:
-                raise ValidationError(
-                    "CAS PDF is password-protected – remove password (PAN+DOB) before import"
-                )
+            if is_locked(e):
+                raise ValidationError(LOCKED_PDF) from e
             raise
         return "\n".join(all_text)
 

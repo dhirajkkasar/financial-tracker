@@ -4,6 +4,8 @@ from pathlib import Path
 import pytest
 from fpdf import FPDF
 
+from tests.inbox_fakes import pdf
+
 
 def _member(client, pan="ABCDE1234F", name="Asha"):
     return client.post("/members", json={"pan": pan, "name": name}).json()
@@ -194,3 +196,18 @@ def test_basic_pay_typed_earlier_stays_unless_the_form16_states_it(client, monke
     monkeypatch.setattr(form16_parser, "parse_form16_pdf", lambda b: parse(b).model_copy(update={"basic_salary": read}))
     [form] = upload()
     assert form["basic_salary"] == kept
+
+
+def test_a_locked_form16_says_so(client):
+    r = client.post("/itr/returns", json={"member_id": _member(client)["id"], "fy": "2025-26"}).json()
+    resp = client.post(f"/itr/returns/{r['id']}/form16",
+                       files={"file": ("f16.pdf", pdf("Form 16", password="secret"), "application/pdf")})
+    assert resp.status_code == 422 and "password-protected" in resp.text
+
+
+@pytest.mark.parametrize("fy", ["2025-2026", "2025-026"])
+def test_a_year_written_another_way_gives_a_usable_return(client, fy):
+    r = client.post("/itr/returns", json={"member_id": _member(client)["id"], "fy": fy}).json()
+    assert r["fy_label"] == "2025-26"
+    assert client.get(f"/itr/returns/{r['id']}").json()["input"]["fy_label"] == "2025-26"
+    assert client.post(f"/itr/returns/{r['id']}/assemble").status_code == 200

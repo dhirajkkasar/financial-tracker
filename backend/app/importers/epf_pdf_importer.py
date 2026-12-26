@@ -48,6 +48,7 @@ import pdfplumber
 
 from app.engine.ppf_epf_engine import is_pension
 from app.importers.base import EPFClosing, ImportResult, ParsedTransaction, BaseImporter
+from app.importers.helpers.pdf_password import LOCKED_PDF, is_locked
 from app.importers.registry import register_importer
 
 logger = logging.getLogger(__name__)
@@ -223,7 +224,7 @@ class EPFPDFImporter(BaseImporter):
 
         except Exception as e:
             logger.warning("EPF PDF parsing error: %s", e)
-            result.errors.append(f"Parse error: {e}")
+            result.errors.append(LOCKED_PDF if is_locked(e) else f"Parse error: {e}")
 
         return result
 

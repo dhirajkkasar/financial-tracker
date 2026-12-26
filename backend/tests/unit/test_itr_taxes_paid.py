@@ -97,3 +97,14 @@ def test_validation_catches_taxes_paid_that_do_not_match_their_schedules():
             node = node[p]
         node["TaxesPaid"]["TDS"] += 1
         assert not validate_itr_json(doc, "2026-27", form).ok
+
+
+@pytest.mark.parametrize("typed, stored", [("20260315", "2026-03-15"), (" 2026-03-15 ", "2026-03-15"), ("", ""), ("15/03/2026", "15/03/2026")])
+def test_a_challan_date_is_kept_the_way_the_form_wants_it(typed, stored):
+    assert ChallanIn(date=typed).date == stored
+
+
+def test_march_tax_is_advance_tax_however_its_date_was_written():
+    b = _build("ABCPE1234F", "ITR-2", challans=[ChallanIn(**{**ADVANCE, "date": "20260315"})])
+    paid = b["PartB_TTI"]["TaxPaid"]["TaxesPaid"]
+    assert (paid["AdvanceTax"], paid["SelfAssessmentTax"]) == (ADVANCE["amount"], 0)
